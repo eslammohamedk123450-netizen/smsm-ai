@@ -228,6 +228,10 @@ function scripted(routes: Routes, calls: string[] = []): (url: string, init?: Re
 function theTurn(reply: Reply): Routes {
   return {
     "/rest/v1/rpc/suly_lane_models": jsonBody([32]),
+    // The lane read that carries each model's key: one round trip instead of three on the direct path.
+    "/rest/v1/rpc/suly_lane_models_with_key": jsonBody([
+      { id: 32, provider_id: 9, model_identifier: "gpt-6-luna", name: "GPT-6 Luna", api_key: "sk-test" },
+    ]),
     "/rest/v1/ai_models": jsonBody([{ id: 32, provider_id: 9, model_identifier: "gpt-6-luna", name: "GPT-6 Luna" }]),
     "/rest/v1/rpc/suly_service_get_active_provider_key": jsonBody([{ configured: true, key_id: "k", api_key: "sk-test" }]),
     "/rest/v1/ai_providers": jsonBody([{ base_url: "https://tokenharbor.ai/v1" }]),
@@ -288,14 +292,56 @@ Deno.test("the measured reply comes back as the answer, marked minimal", async (
   });
 });
 
+// The dead lane costs one answer, not three: the key is in the lane's own row, so a lane whose first
+// key is gone must not spend a second lookup learning that. This is the 1.07s per turn that the
+// direct path was paying while it could not open.
+Deno.test("an exhausted first key is refused without asking for the key again", async () => {
+  const calls: string[] = [];
+  const answer = await askMinimalChat(
+    deps(said("ازيك"), {
+      "/rest/v1/rpc/suly_lane_models_with_key": jsonBody([
+        { id: 32, provider_id: 9, model_identifier: "gpt-6-luna", name: "GPT-6 Luna", api_key: null },
+      ]),
+    }, calls),
+    input(),
+  );
+  assertEquals(answer, { kind: "not_applicable" });
+  assertEquals(
+    calls.filter((url) => url.includes("suly_service_get_active_provider_key")).length,
+    0,
+    "the turn asked for a key the lane row had already said was gone",
+  );
+  assertEquals(
+    calls.filter((url) => url.includes("suly_lane_models_with_key")).length,
+    1,
+    "the lane was read more than once",
+  );
+});
+
 Deno.test("no key means the router runs instead", async () => {
   const answer = await askMinimalChat(
     deps(said("لم تُقرأ"), {
       "/rest/v1/rpc/suly_service_get_active_provider_key": jsonBody([{ configured: true, key_id: null, api_key: null }]),
+      "/rest/v1/rpc/suly_lane_models_with_key": jsonBody([
+        { id: 32, provider_id: 9, model_identifier: "gpt-6-luna", name: "GPT-6 Luna", api_key: null },
+      ]),
     }),
     input(),
   );
   assertEquals(answer, { kind: "not_applicable" });
+});
+
+// An empty lane is not a lane whose key is gone. Reading apiKey off undefined threw a TypeError,
+// which the door records under its own generic failure - so the one thing a stopped direct path says
+// is that something failed, not which part. The answer names it instead.
+Deno.test("a lane that comes back with no usable row is refused by name, not thrown", async () => {
+  const answer = await askMinimalChat(
+    deps(said("ازيك"), {
+      "/rest/v1/rpc/suly_lane_models_with_key": jsonBody([32]),
+    }),
+    input(),
+  );
+  assertEquals(answer, { kind: "failed", reason: "chat_lane_empty", status: "error" });
 });
 
 Deno.test("a provider refusal is a failure the turn owns, not a handover", async () => {
@@ -562,6 +608,32 @@ Deno.test("a turn writes one classifier row with its verdict and its time", asyn
 
 // A classifier row that cannot be written is said, not swallowed: the reply stands, and the failure
 // lands in suly_turn_failures so "zero rows" can never mean "the write was lost".
+// A decline tied to a message the table has no row for was rejected whole: the branch vanished and
+// the turn looked like it simply went to the router. The row that names the branch outranks the
+// message it points at, so one retry without it still says which door closed.
+Deno.test("a decline whose message row is missing is still written, without the message id", async () => {
+  const bodies: string[] = [];
+  const rows: { status: number }[] = [];
+  const depsWith = deps(said("مرحبا"), {
+    "/rest/v1/suly_message_model_log": (_url: string, init?: RequestInit) => {
+      const body = String(init?.body ?? "");
+      bodies.push(body);
+      const rejected = !body.includes('"message_id":null');
+      rows.push({ status: rejected ? 409 : 201 });
+      return Promise.resolve(new Response(rejected ? '{"message":"fk"}' : "{}", { status: rejected ? 409 : 201 }));
+    },
+  }, []);
+  const answer = await askMinimalChat(
+    depsWith,
+    { ...input(), userMessageId: "11111111-1111-1111-1111-111111111111", executionMode: "agent" } as AgentInput,
+  );
+  assert(answer.kind === "not_applicable");
+  const decline = bodies.filter((b) => b.includes("direct_path"));
+  assertEquals(decline.length, 2, "the decline was not retried without the message id");
+  assert(decline[1].includes('"message_id":null'), "the retry still carried the message id");
+  assert(decline[1].includes('"error_code":"not_eligible"'), "the retry lost the branch");
+});
+
 Deno.test("a rejected classifier row is recorded as a failure, and the reply still goes out", async () => {
   const calls: string[] = [];
   const answer = await askMinimalChat(

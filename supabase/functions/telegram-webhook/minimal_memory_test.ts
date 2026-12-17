@@ -94,6 +94,21 @@ function fakeTurn(options: {
     if (url.includes("/rpc/suly_memory_stamp_drop")) {
       return Promise.resolve(json(true));
     }
+    if (url.includes("/rpc/suly_lane_models_with_key")) {
+      // The chat lane arrives with its key in the same row. The judgement lane still reads the plain
+      // lane and looks its key up, so this answers the chat lane only.
+      return Promise.resolve(
+        json([
+          {
+            id: 32,
+            provider_id: 9,
+            model_identifier: "gpt-6-luna",
+            name: "GPT-6 Luna",
+            api_key: options.key === false ? null : "sk-test",
+          },
+        ]),
+      );
+    }
     if (url.includes("/rpc/suly_lane_models")) {
       // Two lanes, two answers: chat is luna, the judgement is the lite model. A judgement that
       // borrowed the chat model would still pass a test that answered both lanes the same way.
@@ -375,6 +390,15 @@ Deno.test("an extraction that fails writes nothing and leaves the answer alone",
     if (url.includes("/rpc/suly_memory_context")) return Promise.resolve(json(EMPTY_CONTEXT));
     if (url.includes("/rest/v1/agent_memories") || url.includes("/rest/v1/suly_conversations")) {
       return Promise.resolve(json([]));
+    }
+    if (url.includes("/rpc/suly_lane_models_with_key")) {
+      // The chat lane arrives with its key in the same row. The judgement lane still reads the plain
+      // lane and looks its key up, so this answers the chat lane only.
+      return Promise.resolve(
+        json([
+          { id: 32, provider_id: 9, model_identifier: "gpt-6-luna", name: "GPT-6 Luna", api_key: "sk-test" },
+        ]),
+      );
     }
     if (url.includes("/rpc/suly_lane_models")) {
       // Two lanes, two answers: chat is luna, the judgement is the lite model. A judgement that

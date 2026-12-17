@@ -22,7 +22,7 @@ import { searchRowsFrom, sourcesLine } from "../_shared/sources_line.ts";
 import type { FetchLike } from "./telegram_api.ts";
 import { fingerprintAiRequest } from "../_shared/ai_request_idempotency.ts";
 import { documentFactLine, documentOpeningLine, documentRest } from "../_shared/document_store.ts";
-import { laneModels } from "../_shared/model_lanes.ts";
+import { laneModels, laneModelsWithKey } from "../_shared/model_lanes.ts";
 import { enqueueMemoryJudgement, finishMemoryWrite, keepAlive, memoryBlockForTurn, memoryStore, rememberWhatMatters } from "./minimal_memory.ts";
 import { stampTurnMemory } from "../_shared/memory_stamp.ts";
 import { readPage, safeHttpUrl } from "../ai-router/skills/lib/web.ts";
@@ -961,39 +961,49 @@ async function noteDecline(
   deps: AgentDeps,
   fetchImpl: FetchLike,
   input: AgentInput,
-  branch: "not_eligible" | "no_key" | "classifier_tool" | "provider_failed" | "loop_failed",
+  branch: "not_eligible" | "no_key" | "lane_empty" | "classifier_tool" | "provider_failed" | "loop_failed",
   startedAt: number,
 ): Promise<void> {
   const asUuid = (value: unknown): string | null =>
     typeof value === "string" && UUID_SHAPE.test(value) ? value : null;
   try {
-    const response = await fetchImpl(`${deps.config.supabaseUrl}/rest/v1/suly_message_model_log`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        apikey: deps.config.serviceRoleKey,
-        Authorization: `Bearer ${deps.config.serviceRoleKey}`,
-        Prefer: "return=minimal",
-      },
-      body: JSON.stringify({
-        message_id: asUuid((input as { userMessageId?: string | null }).userMessageId),
-        conversation_id: asUuid((input as { conversationId?: string | null }).conversationId),
-        user_id: asUuid((input as { userId?: string | null }).userId),
-        model_identifier: MINIMAL_CHAT_MODEL,
-        route: "direct_path",
-        attempt_no: 1,
-        duration_ms: Math.max(0, Math.round(performance.now() - startedAt)),
-        attempt_status: "declined",
-        // The branch that closed the door, and only that: error_code already carries it
-        // (not_eligible / no_key / classifier_tool / provider_failed / loop_failed). The message used
-        // to ride along in `error_reason`, a column this table does not have - so PostgREST rejected
-        // the whole insert and every refusal on this path was written nowhere at all. Zero rows with
-        // route='direct_path' in the entire table was the proof. A row that names its branch beats a
-        // row that carries the sentence and never lands.
-        error_code: branch,
-        created_at: new Date().toISOString(),
-      }),
-    });
+    const payload: Record<string, unknown> = {
+      message_id: asUuid((input as { userMessageId?: string | null }).userMessageId),
+      conversation_id: asUuid((input as { conversationId?: string | null }).conversationId),
+      user_id: asUuid((input as { userId?: string | null }).userId),
+      model_identifier: MINIMAL_CHAT_MODEL,
+      route: "direct_path",
+      attempt_no: 1,
+      duration_ms: Math.max(0, Math.round(performance.now() - startedAt)),
+      attempt_status: "declined",
+      // The branch that closed the door, and only that: error_code already carries it
+      // (not_eligible / no_key / classifier_tool / provider_failed / loop_failed). The message used
+      // to ride along in `error_reason`, a column this table does not have - so PostgREST rejected
+      // the whole insert and every refusal on this path was written nowhere at all. Zero rows with
+      // route='direct_path' in the entire table was the proof. A row that names its branch beats a
+      // row that carries the sentence and never lands.
+      error_code: branch,
+      created_at: new Date().toISOString(),
+      };
+    const sendDecline = (body: Record<string, unknown>) =>
+      fetchImpl(`${deps.config.supabaseUrl}/rest/v1/suly_message_model_log`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          apikey: deps.config.serviceRoleKey,
+          Authorization: `Bearer ${deps.config.serviceRoleKey}`,
+          Prefer: "return=minimal",
+        },
+        body: JSON.stringify(body),
+      });
+    let response = await sendDecline(payload);
+    // A row that names the branch matters more than the message it was tied to. A door that
+    // sends a message id with no row behind it (the site page does) made the foreign key reject
+    // the whole insert, so the decline vanished - the exact blindness this row exists to end.
+    // One retry without the message id, and the branch is still written.
+    if (!response.ok && payload.message_id) {
+      response = await sendDecline({ ...payload, message_id: null });
+    }
     // A refused row is never silent. Until 16 Dec this table's check constraint did not allow
     // "declined", so every refusal on this path was rejected and the rejection was swallowed: four
     // identical failures in a row left no trace anywhere and looked exactly like her ignoring him.
@@ -1256,9 +1266,9 @@ async function askMinimalChatTurn(
   // The chat lane comes from the one table, not from a list in this file. If the table cannot be
   // read the turn fails honestly instead of falling back to a copy in code: a lane that exists in two
   // places is a lane that will disagree with itself.
-  let chatLane: { id: number; providerId: number; model: string; name: string }[];
+  let chatLane: { id: number; providerId: number; model: string; name: string; apiKey?: string | null }[];
   try {
-    chatLane = await laneModels({
+    chatLane = await laneModelsWithKey({
       supabaseUrl: deps.config.supabaseUrl,
       serviceRoleKey: deps.config.serviceRoleKey,
       lane: "chat",
@@ -1270,6 +1280,21 @@ async function askMinimalChatTurn(
     return { kind: "failed", reason: "chat_lane_unavailable", status: "error" };
   }
   const first = chatLane[0];
+  // An empty list is not a lane whose key is gone, and it is not something to read `.apiKey` off:
+  // that threw a TypeError, which the door records under its own generic failure and nobody can read.
+  // Say which of the two happened.
+  if (!first) {
+    console.warn(JSON.stringify({ fn: "minimal_chat", event: "chat_lane_empty" }));
+    await noteDecline(deps, fetchImpl, input, "lane_empty", startedAt);
+    return { kind: "failed", reason: "chat_lane_empty", status: "error" };
+  }
+  // A lane whose first key is already gone is refused here, from the same answer that read the lane:
+  // the key lookup that follows would spend a round trip to learn what this row already said, on
+  // every turn, for as long as the key stays exhausted.
+  if (!first.apiKey) {
+    await noteDecline(deps, fetchImpl, input, "no_key", startedAt);
+    return { kind: "not_applicable" };
+  }
   // The judgement is a background lane and must never run on the model that talks to him: measured on
   // 15 Dec, every judgement attempt row named gpt-6-luna because the judgement borrowed the chat
   // turn's model. It asks its own lane, and a lane that cannot be read is a turn without a memory -

@@ -41,6 +41,10 @@ function withChatLane(
 ): (url: string, init?: RequestInit) => Promise<Response> {
   return (url, init) => {
     const href = String(url);
+    // The lane and its key in one answer, ahead of the plain lane read this url contains.
+    if (href.includes("rpc/suly_lane_models_with_key")) {
+      return Promise.resolve(jsonResponse([{ id: 32, provider_id: 9, model_identifier: "gpt-6-luna", name: "GPT-6 Luna", api_key: "sk-test" }]));
+    }
     if (href.includes("rpc/suly_lane_models")) return Promise.resolve(jsonResponse([32]));
     if (href.includes("/ai_models")) {
       return Promise.resolve(
