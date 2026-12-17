@@ -4281,7 +4281,11 @@ async function handleRequest(req: Request, turnClock: TurnClock = createTurnCloc
           gate_model: modelIdentifier,
         }));
       }
-      return surfaceWithDoor(keepConnectorToolsAvailable(agentTools, connectorRequest, surface.tools), surface.blocked);
+      const gated = surfaceWithDoor(keepConnectorToolsAvailable(agentTools, connectorRequest, surface.tools), surface.blocked);
+      // A scheduled task has nobody present, so its surface is built without any door into his
+      // accounts. Applied to the finished surface, after the connector tools are put back, because
+      // that step would otherwise hand one of them back to an unattended run.
+      return internalBrainCall ? withoutConnectedAccountTools(gated) : gated;
     };
     /** The surface the step being planned is offered, kept in step with the attempt that ran. */
     let policyTools: AgentTool[] = gatedSurfaceFor(raceCandidates[0]?.model?.model_identifier ?? null);
@@ -4743,6 +4747,10 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
     // Files a skill really wrote in this turn, each with its real link. The reply may name only these.
     const producedFiles: RealFile[] = [];
     const executeToolImplementation = async (tool: string, input: Record<string, unknown>): Promise<unknown> => {
+      // The door behind the surface: a name the model produced on its own still reaches here, and an
+      // unattended run gets a sentence instead of his mailbox.
+      const unattendedRefusal = unattendedConnectedAccountRefusal(tool, internalBrainCall);
+      if (unattendedRefusal) throw new Error("unattended_connected_account_refused");
       const registeredTool = getRegisteredTool(tool);
       if (registeredTool) {
         if (!validateToolInput(registeredTool, input)) {
@@ -8011,6 +8019,11 @@ import { readTavilyApiKey, runWebSearchOn, SEARCH_TIME_RANGES, windowDaysForRang
 import { isolateDistributor } from "../_shared/request_distributor.ts";
 import { isConcreteSearchQuery } from "../_shared/search_intent.ts";
 import { appAskIn, connectionBlock, connectionCapabilities, connectionSnapshotFor, lastConnectionState, servicesNamedIn } from "./connection_context.ts";
+import {
+  isConnectedAccountTool,
+  unattendedConnectedAccountRefusal,
+  withoutConnectedAccountTools,
+} from "./unattended_read_rule.ts";
 import { connectorReadLanded, sameServiceReadTool } from "./read_landed.ts";
 import { readConnectionState } from "./connection_state.ts";
 import { isOwnAppToolkit, retireOwnAppConnector, retireOwnAppToolkits } from "./connector_retirement.ts";
