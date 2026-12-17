@@ -1,5 +1,5 @@
 import { assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
-import { blockedCapabilityNotes, refusedOnlyAskedCapability, type GatedTool } from "./routing_policy.ts";
+import { blockedCapabilityNotes, refusedOnlyAskedCapability, schemaToolsFor, type GatedTool } from "./routing_policy.ts";
 
 // The live picture turn, 15 Dec: the gate refused media.image_generate for a sentence that asked for
 // nothing else, the planner was never told, the model wrote prose, the reviewer withheld it, and the
@@ -20,13 +20,35 @@ const blockedSearch: GatedTool = {
   insteadAr: "مفيش مفتاح بحث حي متظبط، فمش هقولك معلومة حديثة كأني شفتها.",
 };
 
-Deno.test("the planner is told what was refused, with the gate's own sentence", () => {
+Deno.test("the planner is told the reason and never the wording", () => {
+  // 17 Dec: this note carried insteadAr - the sentence written for the person - and a planner that
+  // found nothing better repeated it. A message about a broken boiler was answered with the montage
+  // line. The reason is the planner's; the sentence is the person's.
   const notes = blockedCapabilityNotes([blockedImage, blockedSearch]);
-  assertEquals(notes.length, 2);
-  assertEquals(notes[0].startsWith("media.image_generate (no_image_provider): "), true);
-  assertEquals(notes[0].includes("مفيش مزود عندنا"), true);
-  // A refusal with no sentence contributes no line rather than an empty one.
-  assertEquals(blockedCapabilityNotes([{ ...blockedImage, insteadAr: "  " }]), []);
+  assertEquals(notes, [
+    "media.image_generate (no_image_provider)",
+    "web.search (no_search_key)",
+  ]);
+  for (const note of notes) {
+    assertEquals(note.includes(blockedImage.insteadAr), false, note);
+    assertEquals(note.includes(blockedSearch.insteadAr), false, note);
+  }
+  assertEquals(blockedCapabilityNotes([]), []);
+});
+
+Deno.test("a message no route matched gets no tool candidates at all", () => {
+  // Ten unrelated tools steer a decision more than none do: drive.file_metadata, course.*, github.*
+  // came back for a message about a boiler, with route.source = "none".
+  const tools = [{ name: "drive.file_metadata" }, { name: "course.list" }, { name: "github.repo" }];
+  const calls: string[] = [];
+  const fakeMatch = (_m: string, all: ReadonlyArray<{ name: string }>, _k: number) => {
+    calls.push("matched");
+    return all.map((tool) => ({ name: tool.name }));
+  };
+  assertEquals(schemaToolsFor("بتكلم صاحب الشقة عن البويلر", tools, "none", 10, fakeMatch), []);
+  assertEquals(calls.length, 0, "the matcher ran on a message no route matched");
+  assertEquals(schemaToolsFor("ابعت ايميل", tools, "skills", 10, fakeMatch).map((t) => t.name), ["drive.file_metadata", "course.list", "github.repo"]);
+  assertEquals(calls.length, 1);
 });
 
 Deno.test("a turn that asked for one thing and had it refused is answered with the gate's sentence", () => {

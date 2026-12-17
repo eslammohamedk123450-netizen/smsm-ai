@@ -461,10 +461,40 @@ export function gateToolSurface(
  * The sentence is the gate's own insteadAr: the same words the person would get, handed to the
  * planner as a fact it may use and may not contradict.
  */
+/**
+ * What the planner is told about capabilities the gate refused: the reason, never the wording.
+ *
+ * This used to carry `insteadAr` - the sentence written for the person - with a comment saying it was
+ * "handed to the planner as a fact it may use and may not contradict". On 17 Dec a planner that found
+ * nothing better repeated that sentence, and a message about a broken boiler was answered with the
+ * montage line, in Arabic only: in English the same Arabic text sat in the surface unread. The sentence
+ * reaches the person through refusedOnlyAskedCapability, which fires when the turn asked for that
+ * capability by name, and through nothing else.
+ *
+ * The rule: the reason goes to the planner, the wording goes to the person. Nothing said to the person
+ * enters a stage that takes a decision.
+ */
 export function blockedCapabilityNotes(blocked: ReadonlyArray<GatedTool>): string[] {
-  return blocked
-    .filter((entry) => typeof entry.insteadAr === "string" && entry.insteadAr.trim().length > 0)
-    .map((entry) => `${entry.name} (${entry.code}): ${entry.insteadAr.trim()}`);
+  return blocked.map((entry) => `${entry.name} (${entry.code})`);
+}
+
+/**
+ * The tools a message is matched against, and nothing when no route matched.
+ *
+ * `route.source = "none"` means nothing matched the request, and a matcher still returned ten
+ * unrelated tools - drive.file_metadata, course.*, github.* for a message about a boiler. Ten wrong
+ * hints steer a decision more than none do, so no route means no candidates.
+ */
+export function schemaToolsFor<T extends { name: string }>(
+  message: string,
+  tools: ReadonlyArray<T>,
+  source: string | null | undefined,
+  limit: number,
+  match: (message: string, tools: ReadonlyArray<T>, limit: number) => Array<{ name: string }>,
+): T[] {
+  if (String(source ?? "none") === "none") return [];
+  const names = new Set(match(message, tools, limit).map((tool) => tool.name));
+  return tools.filter((tool) => names.has(tool.name));
 }
 
 /**

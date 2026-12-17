@@ -142,7 +142,7 @@ import { resolveSulyProfileKey } from "./agent/suly_profile_routing.ts";
 import { getAgentReservationCallCount } from "./agent/agent_budget_policy.ts";
 import { buildAgentRoleGuidance, prioritizeAgentProfileCandidates, selectAgentProfile, type AgentProfile } from "./agent/agent_profiles.ts";
 import { getAgentToolsFromDatabase, getRegisteredTool, validateToolInput, type RegisteredTool } from "./agent/tool_registry.ts";
-import { blockedCapabilityNotes, describeRoutingConflicts, gateCapability, gateToolSurface, keepConnectorToolsAvailable, mayServeStage, orderLoadDecision, refusedOnlyAskedCapability, type GatedTool } from "./agent/routing_policy.ts";
+import { blockedCapabilityNotes, describeRoutingConflicts, gateCapability, gateToolSurface, keepConnectorToolsAvailable, mayServeStage, orderLoadDecision, refusedOnlyAskedCapability, schemaToolsFor, type GatedTool } from "./agent/routing_policy.ts";
 import { SKILL_STEP_LABELS, chatSkillsIndex, familySkillTools, floorFamilies, opensFamilyDoor, plannerSkillTools, turnFeatureFor } from "./agent/skill_tools.ts";
 import { CAPABILITY_DOOR_TOOL, capabilityDoorTool, doorOpenedNote, doorRefusalNote, doorToolsFor, familyFromDoorInput, resolveRoute, routeDecisionRecord, type RouteDecision } from "./agent/capability_door.ts";
 import { stagedStreamResponse } from "./agent/staged_stream.ts";
@@ -4529,17 +4529,22 @@ async function handleRequest(req: Request, turnClock: TurnClock = createTurnCloc
       // arrived with its fields, and until now it existed only inside this string and was gone by the
       // time anyone asked. A number that has to be rebuilt from a different source is a number that
       // disagrees with itself - today it read 1/5 once and 3/5 once for the same five sentences.
-      plannerSchemaTools = matchedTools(latestUserMessage, policyTools.filter((tool) => tool.available !== false), 10)
-        .map((tool) => tool.name);
-      const plannerSystem = buildPlannerSystemPrompt(policyTools, {
-        schemaTools: matchedTools(latestUserMessage, policyTools.filter((tool) => tool.available !== false), 10),
-      });
+      // No route means no candidates: ten unrelated tools steer a decision more than none do.
+      const schemaMatches = schemaToolsFor(
+        latestUserMessage,
+        policyTools.filter((tool) => tool.available !== false),
+        routeDecision?.source,
+        10,
+        matchedTools,
+      );
+      plannerSchemaTools = schemaMatches.map((tool) => tool.name);
+      const plannerSystem = buildPlannerSystemPrompt(policyTools, { schemaTools: schemaMatches });
       // Everything that varies with the step, in one message at the end.
       const blockedNote = blockedCapabilityNotes(blockedCapabilities);
       const plannerStepNote = [
         ...(blockedNote.length > 0
           ? [
-              `Tools refused for this turn, with the gate's own reason. Do not claim the feature does not exist and do not say you chose not to use it: if the person asked for it, tell them what is missing, in their language and your own words, and never invent the capability.\n${blockedNote.join("\n")}`,
+              `Tools refused for this turn, by reason only: the gate's sentence is written for the person and is not yours to repeat. Do not claim the feature does not exist and do not say you chose not to use it.\n${blockedNote.join("\n")}`,
             ]
           : []),
         ...(step > 0
