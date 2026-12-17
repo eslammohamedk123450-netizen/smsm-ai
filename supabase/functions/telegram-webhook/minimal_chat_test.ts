@@ -489,6 +489,22 @@ Deno.test("no door, no instruction, and no work even if the model writes a block
   assert(!answer.answer.text.includes("```"));
 });
 
+// The handoff opens on a conversation flagged is_test, without an account on the list of real ones.
+// The flag rides on the turn (the channel reads it off the conversation row); the cast is only because
+// that field and this line land in separate patches, and it reads exactly the same before and after.
+Deno.test("a test conversation opens the handoff with an empty list, a real one does not", async () => {
+  const { door, orders } = doorRecorder();
+  const asTest = { ...input({ message: MAILBOX_QUESTION }), conversationIsTest: true } as unknown as AgentInput;
+  const testTurn = await askMinimalChat(deps(said(WORK_REPLY)), asTest, { workDoor: door });
+  assert(testTurn.kind === "answered");
+  assertEquals(orders.length, 1, "a test conversation did not open the handoff");
+
+  const { door: plainDoor, orders: plainOrders } = doorRecorder();
+  const plainTurn = await askMinimalChat(deps(said(WORK_REPLY)), input({ message: MAILBOX_QUESTION }), { workDoor: plainDoor });
+  assert(plainTurn.kind === "answered");
+  assertEquals(plainOrders.length, 0, "an ordinary conversation got the handoff without being on the list");
+});
+
 Deno.test("a queue that is down costs him nothing he already read", async () => {
   const door: MinimalChatWorkDoor = {
     handOff: () => Promise.reject(new Error("queue unavailable")),

@@ -1315,7 +1315,13 @@ async function askMinimalChatTurn(
     : null;
   // The instruction travels only with a door, and only while the handoff is switched on. Without
   // both, the prompt is the persona, the memory and the conversation, exactly as the lane measured.
-  const workOpen = Boolean(options.workDoor) && chatWorkEnabled(input.userId);
+  // A conversation flagged is_test is a test, not a person, so the handoff opens there without a probe
+  // account joining the list of real ones. The flag is read off the conversation row by the channel and
+  // rides on the turn; it is never taken from the request. Read as optional here because the field and
+  // this line land in separate patches: before it arrives this is false and the turn is exactly what it
+  // was, and the day it arrives the flag starts working with no second change.
+  const turnIsTest = (input as { conversationIsTest?: boolean }).conversationIsTest === true;
+  const workOpen = Boolean(options.workDoor) && chatWorkEnabled(input.userId, { isTest: turnIsTest });
   // One block protocol per turn: the loop carries its own tool instruction, so the handoff's
   // instruction is not sent with it.
   const workInstruction = workOpen && !useLoop ? workBlockInstruction() : "";
