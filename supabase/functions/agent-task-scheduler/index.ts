@@ -325,7 +325,7 @@ async function processUserTask(job: QueueJob, ctx: RunContext): Promise<void> {
   // migration. A direct failure falls back too: a scheduled run exists to get the work done,
   // and nobody is waiting on it in real time to be told the fast path was down.
   const direct = await runDirectTurn(
-    { supabaseUrl: ctx.supabaseUrl, serviceRoleKey: ctx.serviceRoleKey },
+    { supabaseUrl: ctx.supabaseUrl, serviceRoleKey: ctx.serviceRoleKey, fetchImpl: fetch },
     {
       userId: payload.userId,
       conversationId,
@@ -605,7 +605,7 @@ async function askForMailHelp(
   // The router call below survives only as the migration's fallback, for an ask the direct path
   // refuses. Since v86 that refusal is the model's own TOOL verdict, not a word list.
   const direct = await runDirectTurn(
-    { supabaseUrl: ctx.supabaseUrl, serviceRoleKey: ctx.serviceRoleKey },
+    { supabaseUrl: ctx.supabaseUrl, serviceRoleKey: ctx.serviceRoleKey, fetchImpl: fetch },
     { userId, conversationId: null, message: words },
   );
   if (direct.kind === "answered") return direct.text.slice(0, 1500);
@@ -1071,7 +1071,7 @@ Deno.serve(async (req: Request) => {
     serviceRoleKey,
     admin,
     workerId,
-    sessions: createSessionProvider({ supabaseUrl, serviceRoleKey }),
+    sessions: createSessionProvider({ supabaseUrl, serviceRoleKey, fetchImpl: fetch }),
     botToken: (Deno.env.get("TELEGRAM_BOT_TOKEN") ?? "").trim() || null,
   };
 

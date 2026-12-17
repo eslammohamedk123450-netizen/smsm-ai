@@ -24,7 +24,9 @@ export interface DirectTurnConfig {
   supabaseUrl: string;
   serviceRoleKey: string;
   /** A scripted fetch in tests; the real one in a function. */
-  fetchImpl?: FetchLike;
+  /** Required: the direct path builds an AgentDeps, and a turn may not fall through to the global
+   * fetch. */
+  fetchImpl: FetchLike;
 }
 
 export interface DirectTurnRequest {
