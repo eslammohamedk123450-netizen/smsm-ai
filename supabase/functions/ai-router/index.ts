@@ -1343,6 +1343,21 @@ async function handleRequest(req: Request, turnClock: TurnClock = createTurnCloc
       if (nextContent.length > 16000) return jsonResponse({ error: "النص المستخرج من الملف مع رسالتك يتجاوز حد السياق. أرسل مستندًا أقصر أو اختصر الطلب." }, 413);
       messages[lastUserIndex].content = nextContent;
     }
+    // A file already kept for this account, on a turn that asks about it, goes in as the same envelope
+    // the Telegram path builds. Without this the chat route had no document context at all: the gate
+    // read the table and the model never saw the text, so she asked for a file she was holding.
+    if (!documentText) {
+      const storedFile = await storedFileEnvelopeForTurn(supabase, {
+        userId: user.id,
+        conversationId,
+        message: messages.findLast((message) => message.role === "user")?.content ?? "",
+      }).catch(() => null);
+      if (storedFile) {
+        const lastUserIndex = messages.findLastIndex((message) => message.role === "user");
+        const nextContent = `${messages[lastUserIndex].content}\n\n${storedFile.envelope}`;
+        if (nextContent.length <= 16000) messages[lastUserIndex].content = nextContent;
+      }
+    }
   }
   const rawModelId = Number(body.model_id);
   const modelId = Number.isSafeInteger(rawModelId) && rawModelId > 0 ? rawModelId : 0;
@@ -7523,7 +7538,7 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
     let documentName: string | null = null;
     const evidenceLookupStartedAt = Date.now();
     if (/[0-9\u0660-\u0669]/.test(content) && conversationId) {
-      const chatDocument = await newestDocumentForConversation(supabase, { userId: user.id, conversationId });
+      const chatDocument = await newestStoredDocument(supabase, { userId: user.id, conversationId });
       if (chatDocument) {
         documentCount = 1;
         documentName = chatDocument.name;
@@ -7817,7 +7832,7 @@ import { staleWorkspaceCutoff, strandedFinalResult, supersededFinalResult } from
 import { answerFreshnessDate, liveFactNewestEvidence, newestSubjectFigure } from "./agent/live_retry.ts";
 import { answerGateRow } from "./answer_gate_row.ts";
 import { distinctDates } from "./agent/single_date.ts";
-import { newestDocumentForConversation, readDocumentParts } from "../_shared/document_store.ts";
+import { newestStoredDocument, readDocumentParts, storedFileEnvelopeForTurn } from "../_shared/document_store.ts";
 import { dropSecondClock, ensureNotTodaysClause } from "./agent/single_date.ts";
 import { ensureFiguresCarryTheirLink, figuresMustHaveRows, figuresMustHaveRowsWithAttachments, PRICE_NO_LINKED_SOURCE_SENTENCE, turnEvidenceRows } from "../_shared/price_answer.ts";
 import { isToolCallRejection, noToolsBody, shouldRetryEmptyAnswer, withNoToolsInstruction } from "./agent/provider_retry.ts";

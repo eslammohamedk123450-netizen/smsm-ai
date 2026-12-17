@@ -541,3 +541,94 @@ export const DOCUMENT_PART_TOOL = {
 
 /** Kept so a caller that only has a question and no handle gets one clear sentence. */
 export { DOCUMENT_PART_NOT_FOUND };
+
+/** The nouns a turn uses when it is asking about a file rather than about the world. */
+const FILE_NOUN = /(?:ملف|مستند|فاتورة|ورقة|pdf|docx?|attachment|file)/iu;
+
+/**
+ * Does this turn ask about a stored file?
+ *
+ * The owner's limit on the chat route is explicit: when the turn does not refer to a file, nothing is
+ * put in. There is no field on the message that says "this is about the document", so the test is the
+ * one thing the person actually typed - a file noun, the document's own name, or its id. It is a
+ * predicate over words by necessity, and it decides only whether context is offered, never what the
+ * answer may say.
+ */
+export function turnRefersToStoredFile(message: string, document: { id: string; name: string }): boolean {
+  const text = String(message ?? "");
+  if (!text.trim()) return false;
+  if (recentDocumentId(text) === document.id) return true;
+  const name = String(document.name ?? "").trim();
+  if (name.length >= 3 && text.includes(name)) return true;
+  const stem = name.replace(/\.[^.]+$/u, "").trim();
+  if (stem.length >= 3 && text.includes(stem)) return true;
+  return FILE_NOUN.test(text);
+}
+
+/**
+ * The newest document kept for this account: the turn's own conversation first, then a document kept
+ * with no conversation.
+ *
+ * The second case is not a fallback for tidiness. On 17 Dec the invoice file was stored with
+ * `conversation_id` NULL and every chat turn opens a new conversation, so a conversation-only lookup
+ * found nothing while the text sat in the table.
+ */
+export async function newestStoredDocument(
+  client: any,
+  input: { userId: string; conversationId: string | null },
+): Promise<{ id: string; name: string } | null> {
+  if (!input.userId) return null;
+  if (input.conversationId) {
+    const own = await newestDocumentForConversation(client, {
+      userId: input.userId,
+      conversationId: input.conversationId,
+    }).catch(() => null);
+    if (own) return { id: own.id, name: own.name };
+  }
+  try {
+    const { data, error } = await client
+      .from("reference_documents")
+      .select("id,name")
+      .eq("user_id", input.userId)
+      .is("conversation_id", null)
+      .order("created_at", { ascending: false })
+      .limit(1);
+    if (error || !Array.isArray(data) || data.length === 0) return null;
+    const row = data[0] as { id?: unknown; name?: unknown };
+    if (typeof row.id !== "string") return null;
+    return { id: row.id, name: String(row.name ?? "ملف") };
+  } catch {
+    return null;
+  }
+}
+
+/** How much of a stored file the chat prompt carries, unless the caller says otherwise. */
+export const CHAT_DOCUMENT_MAX_CHARS = 12000;
+
+/**
+ * The stored document this turn should see, as the same envelope the Telegram path builds.
+ *
+ * Same account, newest document, capped, and only when the turn refers to a file. Same
+ * `documentEnvelope` the channel uses - one envelope, so the two paths cannot drift into two shapes.
+ */
+export async function storedFileEnvelopeForTurn(
+  client: any,
+  input: { userId: string; conversationId: string | null; message: string; maxChars?: number },
+): Promise<{ envelope: string; id: string; name: string; chars: number } | null> {
+  const document = await newestStoredDocument(client, {
+    userId: input.userId,
+    conversationId: input.conversationId,
+  });
+  if (!document) return null;
+  if (!turnRefersToStoredFile(input.message, document)) return null;
+  const parts = await readDocumentParts(client, { userId: input.userId, documentId: document.id });
+  const text = parts.map((part) => part.text).join("\n").trim();
+  if (!text) return null;
+  const max = typeof input.maxChars === "number" && input.maxChars > 0 ? input.maxChars : CHAT_DOCUMENT_MAX_CHARS;
+  return {
+    envelope: documentEnvelope(document.name, text.slice(0, max), text.length),
+    id: document.id,
+    name: document.name,
+    chars: text.length,
+  };
+}
