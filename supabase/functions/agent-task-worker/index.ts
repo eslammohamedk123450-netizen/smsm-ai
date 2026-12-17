@@ -160,6 +160,7 @@ async function processOne(url: string, serviceKey: string, userId: string, userJ
         client: admin,
         supabaseUrl: url,
         serviceRoleKey: serviceKey,
+        fetchImpl: fetch,
         finishJob: async (input) => {
           await finishAndSettle(admin, job.id, workerId, userId, null, input.status, input);
         },

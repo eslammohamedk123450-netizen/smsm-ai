@@ -1,4 +1,4 @@
-import { assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
+import { assert, assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
 import { runMemoryJudgementJob } from "./memory_judgement_job.ts";
 
 // The durable half of the memory write: the turn writes the question down, the worker asks the model
@@ -138,4 +138,24 @@ Deno.test("a job with no message is finished rather than run", async () => {
   const run = await runMemoryJudgementJob(d as never, { id: "job-3", user_id: "u1", payload: {} });
   assertEquals(run.status, "failed");
   assertEquals(run.reason, "empty_message");
+});
+
+// Added with the conversion on 17 Dec: the job used to fall through to the global fetch, so a worker
+// that forgot to inject read the live provider. It refuses now, and this is what keeps the fallback
+// from coming back.
+Deno.test("the judgement refuses to run without an injected fetch", async () => {
+  const d = deps();
+  const withoutFetch = { ...d, fetchImpl: undefined as unknown as typeof fetch };
+  let threw = false;
+  try {
+    await runMemoryJudgementJob(withoutFetch as never, {
+      id: "job-1",
+      user_id: "user-1",
+      payload: { message: "ازيك", answer: "الحمد لله" },
+    } as never);
+  } catch (error) {
+    threw = true;
+    assert(String(error).includes("needs an injected fetchImpl"), String(error));
+  }
+  assert(threw, "the job ran without a fetch instead of refusing");
 });

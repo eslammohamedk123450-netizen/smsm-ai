@@ -25,7 +25,11 @@ export interface MemoryJudgementJobDeps {
   client: any;
   supabaseUrl: string;
   serviceRoleKey: string;
-  fetchImpl?: typeof fetch;
+  /**
+   * Required: the judgement reads a provider over the network, and a job that falls through to the
+   * global fetch is a job whose test verdict depends on the network. The worker passes `fetch`.
+   */
+  fetchImpl: typeof fetch;
   finishJob: (input: { status: "completed" | "failed"; result?: Record<string, unknown>; errorCode?: string; errorMessage?: string }) => Promise<void>;
   log?: (event: Record<string, unknown>) => void;
 }
@@ -115,7 +119,10 @@ export async function runMemoryJudgementJob(
     await deps.finishJob({ status: "failed", errorCode: "empty_message", errorMessage: "The job carries no message to judge." });
     return { status: "failed", written: 0, reason: "empty_message" };
   }
-  const fetchImpl = deps.fetchImpl ?? fetch;
+  const fetchImpl = deps.fetchImpl;
+  if (typeof fetchImpl !== "function") {
+    throw new Error("runMemoryJudgementJob needs an injected fetchImpl: the judgement must never read over the live network");
+  }
   const provider = await resolveProvider(deps, fetchImpl);
   if (!provider) {
     await deps.finishJob({ status: "failed", errorCode: "provider_unavailable", errorMessage: "No provider key for the judgement." });
