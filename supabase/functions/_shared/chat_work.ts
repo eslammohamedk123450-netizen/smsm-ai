@@ -654,13 +654,19 @@ export interface WakeDeps {
   supabaseUrl: string;
   /** The person's own session: the worker claims only work that belongs to the account it was woken by. */
   userJwt: string;
-  fetchImpl?: typeof fetch;
+  /** Required: a wake that falls through to the global fetch cannot be tested without the network. */
+  fetchImpl: typeof fetch;
 }
 
 /** Wakes the worker for the job that was just opened. False means the tick will carry it instead. */
 export async function wakeChatWorker(deps: WakeDeps): Promise<boolean> {
+  // Checked before the try: the catch below turns a failed wake into "the tick will carry it", which
+  // is right for a network error and wrong for a caller that never said how to reach the worker.
+  if (typeof deps.fetchImpl !== "function") {
+    throw new Error("wakeChatWorker needs an injected fetchImpl: a wake must never read over the live network");
+  }
   try {
-    const response = await (deps.fetchImpl ?? fetch)(`${deps.supabaseUrl}/functions/v1/agent-task-worker`, {
+    const response = await deps.fetchImpl(`${deps.supabaseUrl}/functions/v1/agent-task-worker`, {
       method: "POST",
       headers: { Authorization: `Bearer ${deps.userJwt}`, "Content-Type": "application/json" },
       body: JSON.stringify({ scope: "chat_work" }),

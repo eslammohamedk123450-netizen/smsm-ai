@@ -1,3 +1,4 @@
+import { assert, assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
 import {
   CHAT_WORK_JOB_TYPE,
   CHAT_WORK_PRIORITY,
@@ -9,6 +10,7 @@ import {
   inFlightBlock,
   readWorkBlock,
   workBlockInstruction,
+  wakeChatWorker,
   type ChatWorkOrder,
 } from "./chat_work.ts";
 
@@ -213,4 +215,17 @@ Deno.test("the handoff reaches only the accounts named in the list, and nobody b
   // The hard kill wins over the list, so a named account can be stopped without editing the list.
   const killed = { env: (key: string) => (key === "S0LY_CHAT_WORK_USERS" ? "*" : key === "S0LY_CHAT_WORK" ? "off" : undefined) };
   check(chatWorkEnabled("user-1", killed) === false, "the hard kill lost to the list");
+});
+
+// Added with the conversion on 17 Dec: the wake used to fall through to the global fetch, so a caller
+// that forgot to inject reached the live worker. It refuses now, and this keeps the fallback out.
+Deno.test("a wake with no injected fetch refuses instead of reading the live network", async () => {
+  let threw = false;
+  try {
+    await wakeChatWorker({ supabaseUrl: "https://project.supabase.co", userJwt: "jwt", fetchImpl: undefined as unknown as typeof fetch });
+  } catch (error) {
+    threw = true;
+    assert(String(error).includes("needs an injected fetchImpl"), String(error));
+  }
+  assert(threw, "the wake ran without a fetch instead of refusing");
 });

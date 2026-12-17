@@ -7019,7 +7019,7 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
     await handOffWork(
       {
         client: supabase,
-        wake: () => wakeChatWorker({ supabaseUrl, userJwt: callerToken ?? "" }),
+        wake: () => wakeChatWorker({ supabaseUrl, userJwt: callerToken ?? "", fetchImpl: fetch }),
         log: (event) => console.log(JSON.stringify({ fn: "ai-router", ...event })),
       },
       {
