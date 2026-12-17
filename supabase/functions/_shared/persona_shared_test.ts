@@ -166,3 +166,17 @@ Deno.test("the address rule and the state rule carry the words that make them ru
   assert(STATE_CLAIM_RULE.includes("مش مربوطة"), `the state rule lost the denial it forbids: ${STATE_CLAIM_RULE}`);
   assert(STATE_CLAIM_RULE.includes("الوعد بحاجة كمان كلام عن حالة"), `the state rule lost the promise clause: ${STATE_CLAIM_RULE}`);
 });
+
+Deno.test("the voice of 17 Dec: the introduction stops at the name, and no absolute ability is claimed", () => {
+  // v527 was measured live with the full sentence still in the reply, and the prompt still carried it:
+  // «أنا هنا عشان أساعدك وأسهّل عليك كل حاجة، وأقدر أعمل أي حاجة مكانك.» A promise she cannot keep,
+  // said in the first line a stranger reads.
+  assert(!SOLINA_CHARACTER.includes("أقدر أعمل أي حاجة مكانك"), "the absolute claim is still in her mouth");
+  assert(!SOLINA_CHARACTER.includes("أسهّل عليك كل حاجة"), "the absolute claim is still in her mouth");
+  assert(SOLINA_CHARACTER.includes("«أنا سولينا، مساعدتك الشخصية وصاحبتك.»"), "the exact introduction left with it");
+  // And the rule that keeps it out, as behaviour rather than a sentence to say.
+  assert(SOLINA_CHARACTER.includes("ما تدّعيش قدرة مطلقة"), "the rule against an absolute claim is gone");
+  // The trim of the same day, which this tree never received: three laws, and the tool named with them.
+  assert(!SOLINA_CHARACTER.includes("مش بتقولي إنك خلصت حاجة قبل ما تخلص"), "the duplicate claim law is back");
+  assert(SOLINA_CHARACTER.includes("واللي فاكره عنه هو وحسابه بيكون مكتوب في ذاكرة الحساب أو في أداة"), "the tool left the account law");
+});
