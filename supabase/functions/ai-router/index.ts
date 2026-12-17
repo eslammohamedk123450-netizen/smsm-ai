@@ -6993,10 +6993,19 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
    *
    * It runs after the reply is stored, so a queue that is down costs him nothing: he keeps the words
    * he already read, no row is left behind, and the turn says nothing about work it did not start.
-   * Nothing here is added to the response - he has already read the reply, and a "started" line would
-   * be a second answer to a question he is no longer waiting on.
+   *
+   * The acknowledgement is the whole point of this call, and who writes it depends on the door:
+   *
+   *   - the JSON door serves the acknowledgement as the turn's own message and passes
+   *     `acknowledge: false`, so the conversation carries one line, not two;
+   *   - the stream door cannot take back what it already painted, so the model's words there ARE the
+   *     acknowledgement and the code speaks only when the model wrote nothing around the block.
+   *
+   * Measured 17 Dec: a handed-off turn wrote nothing at all, and the only message that arrived was
+   * «جاهزة، ابدأي لما تحبي.» - an answer to a question, after a silence, with nothing saying the
+   * request had been heard.
    */
-  const handOffReply = async (order: ChatWorkOrder): Promise<void> => {
+  const handOffReply = async (order: ChatWorkOrder, options: { acknowledge?: boolean } = {}): Promise<void> => {
     if (!basicChatOnly || !chatWorkEnabled(user.id)) return;
     await handOffWork(
       {
@@ -7010,6 +7019,8 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
         userMessageId: userMessageId ?? null,
         channel: turnSurface,
         order,
+        // The turn already served the line as its reply: a second row would say it twice.
+        acknowledge: options.acknowledge,
       },
     );
   };
@@ -7366,7 +7377,13 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
           };
           closeStream();
           await finishAiRequest(streamComplete ? "completed" : "failed", messageId, messageId ? null : fullContent, finalInfo, streamComplete ? null : "stream_incomplete");
-          if (streamComplete && streamedWork?.order) await handOffReply(streamedWork.order);
+          if (streamComplete && streamedWork?.order) {
+            // The words he already read are the acknowledgement: a stream cannot take them back, and a
+            // second line saying the same thing is worse than one. The code speaks only when the model
+            // wrote nothing around the block. The stream itself is left alone: it is what makes a slow
+            // answer feel like she is talking.
+            await handOffReply(streamedWork.order, { acknowledge: !streamedWork.text.trim() });
+          }
           emit({ done: true, ...finalInfo });
           try { controller.close(); } catch { /* disconnected client */ }
         } catch (error) {
@@ -7663,6 +7680,24 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
     }
     const plainWork = basicChatOnly ? readWorkBlock(content) : null;
     if (plainWork) content = plainWork.text;
+    // A handoff turn has no result in it yet: the model's words are a preamble to work that has not
+    // happened, so the message the person reads is the acknowledgement, written by the code, and the
+    // preamble goes. Two preambles in a row say the same thing twice and the second one is worse than
+    // the first. Measured 17 Dec: the only message that arrived was «جاهزة، ابدأي لما تحبي.» - an
+    // answer to a question, arriving after a silence, saying nothing about the request being taken.
+    //
+    // Unless he was already told the work is running: three messages in a row are three requests and
+    // one answer, and a repeated «بشتغل عليها» reads as a machine. Then his own answer stands.
+    let handoffAckServed = false;
+    if (plainWork?.order && chatWorkEnabled(user.id)) {
+      const alreadySpoken = conversationId
+        ? await chatWorkAckAlreadySpoken(supabase, { userId: user.id, conversationId, now: new Date() })
+        : false;
+      if (!alreadySpoken) {
+        content = CHAT_WORK_ACK;
+        handoffAckServed = true;
+      }
+    }
     // The same removal the agent door does, for the same reason: this door stores `content` itself and
     // never passes through the serving step that drops a marker written for a model.
     content = stripModelMarkers(content);
@@ -7694,7 +7729,7 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
       total_ms: Date.now() - startedAt,
     };
     await finishAiRequest("completed", messageId, messageId ? null : content, finalInfo);
-    if (plainWork?.order) await handOffReply(plainWork.order);
+    if (plainWork?.order) await handOffReply(plainWork.order, { acknowledge: !handoffAckServed });
     return jsonResponse({ ...finalInfo, response: { choices: [{ message: { role: "assistant", content } }] } }, 200, req, latestUserMessage, hisWordsForGuards);
   } catch (error) {
     const summary = error instanceof Error ? error.message : String(error);
@@ -7916,7 +7951,7 @@ import { productChoices } from "./agent/product_choices.ts";
 import { guardFileClaims, guardPictureClaims, hasSandboxLink, isArabic, removeSandboxLinks, type RealFile } from "./file_delivery.ts";
 import { guardAvailabilityClaims } from "./availability_claim.ts";
 import { plainChatEnabled } from "../_shared/plain_chat.ts";
-import { chatWorkEnabled, createWorkBlockFilter, handOffWork, inFlightBlock, readInFlight, readWorkBlock, wakeChatWorker, workBlockInstruction, type ChatWorkOrder } from "../_shared/chat_work.ts";
+import { CHAT_WORK_ACK, chatWorkAckAlreadySpoken, chatWorkEnabled, createWorkBlockFilter, handOffWork, inFlightBlock, readInFlight, readWorkBlock, wakeChatWorker, workBlockInstruction, type ChatWorkOrder } from "../_shared/chat_work.ts";
 import { draftInstruction } from "../_shared/draft_instruction.ts";
 import { buildFreshnessInstruction, claimsFreshWording, dateOfUsedRow, daysBetween, searchAnswerCoversNothing, stripFreshWordingSentences, type EvidenceRow } from "../_shared/freshness.ts";
 import { buildEvidenceDigest } from "./agent/evidence_digest.ts";

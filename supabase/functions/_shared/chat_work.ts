@@ -15,8 +15,13 @@
 // The block is a control payload, the same house pattern as the ```agent card the app renders
 // (plumbing.ts): removed before a person reads it, on every surface, including while it streams.
 //
-// Nothing here writes a sentence for her. The words are the model's; this module only decides what
-// to do with the order and never invents a line.
+// Nothing here writes the reply. The words are the model's; this module decides what to do with the
+// order.
+//
+// It writes one line, and only one: the acknowledgement a person reads when the work is taken
+// (CHAT_WORK_ACK). That line is not a reply and not a guess about the answer - it says the request
+// was heard and the result will come. Asking a model for it produced «جاهزة، ابدأي لما تحبي.» on 17
+// Dec: an answer to a question, after a silence, with nothing saying the request had been taken.
 
 import { enqueueAgentTask, type AgentTaskJob } from "./agent_task_queue.ts";
 
@@ -207,9 +212,9 @@ function uuidBytes(uuid: string): Uint8Array {
 }
 
 /** The answer's request id: the same job always writes the same row, so a retry cannot double-post. */
-export async function chatWorkRequestId(jobId: string): Promise<string> {
+export async function chatWorkRequestId(jobId: string, kind: "answer" | "ack" = "answer"): Promise<string> {
   const space = uuidBytes(REQUEST_NAMESPACE);
-  const nameBytes = new TextEncoder().encode(`chat-work:${jobId}`);
+  const nameBytes = new TextEncoder().encode(kind === "ack" ? `chat-work-ack:${jobId}` : `chat-work:${jobId}`);
   const input = new Uint8Array(space.length + nameBytes.length);
   input.set(space, 0);
   input.set(nameBytes, space.length);
@@ -327,6 +332,14 @@ export interface HandOffDeps {
 }
 
 export interface HandOffInput {
+  /**
+   * Whether this call writes the acknowledgement.
+   *
+   * False when the turn itself already served the line as its reply: a handoff turn's message is the
+   * acknowledgement, so the row the turn stored is the row the person reads. Writing a second one
+   * here would put the same sentence in the conversation twice.
+   */
+  acknowledge?: boolean;
   userId: string;
   conversationId: string | null;
   userMessageId: string | null;
@@ -339,6 +352,54 @@ export interface HandOffOutcome {
   enqueued: boolean;
   jobId?: string;
   reason?: string;
+  /** Whether the person was told the work had started. */
+  acknowledged?: boolean;
+}
+
+/**
+ * What a person reads the moment the work is taken: written by this module, never by a model.
+ *
+ * Measured 17 Dec: a turn handed off work and wrote nothing. The only message the person got was
+ * «جاهزة، ابدأي لما تحبي.» - an answer to a question, arriving after a silence, with nothing saying
+ * the request had been heard. Asking the model for the line is what produced that sentence, so the
+ * line is written here, once, at the handoff.
+ *
+ * No time is promised. «دقيقة» and «شوية» are estimates nobody measured, and an estimate a person
+ * waits on turns into a broken promise; the job speaks for itself when it ends.
+ */
+export const CHAT_WORK_ACK = "ماشي، بشتغل عليها وهبعتلك أول ما تخلص.";
+
+/** How long after one acknowledgement a second handoff stays quiet. */
+const ACK_REPEAT_WINDOW_MS = 10 * 60 * 1000;
+
+/**
+ * Whether this conversation was already told work had started.
+ *
+ * Three messages in a row open three jobs, and three acknowledgements read as a machine answering
+ * each one. The person asked for work once and is waiting; the last thing he was told is that it is
+ * running, so a second line says nothing new.
+ */
+export async function chatWorkAckAlreadySpoken(
+  client: ChatWorkClient,
+  input: { userId: string; conversationId: string; now: Date },
+): Promise<boolean> {
+  try {
+    const since = new Date(input.now.getTime() - ACK_REPEAT_WINDOW_MS).toISOString();
+    const { data } = await client
+      .from("suly_messages")
+      .select("content, created_at")
+      .eq("conversation_id", input.conversationId)
+      .eq("user_id", input.userId)
+      .eq("role", "assistant")
+      .gte("created_at", since)
+      .order("created_at", { ascending: false })
+      .limit(1)
+      .maybeSingle();
+    return String((data as { content?: unknown } | null)?.content ?? "").trim() === CHAT_WORK_ACK;
+  } catch {
+    // A read that fails is not a reason to stay silent: the worst case is one repeated line.
+    return false;
+  }
 }
 
 /**
@@ -373,6 +434,28 @@ export async function handOffWork(deps: HandOffDeps, input: HandOffInput): Promi
     return { enqueued: false, reason: "enqueue_failed" };
   }
   let woke = false;
+  // The acknowledgement is written here, before the worker is woken, so it cannot arrive after the
+  // answer it was meant to introduce. It is its own row, with its own request id: the job's answer is
+  // keyed on `chat-work:<job>`, and a job that finds a row under that id treats the answer as already
+  // written. Two ids, two rows, one per job each.
+  let acknowledged = false;
+  const now = input.now ?? new Date();
+  if (input.conversationId && input.acknowledge !== false) {
+    try {
+      if (!(await chatWorkAckAlreadySpoken(deps.client, { userId: input.userId, conversationId: input.conversationId, now }))) {
+        const ack = await insertAssistantOnce(deps.client, {
+          userId: input.userId,
+          conversationId: input.conversationId,
+          jobId: job.id,
+          text: CHAT_WORK_ACK,
+          kind: "ack",
+        });
+        acknowledged = ack.written;
+      }
+    } catch {
+      acknowledged = false;
+    }
+  }
   try {
     woke = await deps.wake(job.id);
   } catch {
@@ -382,7 +465,7 @@ export async function handOffWork(deps: HandOffDeps, input: HandOffInput): Promi
     // The per-minute scheduler tick claims it either way: a failed wake costs latency, not the work.
     log({ event: "wake_failed", job_id: job.id });
   }
-  return { enqueued: true, jobId: job.id, reason: woke ? undefined : "wake_failed" };
+  return { enqueued: true, jobId: job.id, reason: woke ? undefined : "wake_failed", acknowledged };
 }
 
 /**
@@ -394,9 +477,9 @@ export async function handOffWork(deps: HandOffDeps, input: HandOffInput): Promi
  */
 export async function insertAssistantOnce(
   client: ChatWorkClient,
-  input: { userId: string; conversationId: string; jobId: string; text: string },
+  input: { userId: string; conversationId: string; jobId: string; text: string; kind?: "answer" | "ack" },
 ): Promise<{ written: boolean; messageId: string | null; requestId: string }> {
-  const requestId = await chatWorkRequestId(input.jobId);
+  const requestId = await chatWorkRequestId(input.jobId, input.kind ?? "answer");
   const body = String(input.text ?? "").trim();
   if (!input.conversationId || !body) return { written: false, messageId: null, requestId };
   try {
