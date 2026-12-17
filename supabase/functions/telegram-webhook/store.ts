@@ -175,7 +175,9 @@ export function randomSecret(): string {
 interface SupabaseStoreOptions {
   url: string;
   serviceRoleKey: string;
-  fetchImpl?: FetchLike;
+  /** Required: a client that falls through to the global fetch is a client whose tests read the
+   * network. */
+  fetchImpl: FetchLike;
   now?: () => number;
 }
 
@@ -189,7 +191,10 @@ export class SupabaseStore implements TelegramStore {
   constructor(options: SupabaseStoreOptions) {
     this.base = `${options.url.replace(/\/+$/, "")}/rest/v1`;
     this.key = options.serviceRoleKey;
-    this.fetchImpl = options.fetchImpl ?? ((input, init) => fetch(input, init));
+    if (typeof options.fetchImpl !== "function") {
+      throw new Error("SupabaseStore needs an injected fetchImpl: this client must never read over the live network");
+    }
+    this.fetchImpl = options.fetchImpl;
     this.now = options.now ?? (() => Date.now());
   }
 

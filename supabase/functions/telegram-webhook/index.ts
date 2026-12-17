@@ -47,6 +47,7 @@ const telegram = new TelegramClient({
   // webhook refuses updates until the channel is configured, so it is never used.
   token: config.botToken ?? "",
   logger,
+  fetchImpl: fetch,
 });
 
 // The card Telegram shows for the bot, set from here so the token never leaves the function.
