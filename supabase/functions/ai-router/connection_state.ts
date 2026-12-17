@@ -6,11 +6,27 @@
 // installed. That is the same false claim connection_context.ts was written to stop, one layer up:
 // it is not the wording that is wrong, it is who we asked.
 //
-// Google still runs through the vendor until our own Google app clears verification, so its three
-// toolkits are still read there. Every read is independent: one side failing leaves the other
-// side's answer intact, and the failed side stays absent from the map, which the block prints as
-// "unknown" rather than "not connected".
-import { getComposioConnectionStatus, readComposioApiKey, type ComposioToolkitKey } from "../_shared/composio.ts";
+// Google used to be asked of the vendor on every reply, and that was the thing he saw himself on
+// 14 Dec: «ليه دلوقتي كل شوية حد بيفتح الجيميل؟». Two call sites paid for it per agent turn (the
+// connector surface and the prompt block), and the minute-long cache only hid the second one. It is
+// gone. Neither side asks the vendor any more.
+//
+// What answers for Google now is our own record: a completed execution of one of that toolkit's
+// tools in agent_tool_execution_log. That row only exists because a read he asked for actually ran,
+// which is the strongest proof of a working connection we hold, and it costs one local query
+// instead of an outbound call per reply. Both shapes count: a named skill (`gmail.search`) and the
+// connector path (`connected_app`, whose result_summary names the toolkit). Measured on the live
+// project on 17 Dec: 70 completed gmail rows and none under a `gmail.` tool name, because every
+// mail read there went through the connector - reading only tool names would have called his
+// working Gmail unknown.
+//
+// The direction it fails in matters more than the source: no record means the toolkit is absent
+// from the map, and an absent toolkit prints as «مش معروف» - not as «مش موصول». A person who
+// connected an app a minute ago and has not used it yet is unknown, and unknown forbids both
+// claims and a connect link. Only a real tool run that fails with a not-connected answer is
+// allowed to say the app is not connected, because that is the one place the vendor answered a
+// question we were actually asking.
+import type { ComposioToolkitKey } from "../_shared/composio.ts";
 import { readGithubConnectionState } from "../_shared/github_app.ts";
 import type { ConnectionState } from "./connection_context.ts";
 
@@ -18,22 +34,77 @@ type RpcClient = {
   rpc: (name: string, args?: Record<string, unknown>) => PromiseLike<{ data: unknown; error: unknown }>;
 };
 
-/** The three Google toolkits, from the vendor. Null means the read failed. */
-async function readGoogleState(service: RpcClient, userId: string): Promise<ConnectionState | null> {
-  try {
-    const apiKey = await readComposioApiKey(service as unknown as { rpc: Function });
-    const status = await getComposioConnectionStatus(apiKey, userId);
-    return {
-      gmail: { connected: status.gmail.connected },
-      googledrive: { connected: status.googledrive.connected },
-      googlecalendar: { connected: status.googlecalendar.connected },
+/** The store client, as much of it as this module touches. Absent in a misconfigured runtime. */
+type ToolLogClient = {
+  from: (table: string) => {
+    select: (columns: string) => {
+      eq: (column: string, value: string) => {
+        eq: (column: string, value: string) => {
+          order: (column: string, options: { ascending: boolean }) => {
+            limit: (count: number) => PromiseLike<{ data: unknown; error: unknown }>;
+          };
+        };
+      };
     };
+  };
+};
+
+const TOOL_LOG_TABLE = "agent_tool_execution_log";
+
+type ToolLogRow = { tool_name?: unknown; result_summary?: unknown; completed_at?: unknown };
+/** Enough history to see a toolkit the person uses rarely, and one row per read at most. */
+const TOOL_LOG_LIMIT = 400;
+
+/**
+ * The tool-name prefixes that belong to each Google toolkit. A row is a skill id such as
+ * `gmail.search` or `calendar.list_events`, so the toolkit is the part before the first dot.
+ */
+const GOOGLE_TOOLKIT_PREFIXES: ReadonlyArray<{ key: ComposioToolkitKey; prefixes: readonly string[] }> = [
+  { key: "gmail", prefixes: ["gmail."] },
+  { key: "googledrive", prefixes: ["googledrive.", "google_drive.", "drive."] },
+  { key: "googlecalendar", prefixes: ["googlecalendar.", "calendar."] },
+];
+
+/**
+ * The three Google toolkits, from our own record of reads that actually completed. Null means the
+ * local read failed, which the caller turns into «مش معروف» rather than an empty answer.
+ */
+async function readGoogleState(service: RpcClient, userId: string): Promise<ConnectionState | null> {
+  const client = service as unknown as Partial<ToolLogClient>;
+  if (typeof client.from !== "function") return null;
+  try {
+    const { data, error } = await (client as ToolLogClient)
+      .from(TOOL_LOG_TABLE)
+      .select("tool_name, result_summary, completed_at")
+      .eq("user_id", userId)
+      .eq("status", "completed")
+      .order("completed_at", { ascending: false })
+      .limit(TOOL_LOG_LIMIT);
+    if (error) return null;
+    const rows = Array.isArray(data) ? data as Array<ToolLogRow> : [];
+    const used = new Set<string>();
+    for (const row of rows) {
+      const fromName = typeof row?.tool_name === "string" ? row.tool_name : "";
+      for (const { key, prefixes } of GOOGLE_TOOLKIT_PREFIXES) {
+        if (prefixes.some((prefix) => fromName.startsWith(prefix))) used.add(key);
+      }
+      // The connector path names the toolkit in the row's own summary instead of the tool name.
+      const summaryToolkit = row?.result_summary && typeof row.result_summary === "object"
+        ? (row.result_summary as { toolkit?: unknown }).toolkit
+        : null;
+      if (typeof summaryToolkit === "string") used.add(summaryToolkit);
+    }
+    const state: ConnectionState = {};
+    for (const { key } of GOOGLE_TOOLKIT_PREFIXES) {
+      if (used.has(key)) state[key] = { connected: true };
+    }
+    return state;
   } catch {
     return null;
   }
 }
 
-/** Every app this person has connected, as far as we could read it. */
+/** Every app this person has connected, as far as we could read it. No outbound call is made. */
 export async function readConnectionState(service: RpcClient, userId: string): Promise<ConnectionState> {
   const [github, google] = await Promise.all([
     readGithubConnectionState(service, userId),
