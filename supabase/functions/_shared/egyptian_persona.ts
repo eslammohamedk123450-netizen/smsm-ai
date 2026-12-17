@@ -439,6 +439,15 @@ const WORDING_FIXES: ReadonlyArray<[RegExp, string]> = [
   // lite drops the b- prefix on this verb: «التراوح بين 320 و350» has no verb in it.
   [/التراوح بين/gu, "بتتراوح بين"],
   [/التراوح/gu, "بتتراوح"],
+  // Her own gender, in her own words. Measured on the live door on 17 Dec, after the rule that says she
+  // speaks in the feminine was already in the prompt: «عشان أقدر أساعدك، محتاج أعرف إيه اللي بيضايقك
+  // بالظبط.» A prompt rule is a wish on a small model; this is the deterministic half. First person
+  // only - the sentence opens with it, or «أنا» stands in front of it - because «إنت محتاج» is his
+  // gender and «محتاج» inside a quotation is not hers to change.
+  [/(^|[.!؟\n،]\s*)محتاج(?=\s+[\p{L}])/gu, "$1محتاجة"],
+  [/(أنا\s+)محتاج(?=\s+[\p{L}])/gu, "$1محتاجة"],
+  [/(^|[.!؟\n،]\s*)مش\s+قادر(?=\s+[\p{L}])/gu, "$1مش قادرة"],
+  [/(أنا\s+)مش\s+قادر(?=\s+[\p{L}])/gu, "$1مش قادرة"],
   // ص/س: the wrong letter leaves a real word, so nothing but a closed list can catch it. These are
   // idioms, not a letter swapper: «بيسبح في البحر» and «تسبح لله» are correct and stay untouched.
   [/تسبح على خير/gu, "تصبح على خير"],
