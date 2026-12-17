@@ -160,3 +160,16 @@ Deno.test("places: geocoding names the governorate from the live result", async 
   assert(place?.governorate === "الدقهلية", `expected الدقهلية, got ${place?.governorate}`);
   assert(place?.latitude === 30.7169001, "the coordinate must be the source's");
 });
+
+// Added with the conversion on 17 Dec: the fall-through to the live network is gone, and this is what
+// keeps it out. A grounding that quietly fetches is a test whose verdict depends on the network.
+Deno.test("grounding refuses to run without an injected fetch", async () => {
+  let threw = false;
+  try {
+    await buildEgyptGrounding({ text: "الدولار بكام النهاردة", fetchImpl: undefined as unknown as typeof fetch });
+  } catch (error) {
+    threw = true;
+    assert(String(error).includes("needs an injected fetchImpl"), `unexpected error: ${String(error)}`);
+  }
+  assert(threw, "buildEgyptGrounding ran without a fetch instead of refusing");
+});

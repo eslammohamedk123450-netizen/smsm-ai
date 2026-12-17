@@ -232,7 +232,7 @@ const TAVILY = "https://api.tavily.com/search";
 const USER_AGENT = "suly-egypt-grounding/1.0 (+https://suly.cloud)";
 
 /** Coordinates for a place name, from OpenStreetMap. The gazetteer only names the governorate. */
-export async function geocodeEgyptPlace(query: string, fetchImpl: EgyptFetchLike = fetch): Promise<EgyptPlace | null> {
+export async function geocodeEgyptPlace(query: string, fetchImpl: EgyptFetchLike): Promise<EgyptPlace | null> {
   const local = governorateForPlace(query);
   const url = `${NOMINATIM}?q=${encodeURIComponent(query)}&countrycodes=eg&format=jsonv2&accept-language=ar&limit=1`;
   try {
@@ -486,7 +486,7 @@ async function readPricePage(url: string, fetchImpl: EgyptFetchLike): Promise<st
   }
 }
 
-export async function egyptPriceSearch(query: string, apiKey: string, fetchImpl: EgyptFetchLike = fetch): Promise<EgyptPriceHit[]> {
+export async function egyptPriceSearch(query: string, apiKey: string, fetchImpl: EgyptFetchLike): Promise<EgyptPriceHit[]> {
   if (!apiKey) return [];
   try {
     const response = await fetchImpl(TAVILY, {
@@ -548,11 +548,16 @@ export async function buildEgyptGrounding(input: {
   text: string;
   tavilyKey?: string;
   now?: Date;
-  fetchImpl?: EgyptFetchLike;
+  fetchImpl: EgyptFetchLike;
 }): Promise<EgyptGrounding | null> {
   const intent = detectEgyptIntent(input.text);
   if (!intent) return null;
-  const fetchImpl = input.fetchImpl ?? fetch;
+  // Required, not defaulted. A grounding that quietly reaches the live network is a grounding whose
+  // test passes on a laptop and fails on a runner, and it reads the outside world during a test.
+  const fetchImpl = input.fetchImpl;
+  if (typeof fetchImpl !== "function") {
+    throw new Error("buildEgyptGrounding needs an injected fetchImpl: grounding must never read over the live network");
+  }
   const now = input.now ?? new Date();
 
   if (intent.kind === "prayer") {

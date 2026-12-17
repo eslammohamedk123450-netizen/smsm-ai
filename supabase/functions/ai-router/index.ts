@@ -3301,7 +3301,7 @@ async function handleRequest(req: Request, turnClock: TurnClock = createTurnCloc
       const { data: tavilySecret } = await supabase.rpc("suly_service_get_tavily_api_key");
       if (typeof tavilySecret === "string") tavilyKey = tavilySecret;
     }
-    egyptGrounding = await buildEgyptGrounding({ text: latestUserMessage, tavilyKey }).catch(() => null);
+    egyptGrounding = await buildEgyptGrounding({ text: latestUserMessage, tavilyKey, fetchImpl: fetch }).catch(() => null);
     // The source classes a price block refused, in the log and never in her mouth: a thin source list is
     // widened from this line, and the sentence he reads stays one clause long.
     if (egyptGrounding?.rejected?.length) {
