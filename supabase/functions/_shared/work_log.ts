@@ -66,9 +66,20 @@ export function cairoDayLabel(now: Date = new Date()): string {
 }
 
 /**
- * The block she reads as her own day's work. Null when there is nothing to say.
+ * The product's news, and only on the founder's own account. Null everywhere else.
+ *
+ * Measured on 17 Dec on a brand-new throwaway account (f3fc3a13): after one turn about a project of
+ * his own, the next turn asked «فين وصلنا في المشروع؟» and the answer was «الـ Telegram شغال بالكامل،
+ * الرسائل الصوتية داخلة وخارجة... فجوة الـ2.79 ثانية قبل الراوتر». That is this log - 154 rows, none
+ * of them his - read as his own project. The header said «في شغلك» and that word is what made the
+ * model answer with it: the log is the product's, and telling the model it is his is the whole bug.
+ *
+ * So the block is bound to the founder's account at the place it is built, because suly_work_log has
+ * no owner column and a column added to 154 rows would still be a guess about who they belong to.
+ * Any other account does not get a shortened log or a vaguer one: it does not get a log.
  */
-export function buildWorkLogBlock(rows: WorkLogRow[], dayLabel: string): string | null {
+export function buildWorkLogBlock(rows: WorkLogRow[], dayLabel: string, options: { isOwner?: boolean } = {}): string | null {
+  if (options.isOwner !== true) return null;
   if (!Array.isArray(rows) || rows.length === 0) return null;
   const lines: string[] = [];
   for (const row of rows) {
@@ -80,9 +91,9 @@ export function buildWorkLogBlock(rows: WorkLogRow[], dayLabel: string): string 
   }
   if (lines.length === 0) return null;
   return [
-    `دي الحاجات اللي اتصلحت في شغلك النهاردة (${dayLabel})، من سجل الشغل نفسه:`,
+    `دي أخبار المنتج النهاردة (${dayLabel})، من سجل الشغل: ده شغل على سولينا نفسها، مش على حاجة صاحب الحساب بيعملها.`,
     ...lines,
-    "لو سأل «إيه اللي اتصلح النهاردة» أو «لخص لي آخر شغل النهاردة»، جاوب من السطور دي بالمعنى اللي هو يفهمه، من غير ما تقول إنك مش معاك سجل، ومن غير أسماء ملفات ولا أرقام نسخ ولا كلمة «صفوف».",
+    "لو سأل «إيه اللي اتصلح النهاردة» أو «لخص لي آخر شغل النهاردة»، جاوب من السطور دي على إنها أخبار المنتج، من غير ما تقول إنك مش معاك سجل، ومن غير أسماء ملفات ولا أرقام نسخ ولا كلمة «صفوف». ومتقوليش إن دي حاجة هو عملها.",
   ].join("\n");
 }
 
