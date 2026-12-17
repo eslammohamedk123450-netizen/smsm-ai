@@ -19,8 +19,13 @@ function git(cwd: string, ...args: string[]): string {
   return result.out;
 }
 
-function script(repo: string, target: string): { code: number; out: string } {
-  const result = new Deno.Command("sh", { args: [SCRIPT, repo, target], stdout: "piped", stderr: "piped" }).outputSync();
+function script(repo: string, target: string, env: Record<string, string> = {}): { code: number; out: string } {
+  const result = new Deno.Command("sh", {
+    args: [SCRIPT, repo, target],
+    env: { ...env },
+    stdout: "piped",
+    stderr: "piped",
+  }).outputSync();
   return { code: result.code, out: new TextDecoder().decode(result.stdout).trim() };
 }
 
@@ -83,4 +88,69 @@ Deno.test("a working-tree gate is not compared, because it is not a commit gate"
   const result = script(dir, "--worktree");
   check(result.code === 0, `a working-tree gate was refused by the live-tip step: ${result.out}`);
   check(result.out.includes("not a commit gate"), result.out);
+});
+
+// 17 Dec: the comparison moved from the branch head to the bytes that are deployed, per function. The
+// case it exists for is a one-function fix: it contains what is running, and it does not contain the
+// branch head, which carries work that has never been published. The old rule refused it, and a held
+// commit behind the head then blocked a fix for a live defect.
+
+/** The same repository, with a deploy record for one function. */
+function withDeployRecord(dir: string, fn: string, sha: string): string {
+  const records = `${dir}/deploy-records`;
+  Deno.mkdirSync(records, { recursive: true });
+  Deno.writeTextFileSync(`${records}/${fn}.txt`, `${sha} 2026-12-17T15:00:00Z\n`);
+  return records;
+}
+
+Deno.test("a one-function fix passes when it contains what is deployed, and the branch-head rule would refuse it", () => {
+  const { dir, old, branch } = fixture();
+  const records = withDeployRecord(dir, "ai-router", old);
+  const deployed = script(dir, branch, { DEPLOY_RECORDS_DIR: records });
+  check(deployed.code === 0, `a change that contains the deployed bytes was refused: ${deployed.out}`);
+  check(deployed.out.includes("ai-router"), `the pass message does not name the function: ${deployed.out}`);
+  check(deployed.out.includes(old.slice(0, 7)), `the pass message does not name the deployed sha: ${deployed.out}`);
+  // The proof that this is a change and not a loosening: the branch-head rule refuses the same commit.
+  const byRef = script(dir, branch, { DEPLOY_RECORDS_DIR: records, LIVE_TIP_MODE: "ref" });
+  check(byRef.code === 1, `the branch-head rule accepted the same commit, so this test proves nothing: ${byRef.out}`);
+});
+
+Deno.test("a change that does not contain what is deployed for a function is refused, and the function is named", () => {
+  const { dir, live, branch } = fixture();
+  // The live tip is not in the branch, so deploying the branch would revert it.
+  const records = withDeployRecord(dir, "ai-router", live);
+  const result = script(dir, branch, { DEPLOY_RECORDS_DIR: records });
+  check(result.code === 1, `a change missing the deployed bytes passed: ${result.out}`);
+  check(result.out.includes("ai-router"), `the refusal does not name the function: ${result.out}`);
+  check(result.out.includes("does not contain what is deployed for"), result.out);
+});
+
+Deno.test("a deploy record whose sha this checkout does not have refuses rather than passing blind", () => {
+  const { dir, branch } = fixture();
+  const records = withDeployRecord(dir, "ai-router", "0123456789012345678901234567890123456789");
+  const result = script(dir, branch, { DEPLOY_RECORDS_DIR: records });
+  check(result.code === 1, `an unreadable deploy record passed: ${result.out}`);
+  check(result.out.includes("not in this checkout"), result.out);
+});
+
+Deno.test("with no deploy records the comparison falls back to the ref and says so", () => {
+  const { dir, branch } = fixture();
+  const result = script(dir, branch, { DEPLOY_RECORDS_DIR: `${dir}/no-such-records` });
+  check(result.code === 1, result.out);
+  check(result.out.includes("no deploy records"), `the step changed its comparison silently: ${result.out}`);
+  check(result.out.includes("origin/release/v1"), result.out);
+});
+
+Deno.test("the deployed-shas file decides, and a function missing from it is refused by name", () => {
+  const { dir, old, branch } = fixture();
+  const shas = `${dir}/deploy-shas.txt`;
+  Deno.writeTextFileSync(shas, `# <sha> <function>\n${old} ai-router\n`);
+  const ok = script(dir, branch, { DEPLOYED_SHAS_FILE: shas });
+  check(ok.code === 0, `a change that contains the recorded deploy was refused: ${ok.out}`);
+  check(ok.out.includes("deploy-shas.txt"), `the pass does not say which file it read: ${ok.out}`);
+
+  Deno.writeTextFileSync(shas, `${old} ai-router\n${"f".repeat(40)} telegram-webhook\n`);
+  const bad = script(dir, branch, { DEPLOYED_SHAS_FILE: shas });
+  check(bad.code === 1, `a sha this checkout does not have passed: ${bad.out}`);
+  check(bad.out.includes("telegram-webhook"), `the refusal does not name the function: ${bad.out}`);
 });
