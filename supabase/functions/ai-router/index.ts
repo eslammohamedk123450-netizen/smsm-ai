@@ -3181,7 +3181,13 @@ async function handleRequest(req: Request, turnClock: TurnClock = createTurnCloc
   // from the same rows when the message is about the work, and two blocks describing one subject is
   // 471 characters on every turn - measured, including on «مساء الخير» and «بت». Skipping it on the
   // chat path also skips its read.
-  const workLogBlock = internalBrainCall || basicChatOnly ? null : buildWorkLogBlock(await readWorkLog(supabase, { userId: user.id }), cairoDayLabel());
+  // The work log is the product's, not his: it is read for the founder's own account only, and the
+  // block says so in its own words. Any other account gets no block at all - not a shorter one, not a
+  // vaguer one. Measured on 17 Dec: a brand-new account asked «فين وصلنا في المشروع؟» about its own
+  // project and was answered with this log, because the header called it his work.
+  const workLogBlock = internalBrainCall || basicChatOnly || !speakerIsOwner
+    ? null
+    : buildWorkLogBlock(await readWorkLog(supabase, { userId: user.id }), cairoDayLabel(), { isOwner: true });
 
   // الركن الهادي: the last games he played with her, as one sentence, so she can bring it up the way
   // a friend would instead of waiting to be asked. Null when he has never played, and null when the

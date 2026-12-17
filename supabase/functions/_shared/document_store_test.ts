@@ -12,6 +12,7 @@ import {
   readDocumentEnvelope,
   recentDocumentId,
   storeDocument,
+  newestDocumentForConversation,
 } from "./document_store.ts";
 import { splitDocumentParts } from "./document_parts.ts";
 
@@ -143,4 +144,48 @@ Deno.test("the newest document a conversation mentions is the one a question is 
   const text = `[ملف «أ» — solina-doc:${first}]\nكلام\n[ملف «ب» — solina-doc:${second}]`;
   assertEquals(recentDocumentId(text), second);
   assertEquals(recentDocumentId("مفيش ملف هنا"), null);
+});
+
+/** A client that answers with the rows it was given and records how it was asked. */
+function documentClient(rows: Record<string, unknown>[]) {
+  const calls: string[] = [];
+  const chain: any = {
+    select: (columns: string) => { calls.push(`select:${columns}`); return chain; },
+    eq: (column: string, value: unknown) => { calls.push(`eq:${column}=${String(value)}`); return chain; },
+    order: () => chain,
+    limit: () => chain,
+    then: (resolve: (value: unknown) => void) => resolve({ data: rows, error: null }),
+  };
+  return { client: { from: (table: string) => { calls.push(`from:${table}`); return chain; } }, calls };
+}
+
+Deno.test("a document stored with no conversation is still found on another conversation", async () => {
+  // Measured on 17 Dec on his own account: «فاتورة-النور.pdf» was stored with conversation_id NULL
+  // (row 9565a088) and a turn on another conversation could not reach it, because the read filtered
+  // by the conversation. A conversation is a filter only when the row is guaranteed to carry one.
+  const { client, calls } = documentClient([
+    { id: "doc-1", name: "فاتورة-النور.pdf", telegram_file_id: null, conversation_id: null },
+  ]);
+  const found = await newestDocumentForConversation(client, { userId: "u1", conversationId: "c-other" });
+  assertEquals(found?.id, "doc-1");
+  assertEquals(calls.includes("eq:conversation_id=c-other"), false, `the conversation is not a filter: ${calls.join(",")}`);
+  assertEquals(calls.includes("eq:user_id=u1"), true, `the account is the filter: ${calls.join(",")}`);
+});
+
+Deno.test("the current conversation's document wins over one with no conversation", async () => {
+  const { client } = documentClient([
+    { id: "doc-null", name: "قديم.pdf", telegram_file_id: null, conversation_id: null },
+    { id: "doc-here", name: "هنا.pdf", telegram_file_id: null, conversation_id: "c-here" },
+    { id: "doc-elsewhere", name: "مكان تاني.pdf", telegram_file_id: null, conversation_id: "c-other" },
+  ]);
+  const found = await newestDocumentForConversation(client, { userId: "u1", conversationId: "c-here" });
+  assertEquals(found?.id, "doc-here");
+});
+
+Deno.test("a document from another conversation is the last resort, never the first answer", async () => {
+  const { client } = documentClient([
+    { id: "doc-elsewhere", name: "مكان تاني.pdf", telegram_file_id: null, conversation_id: "c-other" },
+  ]);
+  const found = await newestDocumentForConversation(client, { userId: "u1", conversationId: "c-here" });
+  assertEquals(found?.id, "doc-elsewhere", "an account's document is not lost because it was filed elsewhere");
 });
