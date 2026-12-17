@@ -1,6 +1,6 @@
 // The work-log block, tested on the exact question that failed on 13 Dec.
 
-import { assert, assertEquals } from "jsr:@std/assert";
+import { assert, assertEquals, assertStringIncludes } from "jsr:@std/assert";
 import { buildWorkLogBlock, cairoDayLabel, cairoDayStartIso, readWorkLog } from "./work_log.ts";
 
 const ROWS = [
@@ -9,7 +9,7 @@ const ROWS = [
 ];
 
 Deno.test("today's fixes are in the block, newest first, as a sentence", () => {
-  const block = buildWorkLogBlock(ROWS, "١٣ ديسمبر ٢٠٢٦");
+  const block = buildWorkLogBlock(ROWS, "١٣ ديسمبر ٢٠٢٦", { isOwner: true });
   assert(block !== null, "the block was empty with rows to show");
   assert(block!.includes("الأبجدية ٣٠ حرف مش ٣٢"), block!);
   assert(block!.includes("جوجل بقت بتسأل أي حساب"), block!);
@@ -23,13 +23,13 @@ Deno.test("today's fixes are in the block, newest first, as a sentence", () => {
 });
 
 Deno.test("no rows means no block, not an empty promise", () => {
-  assertEquals(buildWorkLogBlock([], "١٣ ديسمبر ٢٠٢٦"), null);
-  assertEquals(buildWorkLogBlock([{ title: null, fix: null, created_at: null }], "١٣ ديسمبر ٢٠٢٦"), null);
+  assertEquals(buildWorkLogBlock([], "١٣ ديسمبر ٢٠٢٦", { isOwner: true }), null);
+  assertEquals(buildWorkLogBlock([{ title: null, fix: null, created_at: null }], "١٣ ديسمبر ٢٠٢٦", { isOwner: true }), null);
 });
 
 Deno.test("six lines at most, so a long day does not become a dump", () => {
   const many = Array.from({ length: 20 }, (_, index) => ({ title: `إصلاح ${index}`, fix: "تفاصيل", created_at: null }));
-  const block = buildWorkLogBlock(many, "١٣ ديسمبر ٢٠٢٦")!;
+  const block = buildWorkLogBlock(many, "١٣ ديسمبر ٢٠٢٦", { isOwner: true })!;
   const lines = block.split("\n").filter((line) => line.startsWith("- "));
   assertEquals(lines.length, 6);
 });
@@ -68,4 +68,19 @@ Deno.test("another account's work never reaches this account's prompt", async ()
   // With no account named, only the project-wide rows may show.
   const anonymous = await readWorkLog(fake, {});
   assertEquals(anonymous.map((row) => row.title), ["إصلاح للمشروع كله"]);
+});
+
+Deno.test("the work log is product news on the founder's account, and absent everywhere else", () => {
+  // Measured on 17 Dec on a brand-new account (f3fc3a13): one turn about his own project, then
+  // «فين وصلنا في المشروع؟» answered with «الـ Telegram شغال بالكامل... فجوة الـ2.79 ثانية قبل
+  // الراوتر» - this log, read as his project, because the header said «في شغلك».
+  const rows = [{ title: "الراوتر", fix: "اتصلح في آخر نسخة", created_at: "2026-12-17T08:00:00Z" }];
+  // Another account: no block at all. Not shorter, not vaguer - absent.
+  assertEquals(buildWorkLogBlock(rows, "١٧ ديسمبر ٢٠٢٦", { isOwner: false }), null);
+  assertEquals(buildWorkLogBlock(rows, "١٧ ديسمبر ٢٠٢٦"), null, "the default is not the owner");
+  // The founder: a block that says whose work it is.
+  const block = buildWorkLogBlock(rows, "١٧ ديسمبر ٢٠٢٦", { isOwner: true })!;
+  assertStringIncludes(block, "أخبار المنتج");
+  assertStringIncludes(block, "سولينا نفسها");
+  assertEquals(block.includes("في شغلك"), false, block);
 });
