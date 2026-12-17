@@ -407,3 +407,22 @@ Deno.test("a reply that was only an address is a sentence, not a period", () => 
   // What is not empty is untouched.
   assertEquals(guardChatAnswer("تمام يا فندم."), "تمام.", "a real sentence was replaced");
 });
+
+Deno.test("her own gender is corrected, and his address is not", () => {
+  // The two shapes that shipped wrong on 17 Dec: a question mark in front of «محتاج» made it
+  // sentence-initial, and the first version of the rule flipped it into his address.
+  for (const his of [
+    "وإنت؟ محتاج حاجة؟",
+    "على تيليجرام وعلى الموقع. محتاج حاجة؟",
+    "وإنت؟ مش قادر تفتحه؟",
+    "قال إنه تعبان. محتاج يرتاح شوية.",
+    "هو قال «محتاج أروح» وخلص.",
+  ]) {
+    assertEquals(normalizeEgyptianWording(his), his, `his address was rewritten: ${his}`);
+  }
+  // And hers is still corrected, which is the whole point of the rule.
+  assertEquals(normalizeEgyptianWording("محتاج أظبطلك تذكير."), "محتاجة أظبطلك تذكير.");
+  assertEquals(normalizeEgyptianWording("أنا محتاج أقولك حاجة."), "أنا محتاجة أقولك حاجة.");
+  assertEquals(normalizeEgyptianWording("مش قادر أفتح الملف."), "مش قادرة أفتح الملف.");
+  assertEquals(normalizeEgyptianWording("وإنت؟ محتاج حاجة؟ تمام، محتاج أقولك."), "وإنت؟ محتاج حاجة؟ تمام، محتاجة أقولك.");
+});
