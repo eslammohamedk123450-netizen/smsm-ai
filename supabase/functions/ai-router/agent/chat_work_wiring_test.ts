@@ -60,8 +60,13 @@ Deno.test("the handed-off turn runs the agent path, and only with the queue's ow
   const index = await read("../index.ts");
   check(index.includes('req.headers.get("x-suly-chat-work-key") === serviceRoleKey'), "the work route has no proof");
   check(index.includes('const executionMode: ExecutionMode = chatWorkCall ? "agent"'), "a work turn is forced back to plain chat");
-  check(index.includes("if (!basicChatOnly || !chatWorkEnabled(user.id)) return;"), "the handoff can run on the agent path, or ignores its switch");
-  check(index.includes("chatWorkEnabled(user.id) ? workBlockInstruction() : \"\""), "the instruction ignores the account list");
+  // The switch is consulted at every place that can open or describe work, and it is given the
+  // conversation's own is_test flag. Pinning the whole call is what turned this red on a change that
+  // added that flag, so it pins what carries the rule: the account check stays, and the flag travels
+  // with it to every site rather than to the one that happened to be edited.
+  const switchCalls = index.match(/chatWorkEnabled\(user\.id, \{ isTest: conversationIsTest \}\)/g) ?? [];
+  check(switchCalls.length >= 3, "the switch is not consulted with the conversation's test flag at every site that decides: " + switchCalls.length);
+  check(index.includes("if (!basicChatOnly || !chatWorkEnabled(user.id"), "the handoff can run on the agent path, or ignores its switch");
 });
 
 Deno.test("she reads what is in flight on every plain turn", async () => {

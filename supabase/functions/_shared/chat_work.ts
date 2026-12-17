@@ -39,10 +39,16 @@ import { enqueueAgentTask, type AgentTaskJob } from "./agent_task_queue.ts";
  */
 export function chatWorkEnabled(
   userId: string | null | undefined,
-  input: { env?: (key: string) => string | undefined } = {},
+  input: { env?: (key: string) => string | undefined; isTest?: boolean } = {},
 ): boolean {
   const env = input.env ?? ((key: string) => Deno.env.get(key));
+  // The kill switch comes first and wins over every other reason to open the door, including a test
+  // conversation: a switch one kind of row can step around is not a switch.
   if (String(env("S0LY_CHAT_WORK") ?? "").trim().toLowerCase() === "off") return false;
+  // A conversation flagged `is_test` is a test, not a person, so the door opens there without putting
+  // a probe account on the list of real accounts. The flag is read from the conversation row by the
+  // caller, never from the request body: a client cannot ask for it.
+  if (input.isTest === true) return true;
   const list = String(env("S0LY_CHAT_WORK_USERS") ?? "").trim();
   if (!list) return false;
   if (list === "*") return true;

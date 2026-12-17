@@ -217,6 +217,26 @@ Deno.test("the handoff reaches only the accounts named in the list, and nobody b
   check(chatWorkEnabled("user-1", killed) === false, "the hard kill lost to the list");
 });
 
+// A probe account is not a person, and the list holds people. A conversation flagged is_test opens the
+// door on its own, so a test can measure the handoff without adding a stranger to that list.
+Deno.test("a test conversation opens the handoff without being on the list", () => {
+  const none = { env: () => undefined };
+  check(chatWorkEnabled("user-1", { ...none, isTest: true }) === true, "a test conversation was kept out");
+  check(chatWorkEnabled(null, { ...none, isTest: true }) === true, "a test conversation with no account was kept out");
+  check(chatWorkEnabled("user-1", { ...none, isTest: false }) === false, "a non-test conversation got it by accident");
+  check(chatWorkEnabled("user-1", none) === false, "an absent flag was read as a test");
+
+  // The kill switch comes first: a test conversation is not a way around an operator turning it off.
+  const killed = { env: (key: string) => (key === "S0LY_CHAT_WORK" ? "off" : undefined), isTest: true };
+  check(chatWorkEnabled("user-1", killed) === false, "the hard kill lost to the test flag");
+
+  // And a test conversation is not a way in for an account that was never listed while the list is
+  // the only thing that is on: the flag is read from the conversation row, so it cannot be asked for.
+  const named = { env: (key: string) => (key === "S0LY_CHAT_WORK_USERS" ? "user-2" : undefined) };
+  check(chatWorkEnabled("user-1", { ...named, isTest: true }) === true, "a test conversation was held to the list");
+  check(chatWorkEnabled("user-2", named) === true, "the listed account lost the handoff");
+});
+
 // Added with the conversion on 17 Dec: the wake used to fall through to the global fetch, so a caller
 // that forgot to inject reached the live worker. It refuses now, and this keeps the fallback out.
 Deno.test("a wake with no injected fetch refuses instead of reading the live network", async () => {

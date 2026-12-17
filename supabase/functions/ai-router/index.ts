@@ -2274,7 +2274,7 @@ async function handleRequest(req: Request, turnClock: TurnClock = createTurnCloc
   if (basicChatOnly) {
     // The one door out of plain chat. No matcher, no word list: the model decides whether the message
     // needs work, and says so in a block the server reads and the person never sees.
-    const chatSystemPrompt = [systemPrompt, chatWorkEnabled(user.id) ? workBlockInstruction() : ""].filter((part) => part.trim().length > 0).join("\n\n");
+    const chatSystemPrompt = [systemPrompt, chatWorkEnabled(user.id, { isTest: conversationIsTest }) ? workBlockInstruction() : ""].filter((part) => part.trim().length > 0).join("\n\n");
     if (chatSystemPrompt.trim()) {
       messages.unshift({ role: "system", content: chatSystemPrompt });
     }
@@ -7054,7 +7054,7 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
    * request had been heard.
    */
   const handOffReply = async (order: ChatWorkOrder, options: { acknowledge?: boolean } = {}): Promise<void> => {
-    if (!basicChatOnly || !chatWorkEnabled(user.id)) return;
+    if (!basicChatOnly || !chatWorkEnabled(user.id, { isTest: conversationIsTest })) return;
     await handOffWork(
       {
         client: supabase,
@@ -7745,7 +7745,7 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
     // Unless he was already told the work is running: three messages in a row are three requests and
     // one answer, and a repeated «بشتغل عليها» reads as a machine. Then his own answer stands.
     let handoffAckServed = false;
-    if (plainWork?.order && chatWorkEnabled(user.id)) {
+    if (plainWork?.order && chatWorkEnabled(user.id, { isTest: conversationIsTest })) {
       const alreadySpoken = conversationId
         ? await chatWorkAckAlreadySpoken(supabase, { userId: user.id, conversationId, now: new Date() })
         : false;
