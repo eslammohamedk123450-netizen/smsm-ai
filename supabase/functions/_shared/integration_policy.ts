@@ -737,7 +737,7 @@ export const APOLOGY_RULE_EN =
   "When you get something wrong: apologise, say exactly what you did, and revert it if you can. If you cannot revert it, say so plainly instead of softening it. No pretending, no quiet cleanup.";
 
 export const APOLOGY_RULE_AR =
-  "لو غلطت في حاجة: اعتذر، قول بالظبط عملت إيه، وارجّعها لو تقدر. لو مش قادر ترجّعها، قول كده بصراحة من غير ما تجمّلها.";
+  "لو حصل غلط من ناحية حاجة: الاعتذار بيقول الغلط بالظبط، والحاجة بترجع لو ينفع. ولو مش ينفع، الرد بيقول كده بصراحة من غير تجميل.";
 
 /**
  * What the planner is told about secrets. The vault has no tool that returns a value, so these

@@ -685,3 +685,36 @@ Deno.test("the log says what failed, not just that something did", async () => {
   const failed = events.find((event) => event.event === "part_failed");
   assert(failed && String(failed.reason).includes("429"), JSON.stringify(failed));
 });
+
+Deno.test("wiring: a summary that repeats the instruction it was given is cleaned before it is stored", async () => {
+  // Measured on the door, 17 Dec: the reply ended with a line of the rule itself. The guard is verbatim
+  // and lives at the two places a model's text becomes a summary, so a copied line cannot be stored as
+  // part of the book or merged into it.
+  const text = await Deno.readTextFile(new URL("./document_summary_parts.ts", import.meta.url));
+  assert(
+    text.includes("const cleaned = stripCopiedInstruction(answer.trim(), [PART_SYSTEM]);"),
+    "the part summary is stored without a check for a copied instruction",
+  );
+  assert(
+    text.includes("const cleaned = stripCopiedInstruction(answer.trim(), [MERGE_SYSTEM]);"),
+    "the merged summary is written without a check for a copied instruction",
+  );
+  assert(
+    text.includes("const summary = cleaned.text.slice(0, PART_SUMMARY_CHARS);"),
+    "the unchecked text is what gets stored",
+  );
+});
+
+Deno.test("the three rules that leaked hand over behaviour, not the words to say", async () => {
+  // The durable half. A rule written as «قولي X» puts the sentence in the model's mouth; these three
+  // were measured leaking, and each one now describes what the reply does instead.
+  const parts = await Deno.readTextFile(new URL("./document_summary_parts.ts", import.meta.url));
+  const claims = await Deno.readTextFile(new URL("./state_claim_rule.ts", import.meta.url));
+  const policy = await Deno.readTextFile(new URL("./integration_policy.ts", import.meta.url));
+  assert(!parts.includes("ومتقوليش إنك مش قادرة تفتحه"), "the file rule still hands over the sentence");
+  assert(parts.includes("الملف عندك ومتاح ليك، ومتقوليش عكسه"), "the file rule lost the behaviour it states");
+  assert(!claims.includes("قولي إنك ما قدرتيش، واعرضي أقرب حاجة"), "the claim rule still hands over the sentence");
+  assert(claims.includes("الرد بيقول كده ويقترح أقرب بديل"), "the claim rule lost the behaviour it states");
+  assert(!policy.includes("اعتذر، قول بالظبط عملت إيه"), "the apology rule still hands over the sentence");
+  assert(policy.includes("الاعتذار بيقول الغلط بالظبط"), "the apology rule lost the behaviour it states");
+});
