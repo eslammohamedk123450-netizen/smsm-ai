@@ -108,11 +108,15 @@ export const RESEARCH_SKILLS: SkillSpec[] = [
       // Only a page that opened is a source. A search result's snippet is not the page, so it is
       // never cited as one: citing it would be a link the person clicks and finds nothing behind.
       const pages: Array<{ url: string; title: string; text: string }> = [];
+      // Every source is a page that has to be opened, and only the context's fetch may open it.
+      // Without one there is no page, and a search result's snippet is not a source.
+      const httpFetch = ctx.httpFetch;
+      if (!httpFetch) return fail("مش قادرة أفتح المصادر من غير اتصال، والمسار ده مش موصّل بأي اتصال.", "fetch_unavailable");
       for (const hit of hits.slice(0, wanted)) {
         const url = safeHttpUrl(hit.url);
         if (!url) continue;
         try {
-          const page = await readPage(url, crawlKey?.key, ctx.httpFetch ?? fetch);
+          const page = await readPage(url, crawlKey?.key, httpFetch);
           if (page.text.length > 200) pages.push({ url: url.toString(), title: hit.title || page.title, text: page.text.slice(0, 6000) });
         } catch {
           // Unreadable page: skipped, not cited.

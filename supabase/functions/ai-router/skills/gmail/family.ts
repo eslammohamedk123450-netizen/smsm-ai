@@ -235,10 +235,22 @@ export const GMAIL_SKILL_SPECS: SkillSpec[] = [
           refused: "draft_not_recorded",
         };
       }
+      // The card is posted over the fetch the skill was handed. Without one the card cannot be built,
+      // and building it on the global fetch would put a live request behind a skill that was never
+      // given a connection.
+      const httpFetch = ctx.httpFetch;
+      if (!httpFetch) {
+        return {
+          ok: false,
+          text: "مش قادرة أجهّز الكارت من غير اتصال، والمسار ده مش موصّل بأي اتصال.",
+          data: null,
+          refused: "fetch_unavailable",
+        };
+      }
       const posted = await postMailCard({
         supabase: ctx.supabase as never,
         userId: ctx.userId,
-        fetchImpl: ctx.httpFetch ?? fetch,
+        fetchImpl: httpFetch,
         requestId: String(ctx.approval?.requestId ?? crypto.randomUUID()),
         userOperation: String(ctx.approval?.userOperation ?? ctx.userText ?? ""),
         kind: recorded.kind,

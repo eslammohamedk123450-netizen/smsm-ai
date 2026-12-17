@@ -55,6 +55,20 @@ Deno.test("reading.link_summary: a private address is refused before any fetch",
   assertEquals(capture.calls, 0, "the model was called for a refused link");
 });
 
+// The caller passes the fetch it was handed, not `ctx.httpFetch ?? fetch`. A skill with no fetch has
+// no way to open a page, and the global fetch is not a fallback: it is a live request behind a path
+// that was never given a connection.
+Deno.test("reading.link_summary: no fetch in the context is said, not filled in from the global one", async () => {
+  const { ctx, capture } = stubCtx();
+  const result = await runSkill("reading.link_summary", { url: "https://example.com/article" }, {
+    ...ctx,
+    httpFetch: undefined,
+  });
+  assertEquals(result.ok, false);
+  assertEquals(result.refused, "fetch_unavailable");
+  assertEquals(capture.calls, 0, "the model was called although there was no way to read the page");
+});
+
 Deno.test("reading.pdf_text: a private address is refused before any fetch", async () => {
   const { ctx } = stubCtx();
   const result = await runSkill("reading.pdf_text", { url: "http://127.0.0.1:5432/x.pdf" }, ctx);

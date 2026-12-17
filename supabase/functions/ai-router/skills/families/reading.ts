@@ -324,7 +324,13 @@ export const READING_SKILLS: SkillSpec[] = [
       const url = safeHttpUrl(input.url);
       if (!url) return fail("الرابط غير صالح أو ليس رابطاً عاماً.", "bad_url");
       if (!ctx.llm) throw new Error("llm_unavailable");
-      const page = await readPage(url, undefined, ctx.httpFetch ?? fetch);
+      // A skill opens pages through the fetch it was handed, never through the global one: a reader
+      // that falls back to fetch works in a test and reaches the live network in production, and
+      // nothing in the record says which of the two ran. Without a fetch there is no page to read,
+      // and saying so is the answer.
+      const httpFetch = ctx.httpFetch;
+      if (!httpFetch) return fail("مش قادرة أفتح الصفحة من غير اتصال، والمسار ده مش موصّل بأي اتصال.", "fetch_unavailable");
+      const page = await readPage(url, undefined, httpFetch);
       if (page.text.length < 200) return fail("الصفحة لم تُعطِ نصاً كافياً للتلخيص. اطلب من المستخدم رابطاً آخر أو نص الصفحة.", "empty_page");
       const answer = await ctx.llm({
         messages: [
@@ -423,10 +429,14 @@ export const READING_SKILLS: SkillSpec[] = [
       // The picture travels inline. If it cannot be fetched, the model gets the link and can say so
       // rather than describing an image it never saw.
       let imageUrl = url.toString();
-      try {
-        imageUrl = await imageDataUrl(url, ctx.httpFetch ?? fetch);
-      } catch {
-        imageUrl = url.toString();
+      // No context fetch means no picture is fetched: the model gets the link and can say what it can
+      // and cannot see. Nothing here reaches for the global fetch to fill the gap.
+      if (ctx.httpFetch) {
+        try {
+          imageUrl = await imageDataUrl(url, ctx.httpFetch);
+        } catch {
+          imageUrl = url.toString();
+        }
       }
       let answer = "";
       try {
