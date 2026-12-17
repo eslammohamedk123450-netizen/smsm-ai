@@ -192,7 +192,7 @@ async function runLinkRead(url: string, supabase: any, userId: string): Promise<
 async function runPageHeadline(url: string): Promise<{ ok: boolean; title: string; headlines: string[] }> {
   try {
     const reader = await import("./skills/families/reading.ts");
-    const page = await reader.pageHeadline(url);
+    const page = await reader.pageHeadline(url, fetch);
     return { ok: page.ok, title: page.title, headlines: page.headlines };
   } catch (error) {
     console.error(JSON.stringify({ fn: "ai-router", page_headline_failed: String(error).slice(0, 200) }));

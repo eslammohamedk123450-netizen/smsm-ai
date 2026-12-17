@@ -29,8 +29,11 @@ export function headlinesFromHtml(html: string): { title: string; headlines: str
  */
 export async function pageHeadline(
   url: string,
-  fetchImpl: typeof fetch = fetch,
+  fetchImpl: typeof fetch,
 ): Promise<{ ok: boolean; title: string; headlines: string[] }> {
+  if (typeof fetchImpl !== "function") {
+    throw new Error("pageHeadline needs an injected fetchImpl: a page read must never go over the live network");
+  }
   const target = safeHttpUrl(url);
   if (!target) return { ok: false, title: "", headlines: [] };
   const controller = new AbortController();
@@ -140,7 +143,10 @@ const MIME_BY_EXTENSION: Record<string, string> = {
 };
 
 /** The image itself, inline, so the model reads the picture and not a link to it. */
-export async function imageDataUrl(url: URL, fetchImpl: typeof fetch = fetch): Promise<string> {
+export async function imageDataUrl(url: URL, fetchImpl: typeof fetch): Promise<string> {
+  if (typeof fetchImpl !== "function") {
+    throw new Error("imageDataUrl needs an injected fetchImpl: an image read must never go over the live network");
+  }
   const response = await fetchImpl(url.toString(), { redirect: "follow" });
   if (!response.ok) throw new Error(`fetch_http_${response.status}`);
   const bytes = new Uint8Array(await response.arrayBuffer());
@@ -318,7 +324,7 @@ export const READING_SKILLS: SkillSpec[] = [
       const url = safeHttpUrl(input.url);
       if (!url) return fail("الرابط غير صالح أو ليس رابطاً عاماً.", "bad_url");
       if (!ctx.llm) throw new Error("llm_unavailable");
-      const page = await readPage(url);
+      const page = await readPage(url, undefined, ctx.httpFetch ?? fetch);
       if (page.text.length < 200) return fail("الصفحة لم تُعطِ نصاً كافياً للتلخيص. اطلب من المستخدم رابطاً آخر أو نص الصفحة.", "empty_page");
       const answer = await ctx.llm({
         messages: [
