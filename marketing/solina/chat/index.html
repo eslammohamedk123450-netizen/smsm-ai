@@ -303,6 +303,64 @@ button.play { align-self: flex-end; border: 1px solid var(--line); background: #
       });
   }
 
+  /* The answer to work that ran after the turn.
+     The server already wrote it into the conversation; this only looks for it. After a turn the page
+     asks the conversation for anything new every couple of seconds, gives up after a minute and a
+     half, stops the moment one arrives, and never runs while the tab is hidden. Nothing is invented
+     here and nothing runs when the page is closed: on the next visit the answer is simply history. */
+  var lateTimer = null;
+  var LATE_WATCH_MS = 90000;
+  /* What this costs, counted rather than guessed: two seconds apart for the first twenty seconds
+     (ten asks), five seconds apart after that (fourteen more), so a turn whose answer lands in four
+     seconds costs two asks and the slowest possible turn costs twenty-four. The window closes at
+     ninety seconds and the answer is simply part of the history after that. */
+  var LATE_FAST_MS = 20000;
+  var lastAssistantText = '';
+
+  function watchForLateAnswer() {
+    if (lateTimer) { clearTimeout(lateTimer); lateTimer = null; }
+    if (!conversationId) return;
+    var startedAt = Date.now();
+    var gap = 2000;
+    // Two seconds for the first twenty, five after that - see LATE_FAST_MS for the count.
+    function tick() {
+      lateTimer = null;
+      if (document.hidden || !conversationId || Date.now() - startedAt > LATE_WATCH_MS) return;
+      sb.from('suly_messages')
+        .select('id,role,content,created_at')
+        .eq('conversation_id', conversationId)
+        .order('created_at', { ascending: false })
+        .limit(6)
+        .then(function (r) {
+          var rows = ((r && r.data) || []).slice().reverse();
+          var fresh = rows.filter(function (m) {
+            if (!m || !m.content || m.role === 'user') return false;
+            var text = String(m.content);
+            if (VOICE_MARK.test(text)) text = text.replace(VOICE_MARK, '');
+            if (!text || text === lastAssistantText) return false;
+            lastAssistantText = text;
+            return true;
+          });
+          if (fresh.length) {
+            fresh.forEach(function (m) {
+              var text = String(m.content);
+              if (VOICE_MARK.test(text)) text = text.replace(VOICE_MARK, '');
+              bubble('assistant', text);
+            });
+            say('وصلتك النتيجة.', 'good');
+            return;
+          }
+          gap = Date.now() - startedAt < LATE_FAST_MS ? 2000 : 5000;
+          lateTimer = setTimeout(tick, gap);
+        })
+        .catch(function () {
+          gap = Date.now() - startedAt < LATE_FAST_MS ? 2000 : 5000;
+          lateTimer = setTimeout(tick, gap);
+        });
+    }
+    lateTimer = setTimeout(tick, 1500);
+  }
+
   function send(text) {
     return fetch(CFG.url + '/functions/v1/site-chat', {
       method: 'POST',
@@ -350,6 +408,7 @@ button.play { align-self: flex-end; border: 1px solid var(--line); background: #
             if (!text) return;
             if (spoken && m.role === 'user') spokenBubble(text);
             else bubble(m.role === 'user' ? 'user' : 'assistant', text);
+            if (m.role !== 'user') lastAssistantText = text;
           });
         }
         say('المحادثة جاهزة.', 'good');
@@ -521,7 +580,8 @@ button.play { align-self: flex-end; border: 1px solid var(--line); background: #
       if (res.ok && res.body && res.body.heard) {
         if (res.body.transcript) spokenBubble(res.body.transcript);
         var answer = String(res.body.text || '');
-        if (answer) answerBubble(answer, res.body.audio, res.body.audio_mime);
+        if (answer) { answerBubble(answer, res.body.audio, res.body.audio_mime); lastAssistantText = answer; }
+        watchForLateAnswer();
         if (res.body.audio) playVoice(res.body.audio, res.body.audio_mime);
         if (res.body.note) say(res.body.note, 'bad');
         else say('المحادثة جاهزة.', 'good');
@@ -573,7 +633,10 @@ button.play { align-self: flex-end; border: 1px solid var(--line); background: #
       var answer = replyText(res.body);
       if (res.ok && answer) {
         bubble('assistant', answer);
+        lastAssistantText = answer;
         say('المحادثة جاهزة.', 'good');
+        // Work this turn handed off lands later, as its own message: watch for it.
+        watchForLateAnswer();
       } else if (res.status === 401) {
         say('جلستك انتهت. سجّل الدخول تاني.', 'bad');
         footEl.textContent = 'سجّل دخولك من جديد وهتلاقي الرسايل زي ما هي.';

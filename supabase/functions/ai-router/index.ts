@@ -2247,7 +2247,7 @@ async function handleRequest(req: Request, turnClock: TurnClock = createTurnCloc
   if (basicChatOnly) {
     // The one door out of plain chat. No matcher, no word list: the model decides whether the message
     // needs work, and says so in a block the server reads and the person never sees.
-    const chatSystemPrompt = [systemPrompt, chatWorkEnabled() ? workBlockInstruction() : ""].filter((part) => part.trim().length > 0).join("\n\n");
+    const chatSystemPrompt = [systemPrompt, chatWorkEnabled(user.id) ? workBlockInstruction() : ""].filter((part) => part.trim().length > 0).join("\n\n");
     if (chatSystemPrompt.trim()) {
       messages.unshift({ role: "system", content: chatSystemPrompt });
     }
@@ -6993,7 +6993,7 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
    * be a second answer to a question he is no longer waiting on.
    */
   const handOffReply = async (order: ChatWorkOrder): Promise<void> => {
-    if (!basicChatOnly || !chatWorkEnabled()) return;
+    if (!basicChatOnly || !chatWorkEnabled(user.id)) return;
     await handOffWork(
       {
         client: supabase,

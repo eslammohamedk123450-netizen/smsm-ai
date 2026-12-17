@@ -197,8 +197,20 @@ Deno.test("a row that is not running is not work that is running", () => {
   check(inFlightBlock(failed, "conv-1", now) === "", "a finished row was reported as running");
 });
 
-Deno.test("one word turns the handoff off everywhere, and the default is on", () => {
-  check(chatWorkEnabled({ env: () => undefined }) === true, "the default is off");
-  check(chatWorkEnabled({ env: (key) => (key === "S0LY_CHAT_WORK" ? "off" : undefined) }) === false, "the switch does not turn it off");
-  check(chatWorkEnabled({ env: (key) => (key === "S0LY_CHAT_WORK" ? "ON" : undefined) }) === true, "anything else leaves it on");
+Deno.test("the handoff reaches only the accounts named in the list, and nobody by default", () => {
+  const none = { env: () => undefined };
+  check(chatWorkEnabled("user-1", none) === false, "the default is on for everyone");
+
+  const named = { env: (key: string) => (key === "S0LY_CHAT_WORK_USERS" ? "user-1, user-2" : undefined) };
+  check(chatWorkEnabled("user-1", named) === true, "a named account did not get it");
+  check(chatWorkEnabled("USER-2", named) === true, "the list is case-sensitive");
+  check(chatWorkEnabled("user-3", named) === false, "an account outside the list got it");
+  check(chatWorkEnabled(null, named) === false, "a turn with no account got it");
+
+  const all = { env: (key: string) => (key === "S0LY_CHAT_WORK_USERS" ? "*" : undefined) };
+  check(chatWorkEnabled("user-9", all) === true, "* does not mean everyone");
+
+  // The hard kill wins over the list, so a named account can be stopped without editing the list.
+  const killed = { env: (key: string) => (key === "S0LY_CHAT_WORK_USERS" ? "*" : key === "S0LY_CHAT_WORK" ? "off" : undefined) };
+  check(chatWorkEnabled("user-1", killed) === false, "the hard kill lost to the list");
 });

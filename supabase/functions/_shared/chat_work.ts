@@ -21,15 +21,29 @@
 import { enqueueAgentTask, type AgentTaskJob } from "./agent_task_queue.ts";
 
 /**
- * The one-word kill switch, the same shape as plain_chat.ts.
+ * Who gets the handoff: a list of accounts, never a general switch.
  *
- * On unless `S0LY_CHAT_WORK=off`. With it off the chat prompt carries no instruction about the block
- * and no order is ever opened: a plain turn is exactly what it was before this existed. It is the
- * revert that does not need a deploy.
+ * `S0LY_CHAT_WORK_USERS` holds comma-separated user ids, or `*` for every account. Absent or empty
+ * means nobody, and that is the default: the feature reaches an account only after it has been
+ * measured on a test account, and adding an id is the same edit as removing one.
+ *
+ * `S0LY_CHAT_WORK=off` is the hard kill and wins over the list, so an account already named can be
+ * stopped with one word without touching the list.
+ *
+ * Same shape as STAGED_LOOP_USERS: a rollback is an env change, not a deploy.
  */
-export function chatWorkEnabled(input: { env?: (key: string) => string | undefined } = {}): boolean {
+export function chatWorkEnabled(
+  userId: string | null | undefined,
+  input: { env?: (key: string) => string | undefined } = {},
+): boolean {
   const env = input.env ?? ((key: string) => Deno.env.get(key));
-  return String(env("S0LY_CHAT_WORK") ?? "").trim().toLowerCase() !== "off";
+  if (String(env("S0LY_CHAT_WORK") ?? "").trim().toLowerCase() === "off") return false;
+  const list = String(env("S0LY_CHAT_WORK_USERS") ?? "").trim();
+  if (!list) return false;
+  if (list === "*") return true;
+  const id = String(userId ?? "").trim().toLowerCase();
+  if (!id) return false;
+  return list.split(",").map((entry) => entry.trim().toLowerCase()).filter(Boolean).includes(id);
 }
 
 export const CHAT_WORK_JOB_TYPE = "chat_work";
@@ -481,8 +495,21 @@ export async function releaseDelivery(client: ChatWorkClient, jobId: string): Pr
 export interface DeliverDeps {
   client: ChatWorkClient;
   /** The channel push. Absent means the row is the delivery, and the app shows it on next load. */
-  send?: (input: { userId: string; text: string }) => Promise<{ delivered: boolean; reason?: string }>;
+  send?: (input: { userId: string; text: string }) => Promise<{ delivered: boolean; reason?: string; detail?: string }>;
   log?: (event: Record<string, unknown>) => void;
+}
+
+/**
+ * A refusal that will never succeed, so it is not retried.
+ *
+ * Telegram answers 403 when the person blocked the bot and 400 when the chat is gone. Asking again on
+ * every tick forever would be a loop that cannot win, so the row is closed with its reason instead.
+ * Everything else - not linked yet, a rate limit, a transport failure - is retried, because it can
+ * start working.
+ */
+export function permanentDeliveryFailure(reason: string | null | undefined, detail: string | null | undefined): boolean {
+  if (String(reason ?? "") !== "rejected") return false;
+  return /telegram_(400|403)\b/.test(String(detail ?? ""));
 }
 
 /** Writes the answer into the conversation he asked in, then pushes it once. */
@@ -496,7 +523,7 @@ export async function deliverWorkAnswer(
     /** `conversation:user_message_id`. When present the claim is taken on the turn, not the job. */
     turnKey?: string | null;
   },
-): Promise<{ delivered: boolean; reason?: string; messageId?: string | null; ownerJobId?: string | null }> {
+): Promise<{ delivered: boolean; reason?: string; detail?: string; messageId?: string | null; ownerJobId?: string | null }> {
   const log = deps.log ?? ((event: Record<string, unknown>) => console.log(JSON.stringify({ fn: "chat_work", ...event })));
   const body = String(input.text ?? "").trim();
   if (!body) return { delivered: false, reason: "empty_answer" };
@@ -520,8 +547,10 @@ export async function deliverWorkAnswer(
   if (!(await claimDelivery(deps.client, input.jobId))) return { delivered: true, reason: "already_pushed", messageId: written.messageId };
   const sent = await deps.send({ userId: input.userId, text: body });
   if (!sent.delivered) {
+    // The mark comes back so a retry can push; the reason and the channel's own words go with it, so
+    // the row can answer "why" without anyone reading a log.
     await releaseDelivery(deps.client, input.jobId);
-    return { delivered: false, reason: sent.reason ?? "push_failed", messageId: written.messageId };
+    return { delivered: false, reason: sent.reason ?? "push_failed", detail: sent.detail, messageId: written.messageId };
   }
   return { delivered: true, messageId: written.messageId };
 }

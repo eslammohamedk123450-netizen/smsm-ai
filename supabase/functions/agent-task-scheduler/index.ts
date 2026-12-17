@@ -3,7 +3,7 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2.49.1";
 import { enqueueAgentTask, finishAgentTask } from "../_shared/agent_task_queue.ts";
 import { readBrainTaskPayload } from "../_shared/brain_task_payload.ts";
 import { settleTerminalAgentTaskUsage, type AgentSettlementClient, type TerminalAgentTaskStatus } from "../_shared/agent_usage_settlement.ts";
-import { runChatWorkJob } from "../_shared/chat_work_job.ts";
+import { retryUndeliveredAnswers, runChatWorkJob } from "../_shared/chat_work_job.ts";
 import { runQueuedDocumentSummary } from "../_shared/document_summary_runner.ts";
 import { newestDocumentForConversation } from "../_shared/document_store.ts";
 import { buildUserTaskPrompt, readUserTaskPayload, taskReportSummary } from "../_shared/user_task_prompt.ts";
@@ -859,6 +859,22 @@ async function processJob(job: QueueJob, ctx: RunContext): Promise<void> {
 
 async function processBatch(jobs: QueueJob[], ctx: RunContext): Promise<void> {
   await Promise.all(jobs.map((job) => processJob(job, ctx)));
+  // Answers that were written but never pushed. A failed push used to be terminal, so the answer sat
+  // in the conversation and the person never saw it; this is the one place that tries again, once per
+  // tick, and it closes the refusals that can never succeed instead of retrying them forever.
+  await retryUndeliveredAnswers(
+    {
+      client: ctx.admin,
+      supabaseUrl: ctx.supabaseUrl,
+      serviceRoleKey: ctx.serviceRoleKey,
+      botToken: ctx.botToken,
+      sessionForUser: async () => null,
+      finish: async () => false,
+      fetchImpl: fetch,
+      log: (event: Record<string, unknown>) => console.log(JSON.stringify({ fn: "agent-task-scheduler", ...event })),
+    },
+    { limit: 5 },
+  ).catch(() => undefined);
 }
 
 Deno.serve(async (req: Request) => {

@@ -1307,7 +1307,7 @@ async function askMinimalChatTurn(
     : null;
   // The instruction travels only with a door, and only while the handoff is switched on. Without
   // both, the prompt is the persona, the memory and the conversation, exactly as the lane measured.
-  const workOpen = Boolean(options.workDoor) && chatWorkEnabled();
+  const workOpen = Boolean(options.workDoor) && chatWorkEnabled(input.userId);
   // One block protocol per turn: the loop carries its own tool instruction, so the handoff's
   // instruction is not sent with it.
   const workInstruction = workOpen && !useLoop ? workBlockInstruction() : "";

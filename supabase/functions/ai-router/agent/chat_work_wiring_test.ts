@@ -60,8 +60,8 @@ Deno.test("the handed-off turn runs the agent path, and only with the queue's ow
   const index = await read("../index.ts");
   check(index.includes('req.headers.get("x-suly-chat-work-key") === serviceRoleKey'), "the work route has no proof");
   check(index.includes('const executionMode: ExecutionMode = chatWorkCall ? "agent"'), "a work turn is forced back to plain chat");
-  check(index.includes("if (!basicChatOnly || !chatWorkEnabled()) return;"), "the handoff can run on the agent path, or ignores its switch");
-  check(index.includes("chatWorkEnabled() ? workBlockInstruction() : \"\""), "the instruction ignores the kill switch");
+  check(index.includes("if (!basicChatOnly || !chatWorkEnabled(user.id)) return;"), "the handoff can run on the agent path, or ignores its switch");
+  check(index.includes("chatWorkEnabled(user.id) ? workBlockInstruction() : \"\""), "the instruction ignores the account list");
 });
 
 Deno.test("she reads what is in flight on every plain turn", async () => {

@@ -69,8 +69,12 @@ two-minute task run holds chat work behind it, which reads to him as her having 
 
 | Variable | Default | What it does |
 | --- | --- | --- |
-| `S0LY_CHAT_WORK` | on | `off` turns the whole handoff off: the chat prompt loses the instruction and no order is ever opened, so a plain turn is exactly what it was before this existed. Same shape as the plain-chat switch. |
+| `S0LY_CHAT_WORK_USERS` | empty - nobody | Comma-separated user ids that get the handoff, or `*` for every account. Absent or empty means no account has it: the feature reaches a person only after it was measured on a test account. Adding an id is the same edit as removing one, so a rollback is an env change, not a deploy. Same shape as `STAGED_LOOP_USERS`. |
+| `S0LY_CHAT_WORK` | unset | `off` is the hard kill and wins over the list: a named account stops with one word and the list is left as it is. |
 | `S0LY_PLAIN_CHAT` | on | `off` restores the pre-v397 routing (see `plain_chat.ts`). |
+
+The order this is meant to be turned on in: the benchmark's test accounts are added first and the four
+sentences are measured there; the person's own id is added afterwards, as its own step.
 
 ## Not here
 

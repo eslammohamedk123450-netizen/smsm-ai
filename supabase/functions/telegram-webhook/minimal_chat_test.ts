@@ -426,6 +426,9 @@ Deno.test("one system message, and the order inside it is persona, memory, work 
 });
 
 Deno.test("a reply that hands off work: he reads her words, and the order is opened once, after they are stored", async () => {
+  // The handoff reaches an account only when the account is named in the list. The test names the
+  // account it uses, exactly as the environment does for a real one.
+  Deno.env.set("S0LY_CHAT_WORK_USERS", "*");
   const calls: string[] = [];
   const { door, orders } = doorRecorder();
   const answer = await askMinimalChat(deps(said(WORK_REPLY), {}, calls), input({ message: MAILBOX_QUESTION }), { workDoor: door });
@@ -445,6 +448,7 @@ Deno.test("a reply that hands off work: he reads her words, and the order is ope
   assert(storedAt >= 0, "her message was not stored");
   assert(!calls[storedAt].includes("```work"), "the stored message carries the block");
   assert(calls[storedAt].includes("هبصلك على الميل"), "the stored message is not her words");
+  Deno.env.delete("S0LY_CHAT_WORK_USERS");
 });
 
 Deno.test("no block, no work: a reply that answers leaves the door shut", async () => {
