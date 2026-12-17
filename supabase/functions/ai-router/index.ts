@@ -7919,6 +7919,7 @@ Deno.serve(async (req: Request) => {
         userId: claim.userId,
         code: clientCancelled ? "client_cancelled" : "unhandled_router_error",
         service: "ai-router",
+        fetchImpl: fetch,
       }).catch(() => undefined);
     }
     // A workspace this request owned is closed here if it is still open. The turn's own terminal

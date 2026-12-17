@@ -100,6 +100,7 @@ Deno.serve(async (request: Request) => {
       userId: Deno.env.get("SOLINA_OWNER_USER_ID") || PLATFORM_OWNER_USER_ID,
       code: "unhandled_webhook_error",
       service: "telegram-webhook",
+      fetchImpl: fetch,
     }).catch(() => undefined);
     return new Response("ok", { status: 200 });
   }

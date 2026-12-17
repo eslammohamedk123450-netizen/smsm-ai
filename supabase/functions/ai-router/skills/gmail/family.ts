@@ -238,6 +238,7 @@ export const GMAIL_SKILL_SPECS: SkillSpec[] = [
       const posted = await postMailCard({
         supabase: ctx.supabase as never,
         userId: ctx.userId,
+        fetchImpl: ctx.httpFetch ?? fetch,
         requestId: String(ctx.approval?.requestId ?? crypto.randomUUID()),
         userOperation: String(ctx.approval?.userOperation ?? ctx.userText ?? ""),
         kind: recorded.kind,

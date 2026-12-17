@@ -108,7 +108,8 @@ export type ErrorReporter = {
 export function createErrorReporter(options: {
   client: unknown;
   userId: string;
-  fetchImpl?: FetchLike;
+  /** Required: a reporter that falls through to the global fetch reports over the live network. */
+  fetchImpl: FetchLike;
   env?: { get: (key: string) => string | undefined };
   maxPerMinute?: number;
   now?: () => number;
@@ -140,7 +141,10 @@ export function createErrorReporter(options: {
       if (!dsn) return "not_a_dsn";
 
       spent += 1;
-      const fetchImpl: FetchLike = options.fetchImpl ?? ((request, init) => fetch(request, init));
+      const fetchImpl: FetchLike = options.fetchImpl;
+      if (typeof fetchImpl !== "function") {
+        throw new Error("createErrorReporter needs an injected fetchImpl: a report must never go over the live network");
+      }
       try {
         const response = await fetchImpl(dsn.envelopeUrl, {
           method: "POST",
@@ -182,7 +186,8 @@ export async function reportFailure(input: {
   userId: string;
   code: string;
   service: string;
-  fetchImpl?: FetchLike;
+  /** Required: see createErrorReporter. */
+  fetchImpl: FetchLike;
   env?: { get: (key: string) => string | undefined };
 }): Promise<ReportOutcome> {
   const at = Date.now();
