@@ -25,6 +25,7 @@ import { documentFactLine, documentOpeningLine, documentRest } from "../_shared/
 import { laneModels } from "../_shared/model_lanes.ts";
 import { enqueueMemoryJudgement, finishMemoryWrite, keepAlive, memoryBlockForTurn, memoryStore, rememberWhatMatters } from "./minimal_memory.ts";
 import { stampTurnMemory } from "../_shared/memory_stamp.ts";
+import { buildThreadBlock, readRecentThreads } from "../_shared/thread_context.ts";
 import { readPage, safeHttpUrl } from "../ai-router/skills/lib/web.ts";
 import { carriesLink, firstLink, pageNote, type PageReading } from "./link_turn.ts";
 import { currentDateLine, todayIso } from "../_shared/current_date.ts";
@@ -1266,6 +1267,13 @@ async function askMinimalChatTurn(
   ]);
   // A failed insert has one thing to say, and it is not in the memory block the read produced.
   const saveFailed = stamped.attempted && !stamped.saved;
+  // The thread that moved to another surface rides in the prompt but not in knownText: a fact he
+  // states here that happens to match another conversation's last message is still new here, and the
+  // writer must not drop it for having seen those words in a block.
+  const threadBlock = await readRecentThreads(store, {
+    userId: input.userId,
+    conversationId: input.conversationId,
+  }).then((rows) => buildThreadBlock(rows, input.conversationId)).catch(() => null);
   const memoryBlockForReply = saveFailed
     ? await memoryBlockForTurn(store, {
       userId: input.userId,
@@ -1275,6 +1283,7 @@ async function askMinimalChatTurn(
       saveFailed: true,
     })
     : memoryBlock;
+  const promptBlock = [memoryBlockForReply, threadBlock].filter((part): part is string => Boolean(part)).join("\n\n") || null;
 
   // A turn with work in it stays here when the loop is on: it runs in the turn, step by step, until
   // it is done or the budget is spent, and only what does not fit hands off. Off is the line below,
@@ -1314,8 +1323,8 @@ async function askMinimalChatTurn(
   // What the six-message window dropped, in his own words, so a thread does not lose its subject.
   const digest = historyDigestFor(input.history);
   const body = reading
-    ? buildLinkChatBody(input, reading, memoryBlockForReply, workInstruction, digest)
-    : buildMinimalChatBody(input, memoryBlockForReply, workInstruction, fileWorkOpened ? "silent" : "offer", digest);
+    ? buildLinkChatBody(input, reading, promptBlock, workInstruction, digest)
+    : buildMinimalChatBody(input, promptBlock, workInstruction, fileWorkOpened ? "silent" : "offer", digest);
   // She is no longer told to announce that a job started. Until 16 Dec that instruction was how a
   // promise with no row got out: the sentence was hers and the row was whatever the queue did after.
   // The announcement is code's now - see workSentenceFor - and it exists only when a row exists.

@@ -72,6 +72,7 @@ import { createSentenceGate, finalizeReply } from "./reply_finalize.ts";
 // The three honest options, none of them done: accept the cold start; move the message path to a
 // process that stays up; or a persistent instance if the platform sells one.
 import { buildWorkLogBlock, cairoDayLabel, readWorkLog } from "../_shared/work_log.ts";
+import { buildThreadBlock, readRecentThreads } from "../_shared/thread_context.ts";
 import { wantsVoice } from "../_shared/voice_request.ts";
 import {
   buildWorkerBrief,
@@ -3188,6 +3189,13 @@ async function handleRequest(req: Request, turnClock: TurnClock = createTurnCloc
   const workLogBlock = internalBrainCall || basicChatOnly || !speakerIsOwner
     ? null
     : buildWorkLogBlock(await readWorkLog(supabase, { userId: user.id }), cairoDayLabel(), { isOwner: true });
+  // The thread that moved to another surface: the last thing he said in his newest conversations,
+  // the current one first. Facts, not a summary, and no decision about whether this turn continues a
+  // topic or starts one - the order is the account's own recency.
+  const threadBlock = internalBrainCall ? null : buildThreadBlock(
+    await readRecentThreads(supabase, { userId: user.id, conversationId }),
+    conversationId,
+  );
 
   // الركن الهادي: the last games he played with her, as one sentence, so she can bring it up the way
   // a friend would instead of waiting to be asked. Null when he has never played, and null when the
@@ -3285,10 +3293,11 @@ async function handleRequest(req: Request, turnClock: TurnClock = createTurnCloc
   // A promise that a result is coming is only true when something is actually running to produce it.
   const jobRunning = inFlightRows.length > 0;
   const contextBlocks = (basicChatOnly
-    ? [...personalContextBlocks, accountMemoryBlock, workLogBlock, cornerBlock, connectionContext, deliveryDirective, featureSystemContext, inviteSystemContext, vaultChatInstruction(), egyptGrounding?.block ?? null, voiceContextBlock, inFlight]
+    ? [...personalContextBlocks, accountMemoryBlock, threadBlock, workLogBlock, cornerBlock, connectionContext, deliveryDirective, featureSystemContext, inviteSystemContext, vaultChatInstruction(), egyptGrounding?.block ?? null, voiceContextBlock, inFlight]
     : [
       ...personalContextBlocks,
       accountMemoryBlock,
+      threadBlock,
       workLogBlock,
       cornerBlock,
       learnedSkillsContext,
