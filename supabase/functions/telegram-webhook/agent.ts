@@ -183,7 +183,9 @@ export interface AgentInput {
 export interface AgentDeps {
   config: ChannelConfig;
   session: SessionProvider;
-  fetchImpl?: FetchLike;
+  /** Required: a turn that falls through to the global fetch is a turn whose test verdict depends on
+   * the network. The handler passes its own. */
+  fetchImpl: FetchLike;
   timeoutMs?: number;
   now?: () => number;
   /**
@@ -371,7 +373,10 @@ function noInboundMessage(): AgentAnswer {
  * is a question, and the answer to it is a read - and the model is the one that says so.
  */
 function telegramWorkDoor(deps: AgentDeps): MinimalChatWorkDoor {
-  const fetchImpl = deps.fetchImpl ?? ((url: string, init?: RequestInit) => fetch(url, init));
+  if (typeof deps.fetchImpl !== "function") {
+    throw new Error("telegramWorkDoor needs an injected fetchImpl: a hand-off must never read over the live network");
+  }
+  const fetchImpl = deps.fetchImpl;
   return {
     async handOff(input) {
       if (!input.order.objective.trim()) return { enqueued: false, reason: "empty_objective" };
@@ -440,8 +445,10 @@ export async function askAgent(
   // is said out loud rather than handed to the router, which answered a two-word message in 24
   // seconds and in a different voice. A turn that never reached the provider falls through.
   if (minimal.kind === "failed") return minimalChatFailure();
-  const fetchImpl = deps.fetchImpl ??
-    ((url: string, init?: RequestInit) => fetch(url, init));
+  if (typeof deps.fetchImpl !== "function") {
+    throw new Error("the telegram turn needs an injected fetchImpl: a turn must never read over the live network");
+  }
+  const fetchImpl = deps.fetchImpl;
   let session;
   try {
     session = await deps.session.forUser(input.userId, input.userEmail);
