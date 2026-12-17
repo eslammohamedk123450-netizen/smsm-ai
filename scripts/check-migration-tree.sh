@@ -15,11 +15,11 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 MIG_DIR="$ROOT/supabase/migrations"
 PROJECT_REF="${SUPABASE_PROJECT_REF:-razvryvazmqvvqkzetuo}"
 
+# The token comes from the environment only. No vault path: in CI there is no vault, and a fallback that
+# reads a developer's local file makes the check pass on one machine and fail on every other.
 TOKEN="${SUPABASE_ACCESS_TOKEN:-}"
-[ -z "$TOKEN" ] && [ -r /home/sandbox/.vault/supabase-personal-access-token-5c4bfa/password ] && \
-  TOKEN="$(cat /home/sandbox/.vault/supabase-personal-access-token-5c4bfa/password)"
 if [ -z "$TOKEN" ]; then
-  echo "check-migration-tree: no SUPABASE_ACCESS_TOKEN, cannot read schema_migrations" >&2
+  echo "check-migration-tree: no SUPABASE_ACCESS_TOKEN in the environment, cannot read schema_migrations" >&2
   exit 2
 fi
 
