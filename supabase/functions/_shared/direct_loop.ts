@@ -323,7 +323,7 @@ const TAG = "tool";
 /** The instruction that makes the block possible. Short: a policy document in the prompt is a new failure. */
 export function loopInstruction(tools: LoopTool[]): string {
   const lines = [
-    "لو محتاج حاجة من برّه عشان تجاوب صح، اكتب ردك العادي، وبعده بلوك واحد بس بالشكل ده ومفيش أي حاجة بعده:",
+    "لو محتاجة حاجة من برّه عشان تجاوبي صح، اكتبي ردك العادي، وبعده بلوك واحد بس بالشكل ده ومفيش أي حاجة بعده:",
     "",
     FENCE + TAG,
     '{"tool": "اسم الأداة", "args": {}}',
@@ -406,7 +406,7 @@ export function resumeLineFor(resume: { objective: string; done: string }): stri
     "[شغل من الدور اللي فات وقف على الوقت، وده اللي اتعمل فيه:]",
     `المطلوب: ${resume.objective.slice(0, 300)}`,
     `اللي خلص: ${resume.done.slice(0, 600)}`,
-    "كمّل من هنا بدل ما تبدأ من الأول. لو محتاج حاجة من الأدوات، اطلبها.",
+    "كمّل من هنا بدل ما تبدأ من الأول. لو محتاجة حاجة من الأدوات، اطلبيها.",
   ].join("\n");
 }
 

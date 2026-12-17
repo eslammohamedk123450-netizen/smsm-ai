@@ -537,7 +537,7 @@ Deno.test("a blocked skill is never visible to the planner and cannot be run by 
   // The skill id is machinery, and the owner's rule is that the person never reads machinery in a
   // failure sentence. The id stays in the stage note; the answer is the one sentence.
   check(!result.answer.includes("design.website"), `the refusal named the skill it refused: ${result.answer}`);
-  check(result.answer === "مش قادر أخطط للطلب دلوقتي. ما اتعملش أي حاجة.", `the plan-failure sentence changed: ${result.answer}`);
+  check(result.answer === "مش قادرة أخطط للطلب دلوقتي. ما اتعملش أي حاجة.", `the plan-failure sentence changed: ${result.answer}`);
   check(skills.calls.length === 0, "a skill the plan was not allowed to name still ran");
   const planPrompt = calls.find((call) => call.stage === "plan")?.messages[0].content ?? "";
   check(!planPrompt.includes("design.website"), "the planner was shown a skill that is not live");
@@ -808,7 +808,7 @@ Deno.test("row 18: the model-call cap in understand and in plan each say what di
     caps: { modelCalls: 0 },
   });
   check(none.status === "failed" && none.reason === "model_cap", `understand cap: ${none.status}/${none.reason}`);
-  check(none.answer.startsWith("مش قادر أفهم الطلب دلوقتي. ما اتعملش أي حاجة، وجرب تبعته تاني."), `wrong sentence: ${none.answer}`);
+  check(none.answer.startsWith("مش قادرة أفهم الطلب دلوقتي. ما اتعملش أي حاجة، وجرب تبعته تاني."), `wrong sentence: ${none.answer}`);
 
   const planCap = await runStagedLoop({
     request: "لخص لي اجتماع بكرة",
@@ -818,7 +818,7 @@ Deno.test("row 18: the model-call cap in understand and in plan each say what di
     caps: { modelCalls: 1 },
   });
   check(planCap.status === "failed" && planCap.reason === "model_cap", `plan cap: ${planCap.status}/${planCap.reason}`);
-  check(planCap.answer.startsWith("مش قادر أخطط للطلب دلوقتي. ما اتعملش أي حاجة."), `wrong sentence: ${planCap.answer}`);
+  check(planCap.answer.startsWith("مش قادرة أخطط للطلب دلوقتي. ما اتعملش أي حاجة."), `wrong sentence: ${planCap.answer}`);
 });
 
 Deno.test("row 19: a planner that throws answers in the same words as a cap, and runs nothing", async () => {
@@ -831,7 +831,7 @@ Deno.test("row 19: a planner that throws answers in the same words as a cap, and
     skillContext: ctx,
   });
   check(result.status === "failed" && result.reason === "plan_failed", `got ${result.status}/${result.reason}`);
-  check(result.answer.startsWith("مش قادر أخطط للطلب دلوقتي. ما اتعملش أي حاجة."), `wrong sentence: ${result.answer}`);
+  check(result.answer.startsWith("مش قادرة أخطط للطلب دلوقتي. ما اتعملش أي حاجة."), `wrong sentence: ${result.answer}`);
   check(skills.calls.length === 0, "a skill ran after the planner threw");
 });
 
@@ -881,7 +881,7 @@ Deno.test("row 6: a planner that names a skill which is not live says one senten
 
   check(result.status === "failed" && result.reason === "plan_failed", `got ${result.status}/${result.reason}`);
   check(
-    result.answer === "مش قادر أخطط للطلب دلوقتي. ما اتعملش أي حاجة.",
+    result.answer === "مش قادرة أخطط للطلب دلوقتي. ما اتعملش أي حاجة.",
     `the plan-failure sentence changed: ${result.answer}`,
   );
   check(!/gmail\.send|step 1|not a live skill/i.test(result.answer), `the parser's own words reached the person: ${result.answer}`);

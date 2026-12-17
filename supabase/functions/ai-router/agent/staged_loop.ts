@@ -516,7 +516,7 @@ export const EMPTY_PLAN_WORDS =
   "الطلب ده ما احتاجش أي خطوة تنفيذ، فما اتعملش أي حاجة. لو كنت قاصد خطوة معينة، قولها لي في سطر وأنا أنفذها.";
 
 /** A search planned on a bare generic word asks this instead of running. */
-export const SEARCH_NEEDS_SUBJECT_WORDS = "محتاج أعرف أدور على إيه بالظبط. قول لي المجال أو الاسم وأنا أدور.";
+export const SEARCH_NEEDS_SUBJECT_WORDS = "محتاجة أعرف أدور على إيه بالظبط. قول لي المجال أو الاسم وأنا أدور.";
 
 /**
  * A question about something that changes, answered with no tool: the loop says it could not check.
@@ -658,7 +658,7 @@ export async function runStagedLoop(input: StagedLoopInput): Promise<StagedLoopR
     return result({
       status: "failed",
       reason: reason === "model_cap" ? "model_cap" : "understand_failed",
-      answer: "مش قادر أفهم الطلب دلوقتي. ما اتعملش أي حاجة، وجرب تبعته تاني.",
+      answer: "مش قادرة أفهم الطلب دلوقتي. ما اتعملش أي حاجة، وجرب تبعته تاني.",
     });
   }
   if (!understanding) {
@@ -666,7 +666,7 @@ export async function runStagedLoop(input: StagedLoopInput): Promise<StagedLoopR
     return result({
       status: "failed",
       reason: "understand_failed",
-      answer: "مش قادر أحدد إنت عايز إيه بالظبط. ما اتعملش أي حاجة. اكتب لي الطلب في سطر واحد.",
+      answer: "مش قادرة أحدد إنت عايز إيه بالظبط. ما اتعملش أي حاجة. اكتب لي الطلب في سطر واحد.",
     });
   }
   end(understandStage, "ok", input.understanding ? `from_thinking:${understanding.goal}` : understanding.goal);
@@ -728,7 +728,7 @@ export async function runStagedLoop(input: StagedLoopInput): Promise<StagedLoopR
       return result({
         status: "failed",
         reason: "plan_failed",
-        answer: "مش قادر أخطط للطلب دلوقتي. ما اتعملش أي حاجة.",
+        answer: "مش قادرة أخطط للطلب دلوقتي. ما اتعملش أي حاجة.",
         goal: understanding.goal,
       });
     }
@@ -739,7 +739,7 @@ export async function runStagedLoop(input: StagedLoopInput): Promise<StagedLoopR
     return result({
       status: "failed",
       reason: reason === "model_cap" ? "model_cap" : "plan_failed",
-      answer: "مش قادر أخطط للطلب دلوقتي. ما اتعملش أي حاجة.",
+      answer: "مش قادرة أخطط للطلب دلوقتي. ما اتعملش أي حاجة.",
       goal: understanding.goal,
     });
   }
@@ -1247,7 +1247,7 @@ function strictConfirmationWords(rule: IntegrationActionRule, step: PlannedStep,
     object,
     skill?.toolPath ? `- المكان: ${serviceWords(rule.integration, skill.id)}` : "",
     "",
-    "متأكد إنك عايزني أعملها على ده بالظبط؟ محتاج موافقة صريحة على الخطوة دي بعينها، مش موافقة عامة.",
+    "متأكدة إنك عايزني أعملها على ده بالظبط؟ محتاجة موافقة صريحة على الخطوة دي بعينها، مش موافقة عامة.",
   ].filter(Boolean).join("\n");
 }
 
