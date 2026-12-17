@@ -251,3 +251,82 @@ export function stripMachineryTalk(text: string): { text: string; removed: boole
   const letters = kept.replace(/[^\p{L}\p{N}]/gu, "").length;
   return { text: letters > 0 ? `${kept} ${NO_MACHINERY_REPLY}` : NO_MACHINERY_REPLY, removed: true };
 }
+
+/**
+ * A promise to remind, and the row that has to be behind it.
+ *
+ * Live turn, 17 Dec: «فكرني بعد عشر دقايق أشرب مياه» was answered «هقولك بعد عشر دقايق تذكير، متقلقش»,
+ * and no row was written in user_tasks. The promise is the whole value of that answer - he stops holding
+ * the thing because she said she has it - so a promise with nothing behind it is worse than an apology:
+ * it is the sentence that breaks the next one too.
+ *
+ * This is not the word-matching guard that lived on the direct path until 16 Dec and was deleted for
+ * deciding from her words alone. The words only say whether a promise was made; whether it is true comes
+ * from the turn: did `task.create` run and come back with a row? No row, no promise.
+ *
+ * Narrow on purpose. A future-tense verb about reminding, or a reminding noun beside a verb of sending
+ * or making: «هقولك على حاجة» is not a promise to remind, and «التذكير في الإعدادات» is not one either.
+ */
+const REMIND_PROMISE_VERB = /(?:^|[\s،.:؛])(?:ه|ح|أ)(?:فكرك|فكّرك|ذكرك|ذكّرك)(?=[\s،.:؛!؟]|$)/u;
+const REMIND_NOUN = /(?:تذكير|تنبيه)/u;
+const SEND_PROMISE_VERB = /(?:^|[\s،.:؛])(?:ه|ح)(?:قولك|بعتلك|عملك|ضبطلك|حطلك|ضيفلك)(?=[\s،.:؛!؟]|$)/u;
+
+/**
+ * True when the sentence promises a reminder.
+ *
+ * The negation is read on the clause in front of the verb, not on the whole sentence: «هقولك بعد عشر
+ * دقايق تذكير، متقلقش» is a promise, and the «مش» inside «متقلقش» at the end does not make it one not
+ * made. «مش هقدر أفكرك» is the opposite, and its negation sits right before the verb.
+ */
+function promisesReminder(sentence: string): boolean {
+  const verb = REMIND_PROMISE_VERB.exec(sentence);
+  const nounThenSend = verb ? null : (REMIND_NOUN.test(sentence) ? SEND_PROMISE_VERB.exec(sentence) : null);
+  const match = verb ?? nounThenSend;
+  if (!match) return false;
+  const clause = sentence.slice(0, match.index).split(/[،,؛]/u).pop() ?? "";
+  return !/(?:^|[\s])(?:مش|ما|لن|مفيش|مستحيل|صعب)(?=[\s]|$)/u.test(clause);
+}
+
+/** The sentence in this reply that promises a reminder, or null when it makes none. */
+export function findReminderPromise(text: string): string | null {
+  const value = String(text ?? "").normalize("NFKC");
+  for (const sentence of value.split(/(?<=[.!?؟\n])\s+/u)) {
+    if (!sentence.trim()) continue;
+    if (promisesReminder(sentence)) return sentence.trim();
+  }
+  return null;
+}
+
+/** What the person reads when no reminder was written: the truth, and the way back to it. */
+export const NO_REMINDER_ROW_SENTENCE =
+  "مش قادر أظبطلك تذكير دلوقتي. ابعتلي تاني بعد شوية وأنا أظبطه معاك.";
+
+/**
+ * The reply with an unbacked reminder promise taken out.
+ *
+ * Same measure as the action guard above: what survives is weighed against what was taken, so a reply
+ * that was only the promise becomes the sentence instead of a fragment of one.
+ */
+export function stripUnbackedReminderPromise(
+  text: string,
+  hasReminderRow: boolean,
+): { text: string; phrase: string | null; replacedWhole: boolean } {
+  const original = String(text ?? "");
+  if (hasReminderRow) return { text: original, phrase: null, replacedWhole: false };
+  const promise = findReminderPromise(original);
+  if (!promise) return { text: original, phrase: null, replacedWhole: false };
+  const parts = sentences(original);
+  const promised = parts.filter((sentence) => findReminderPromise(sentence) !== null);
+  const kept = parts
+    .filter((sentence) => findReminderPromise(sentence) === null)
+    .join(" ")
+    .replace(/[ \t]{2,}/gu, " ")
+    .trim();
+  const letters = (value: string): number => value.replace(/[^\p{L}\p{N}]/gu, "").length;
+  const keptLetters = letters(kept);
+  const removedLetters = letters(promised.join(" "));
+  if (keptLetters === 0 || keptLetters <= removedLetters) {
+    return { text: NO_REMINDER_ROW_SENTENCE, phrase: promise, replacedWhole: true };
+  }
+  return { text: kept, phrase: promise, replacedWhole: false };
+}

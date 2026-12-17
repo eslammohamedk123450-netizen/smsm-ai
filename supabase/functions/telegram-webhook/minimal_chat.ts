@@ -33,6 +33,7 @@ import { calendarReadTool } from "../_shared/calendar_read.ts";
 import { driveReadTool } from "../_shared/drive_read.ts";
 import { runComposioReadOnlyTask } from "../_shared/composio.ts";
 import { ADDRESS_RULE, INTERNALS_RULE, RECORD_RECITE_RULE, STATE_CLAIM_RULE } from "../_shared/state_claim_rule.ts";
+import { stripUnbackedReminderPromise } from "../_shared/action_claims.ts";
 import { SOLINA_CHARACTER } from "../_shared/persona.ts";
 import {
   chatWorkEnabled,
@@ -1669,8 +1670,22 @@ async function askMinimalChatTurn(
     // and replaced the sentence. It is gone, because it decided from her words, and the benchmark's
     // own phrasing walked straight past it. What replaces it is structural: the prompt forbids her to
     // narrate work, and the only sentence about work is appended below from the steps that ran.
+    // A promise to remind is a row in user_tasks, or it is not made. Measured on 17 Dec: «فكرني بعد عشر
+    // دقايق أشرب مياه» was answered «هقولك بعد عشر دقايق تذكير، متقلقش» and no row was written. The
+    // evidence is the step, not the words: task.create only comes back ok after the writer returned a
+    // row id, so a successful step is a row.
+    const reminderBacked = loop.steps.some((step) => step.tool.includes("task.create") && step.status === "ok");
+    const unbackedPromise = stripUnbackedReminderPromise(loop.text.trim(), reminderBacked);
+    if (unbackedPromise.phrase) {
+      console.warn(JSON.stringify({
+        fn: "minimal_chat",
+        event: "reminder_promise_without_row",
+        phrase: unbackedPromise.phrase.slice(0, 120),
+        whole: unbackedPromise.replacedWhole,
+      }));
+    }
     const emptyAnswer = loop.text.trim().length === 0;
-    const spoken = loop.text.trim() || MINIMAL_CHAT_FAILURE_SENTENCE;
+    const spoken = unbackedPromise.text || MINIMAL_CHAT_FAILURE_SENTENCE;
     // The row first, the sentence second: workSentenceFor returns nothing when no step succeeded, so a
     // promise cannot exist without a row behind it.
     const workLine = workSentenceFor(loop.steps);

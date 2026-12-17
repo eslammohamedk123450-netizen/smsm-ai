@@ -1,5 +1,5 @@
-import { assertEquals } from "jsr:@std/assert@1";
-import { asksForSensitivePaste, findUnrunActionClaim, NO_MACHINERY_REPLY, NOT_READY_REPLY, sensitivePasteReply, stripEmptyPromise, stripMachineryTalk, stripUnrunActionClaim, talksAboutMachinery, unrunActionReply } from "./action_claims.ts";
+import { assert, assertEquals } from "jsr:@std/assert@1";
+import { asksForSensitivePaste, findReminderPromise, findUnrunActionClaim, NO_MACHINERY_REPLY, NO_REMINDER_ROW_SENTENCE, NOT_READY_REPLY, sensitivePasteReply, stripEmptyPromise, stripMachineryTalk, stripUnbackedReminderPromise, stripUnrunActionClaim, talksAboutMachinery, unrunActionReply } from "./action_claims.ts";
 
 Deno.test("a claim that no tool backed is found", () => {
   for (const said of [
@@ -169,4 +169,38 @@ Deno.test("a true sentence is not replaced by a false one", () => {
   const unfinished = "لسه مكملتش القراية، هكمّل بعد شوية.";
   assertEquals(stripEmptyPromise(unfinished, { jobRunning: false }).text, unfinished);
   assertEquals(stripEmptyPromise(unfinished, { jobRunning: false }).removed, false);
+});
+
+Deno.test("a reminder promise needs a row, or it is not made", () => {
+  // The measured turn: «فكرني بعد عشر دقايق أشرب مياه» answered «هقولك بعد عشر دقايق تذكير، متقلقش» with
+  // no row written. The promise is what he was relying on, so it is only true with a row behind it.
+  const promised = "هقولك بعد عشر دقايق تذكير، متقلقش.";
+  const without = stripUnbackedReminderPromise(promised, false);
+  assert(without.phrase !== null, "the promise was not seen");
+  assertEquals(without.replacedWhole, true);
+  assertEquals(without.text, NO_REMINDER_ROW_SENTENCE);
+  // What he reads instead does not promise anything, so the next turn cannot be read as one either.
+  assertEquals(findReminderPromise(NO_REMINDER_ROW_SENTENCE), null);
+  assert(!NO_REMINDER_ROW_SENTENCE.includes("هفكرك"), NO_REMINDER_ROW_SENTENCE);
+
+  // With the row behind it, the same sentence stands.
+  assertEquals(stripUnbackedReminderPromise(promised, true).text, promised);
+  assertEquals(stripUnbackedReminderPromise(promised, true).phrase, null);
+
+  // The promise goes, the help stays.
+  const mixed = "هفكرك بعد عشر دقايق. واشرب مياه كل ساعة، وده هيفرق معاك.";
+  const kept = stripUnbackedReminderPromise(mixed, false);
+  assert(kept.phrase !== null, "the promise in the second half was not seen");
+  assert(!kept.text.includes("هفكرك"), kept.text);
+  assert(kept.text.includes("اشرب مياه"), kept.text);
+  assertEquals(kept.replacedWhole, false);
+
+  // Not promises: talk about a reminder, an offer to tell him something, and a refusal.
+  assertEquals(stripUnbackedReminderPromise("التذكير في الإعدادات بتاعة التطبيق.", false).phrase, null);
+  assertEquals(stripUnbackedReminderPromise("هقولك على حاجة تفرق معاك.", false).phrase, null);
+  assertEquals(stripUnbackedReminderPromise("مش هقدر أفكرك دلوقتي.", false).phrase, null);
+  // The other shapes of the same promise.
+  for (const said of ["هبعتلك تذكير بعد ساعة.", "هذكّرك بكرة الصبح.", "حفكرك الساعة ستة."]) {
+    assert(findReminderPromise(said) !== null, `the promise was not seen: ${said}`);
+  }
 });

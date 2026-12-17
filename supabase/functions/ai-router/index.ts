@@ -26,7 +26,7 @@ import { REFERENCE_LOOKUP_TOOL, referenceAnswer, referenceBlockForTurn } from ".
 import { answerFromDocument, DOCUMENT_PART_TOOL, documentRefLine, readDocumentEnvelope, recentDocumentId, storeDocument } from "../_shared/document_store.ts";
 import { documentArrivedNotStored } from "../_shared/document_failure.ts";
 import { filterModelMentions } from "../_shared/identity_filter.ts";
-import { asksForSensitivePaste, sensitivePasteReply, stripEmptyPromise, stripMachineryTalk, stripUnrunActionClaim } from "../_shared/action_claims.ts";
+import { asksForSensitivePaste, sensitivePasteReply, stripEmptyPromise, stripMachineryTalk, stripUnbackedReminderPromise, stripUnrunActionClaim } from "../_shared/action_claims.ts";
 import { applyEgyptianPersona, describeEgyptianDrift, detectEgyptianDrift, guardChatAnswer, EMPTY_ANSWER_SENTENCE } from "../_shared/egyptian_persona.ts";
 import { buildPersonalContextBlocks } from "../_shared/user_identity.ts";
 import { loadAgentPersona, loadGoalsForPrompt } from "../_shared/goals.ts";
@@ -4400,6 +4400,14 @@ async function handleRequest(req: Request, turnClock: TurnClock = createTurnCloc
     const freshnessFigureRow = () => newestSubjectFigure(agentEvidence, latestUserMessage);
     /** True when a search actually ran in this turn. The one fact the notes and guards key on now. */
     const searchRan = (): boolean => agentEvidence.some((entry) => entry.tool === "web.search");
+    /**
+     * True when a reminder row was written this turn.
+     *
+     * A promise to remind is a row in user_tasks, or it is not made. Measured on 17 Dec: «فكرني بعد عشر
+     * دقايق أشرب مياه» was answered «هقولك بعد عشر دقايق تذكير، متقلقش» with no row written. The evidence
+     * is the step, not the words: task.create returns ok only after the writer came back with a row id.
+     */
+    const reminderRowWritten = (): boolean => agentEvidence.some((entry) => String(entry.tool ?? "").includes("task.create"));
     // The sources block lives in agent/evidence_digest.ts: order, excerpt length and the headline-only
     // rule are decided there, where they can be read and tested without the whole request.
     const describeEvidenceSources = (): string => buildEvidenceDigest(agentEvidence);
@@ -6346,6 +6354,19 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
           detail: `claim:${stripped.phrase}${stripped.replacedWhole ? ":whole" : ":sentence"}`.slice(0, 200),
         });
       }
+      // A promise to remind with no row behind it. The words say a promise was made; the turn says
+      // whether it is true, and a promise nothing keeps is worse than the sentence that admits it.
+      const unbackedPromise = stripUnbackedReminderPromise(content, reminderRowWritten());
+      if (unbackedPromise.phrase) {
+        content = unbackedPromise.text;
+        void recordTurnFailure({
+          requestId: billingTaskId,
+          step: "serve",
+          reason: "reminder_promise_without_row",
+          modelIdentifier: summarizerCandidateUsed?.model.model_identifier ?? "",
+          detail: `promise:${unbackedPromise.phrase}${unbackedPromise.replacedWhole ? ":whole" : ":sentence"}`.slice(0, 200),
+        });
+      }
     }
     // The hard filter, after every other rewrite: a reply that names a model or the company that
     // made it loses those sentences here, and an answer that was only about the model becomes the
@@ -7482,6 +7503,20 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
         reason: "action_claim_blocked",
         modelIdentifier: winner.model.model_identifier,
         detail: `claim:${plainStripped.phrase}${plainStripped.replacedWhole ? ":whole" : ":sentence"}`.slice(0, 200),
+      });
+    }
+    // The same rule on this route, and here the evidence is a fact rather than a lookup: this is the
+    // plain chat path, which runs no tools at all - the action-claim guard above already rests on the
+    // same fact - so no reminder row can exist behind a promise made here.
+    const chatPromise = stripUnbackedReminderPromise(content, false);
+    if (chatPromise.phrase) {
+      content = chatPromise.text;
+      void recordTurnFailure({
+        requestId: billingTaskId,
+        step: "serve",
+        reason: "reminder_promise_without_row",
+        modelIdentifier: winner.model.model_identifier,
+        detail: `promise:${chatPromise.phrase}${chatPromise.replacedWhole ? ":whole" : ":sentence"}`.slice(0, 200),
       });
     }
     if (refusal.outcome) {

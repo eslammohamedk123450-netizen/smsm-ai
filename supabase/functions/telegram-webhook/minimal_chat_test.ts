@@ -830,3 +830,18 @@ Deno.test("the classifier asks for a live fact, not only for an action on his ac
 Deno.test("every call the suite made was scripted, and an unscripted one is named here", () => {
   assertEquals(UNSCRIPTED, []);
 });
+
+Deno.test("wiring: a promise to remind on the direct path needs the step that wrote the row", async () => {
+  // 17 Dec: «فكرني بعد عشر دقايق أشرب مياه» was answered «هقولك بعد عشر دقايق تذكير» with no row written.
+  // The words say a promise was made; the step list says whether it is true, and task.create comes back
+  // ok only after the writer returned a row id.
+  const text = await Deno.readTextFile(new URL("./minimal_chat.ts", import.meta.url));
+  assert(text.includes("stripUnbackedReminderPromise("), "the direct path does not check a reminder promise");
+  assert(
+    text.includes('step.tool.includes("task.create") && step.status === "ok"'),
+    "the evidence is not the step that wrote the row",
+  );
+  assert(text.includes("reminder_promise_without_row"), "the cut is not recorded");
+  // And the reply that is served is the checked one, not the model's text.
+  assert(text.includes("const spoken = unbackedPromise.text || MINIMAL_CHAT_FAILURE_SENTENCE;"), "the unchecked text is what he reads");
+});

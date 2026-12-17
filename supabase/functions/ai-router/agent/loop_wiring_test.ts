@@ -385,6 +385,18 @@ Deno.test("wiring: the price gate is handed his own words, so his figure is not 
   );
 });
 
+Deno.test("wiring: a promise to remind is checked against the row, on both serve points", async () => {
+  // 17 Dec: «هقولك بعد عشر دقايق تذكير، متقلقش» with no user_tasks row. A promise is only true with the
+  // row behind it, so both serve points ask the turn, not her words.
+  const text = await source();
+  const helper = text.indexOf("const reminderRowWritten = (): boolean =>");
+  check(helper > 0, "the reminder evidence helper is gone");
+  check(text.slice(helper, helper + 220).includes("task.create"), "the evidence is not the task row");
+  const calls = text.split("= stripUnbackedReminderPromise(").length - 1;
+  check(calls === 2, `${calls} call sites, so one route serves a promise with no row behind it`);
+  check(text.includes('reason: "reminder_promise_without_row"'), "the cut is not recorded");
+});
+
 Deno.test("wiring: the chat route cuts a today claim that no row backs", async () => {
   const text = await source();
   const chatServe = text.indexOf("content = guardChatAnswer(content);");
