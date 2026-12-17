@@ -3,7 +3,7 @@
 // an empty document.
 import { assert, assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
 import { runSkill } from "../runner.ts";
-import { stubCtx, text, unzipEntry, zipHas, zipNames } from "./_stub.ts";
+import { renderFetch, stubCtx, text, unzipEntry, zipHas, zipNames } from "./_stub.ts";
 import { skillAgentTools } from "../registry.ts";
 
 const DOCX = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
@@ -109,6 +109,7 @@ Deno.test("document.presentation: no slides is refused", async () => {
 
 Deno.test("document.pdf: builds a real PDF with the Arabic font embedded", async () => {
   const { ctx, capture } = stubCtx();
+  ctx.httpFetch = renderFetch();
   const result = await runSkill("document.pdf", { title: "ملف تجريبي", content: "# عنوان\n\nنص عربي للاختبار." }, ctx);
   assertEquals(result.ok, true, result.text);
   assertEquals(capture.uploads[0].mime, "application/pdf");

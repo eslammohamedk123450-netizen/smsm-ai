@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { getSkill } from "../registry.ts";
 import { runSkill } from "../runner.ts";
-import { stubCtx } from "./_stub.ts";
+import { stubCtx, renderFetch } from "./_stub.ts";
 
 const ID = "document.pdf_edit";
 
@@ -75,6 +75,7 @@ function restoreFetch() {
 
 Deno.test("document.pdf_edit: the skill itself merges two files into one with two pages", async () => {
   const { ctx, capture } = stubCtx();
+  ctx.httpFetch = renderFetch();
   stubFetch(tinyPdf());
   try {
     const result = await runSkill(
@@ -93,6 +94,7 @@ Deno.test("document.pdf_edit: the skill itself merges two files into one with tw
 
 Deno.test("document.pdf_edit: the skill itself rotates the file it hands back", async () => {
   const { ctx, capture } = stubCtx();
+  ctx.httpFetch = renderFetch();
   stubFetch(tinyPdf());
   try {
     const result = await runSkill(

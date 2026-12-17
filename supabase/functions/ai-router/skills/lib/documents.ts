@@ -4,10 +4,11 @@
 //   Slides studio/documents/deck.ts      (ten native-shape layouts, RTL-first)
 //   PDF    studio/documents/pdf.ts       (pdf-lib + Amiri/Naskh, Arabic reshaping)
 import { buildDocx } from "../studio/agent/docx.ts";
+import { renderPdf, type RenderDeps } from "./render_client.ts";
 import { buildXlsx, type Sheet } from "../studio/research/xlsx.ts";
 import { buildRichPptx, coerceSlide, type DeckSlide, type SlideLayout } from "../studio/documents/deck.ts";
-// The PDF writer is the only module in the skills tree that needs npm packages (pdf-lib and
-// fontkit), so it is imported on the first PDF a skill builds, not when the router boots.
+// The PDF writer is not imported here: it lives in functions/v1/document-render, which is the only
+// place pdf-lib and fontkit are pulled in, and this file reaches it over HTTP.
 
 export const WORD_MIME = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
 export const EXCEL_MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
@@ -64,9 +65,14 @@ export function slides(input: { title: string; subtitle?: string; slides: Simple
   return buildRichPptx(deck as any, { rtl: true });
 }
 
-export async function pdf(title: string, content: string, options: { toc?: boolean } = {}): Promise<Uint8Array> {
-  const { buildPdf, DEFAULT_FORMAT } = await import("../studio/documents/pdf.ts");
-  return await buildPdf(title, content, DEFAULT_FORMAT, { toc: options.toc === true });
+export async function pdf(
+  title: string,
+  content: string,
+  options: { toc?: boolean } & RenderDeps = {},
+): Promise<Uint8Array> {
+  // The writer itself lives in functions/v1/document-render. Importing it here put pdf-lib and
+  // fontkit in ai-router's deploy body, 43 MB of it, on every publish whether a PDF was built or not.
+  return await renderPdf(title, content, { toc: options.toc === true }, options);
 }
 
 export function slideLayouts(): SlideLayout[] {
