@@ -208,3 +208,25 @@ export function distinctDates(answer: string): string[] {
   }
   return dates;
 }
+
+/**
+ * The dates in an answer that no source in this turn carries.
+ *
+ * A stored document read in the same turn is a source like any row: on 17 Dec an invoice summary named
+ * the issue date (3 December) and the payment date (20 December), both taken from the file the turn had
+ * just read, and the two-clocks row was written as if nothing stood behind them. The document is the
+ * row. Only a date that appears in no source is worth a row, and the row names it.
+ */
+export function unsourcedDates(dates: readonly string[], sources: readonly string[]): string[] {
+  const haystack = sources.join("\n");
+  if (!haystack.trim()) return [...dates];
+  // A date is sourced when its own text is in a source, or when every number in it is: «3 ديسمبر 2026»
+  // and «3 ديسمبر» are the same date written with and without its year.
+  return dates.filter((date) => {
+    if (haystack.includes(date)) return false;
+    const numbers = String(date).match(/\d{1,4}/g) ?? [];
+    if (numbers.length === 0) return true;
+    // A number matches only as a number: «20» inside «2026» is not the twentieth.
+    return !numbers.every((number) => new RegExp(`(?:^|\\D)${number}(?:\\D|$)`).test(haystack));
+  });
+}

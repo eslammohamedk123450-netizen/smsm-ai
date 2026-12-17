@@ -7547,15 +7547,6 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
       await recordAnswerGate("freshness_no_todays_row", content, after, `newest=${chatNewest.date} today=${chatToday} rows=0`);
       content = after;
     }
-    // Two clocks and no row to say which one is the source's: this route records the pair and leaves the
-    // text alone. Removing either date would be deleting a true fact to answer a maybe, and the parent's
-    // decision on 16 Dec is to measure first. One row per answer, and nothing was removed.
-    {
-      const dates = distinctDates(content);
-      if (dates.length >= 2) {
-        await recordAnswerGate("two_clocks_no_row", content, content, `dates=${dates.join("|")} removed=none rows=0`);
-      }
-    }
     // The chat route's serve point. The agent block's price gate never runs here - it sits inside the
     // agent loop - so the rule that a price figure needs a row behind it is applied here too, and it
     // reads rows. The chat route has none today, so a price answer becomes the honest sentence until
@@ -7583,6 +7574,29 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
         documentCount = 1;
         documentName = chatDocument.name;
         documentTexts = (await readDocumentParts(supabase, { userId: user.id, documentId: chatDocument.id })).map((part) => part.text);
+      }
+    }
+    // Two clocks and no source to say which one is the source's: this route records the pair and leaves
+    // the text alone. Removing either date would be deleting a true fact to answer a maybe.
+    //
+    // A document read in this turn is a source like any row - it is the row. Measured 17 Dec: an invoice
+    // summary named the issue date and the payment date, both taken from the file the turn had just
+    // read, and the row was written as if nothing stood behind them. Now the row is written only for a
+    // date that appears in no source, and it names that date.
+    {
+      const dates = distinctDates(content);
+      const sources = [
+        ...documentTexts,
+        ...trustedAttachments.map((asset) => asset.extractedText ?? ""),
+      ];
+      const unsourced = unsourcedDates(dates, sources);
+      if (dates.length >= 2 && unsourced.length > 0) {
+        await recordAnswerGate(
+          "two_clocks_no_row",
+          content,
+          content,
+          `dates=${dates.join("|")} unsourced=${unsourced.join("|")} removed=none sources=${sources.length}`,
+        );
       }
     }
     const evidenceRows = turnEvidenceRows({
@@ -7873,7 +7887,7 @@ import { searchRowsFrom, sourcesLine } from "../_shared/sources_line.ts";
 import { staleWorkspaceCutoff, strandedFinalResult, supersededFinalResult } from "./agent/workspace_lifecycle.ts";
 import { answerFreshnessDate, liveFactNewestEvidence, newestSubjectFigure } from "./agent/live_retry.ts";
 import { answerGateRow } from "./answer_gate_row.ts";
-import { distinctDates } from "./agent/single_date.ts";
+import { distinctDates, unsourcedDates } from "./agent/single_date.ts";
 import { newestDocumentForConversation, readDocumentParts, turnDocumentBlock } from "../_shared/document_store.ts";
 import { dropSecondClock, ensureNotTodaysClause } from "./agent/single_date.ts";
 import { ensureFiguresCarryTheirLink, figuresMustHaveRows, figuresMustHaveRowsWithAttachments, PRICE_NO_LINKED_SOURCE_SENTENCE, turnEvidenceRows } from "../_shared/price_answer.ts";

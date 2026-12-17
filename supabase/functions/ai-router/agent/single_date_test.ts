@@ -102,3 +102,19 @@ Deno.test("the dates an answer carries are listed once each, and one date is not
   same(distinctDates("التحديث 2026-12-09، وبرضه 09/12/2026."), ["2026-12-09"], "same day twice");
   same(distinctDates("مفيش أي تاريخ هنا."), [], "no dates");
 });
+
+Deno.test("a date taken from the document the turn read is not an unsourced clock", async () => {
+  const { distinctDates, unsourcedDates } = await import("./single_date.ts");
+  const answer = "الفاتورة دي من شركة النور، رقمها 4417، بتاريخ 3 ديسمبر 2026.\nآخر ميعاد للسداد: 20 ديسمبر 2026.";
+  const document = "فاتورة شركة النور للتصدير\nتاريخ الإصدار: 3 ديسمبر 2026\nآخر ميعاد للسداد: 20 ديسمبر 2026\nالإجمالي: 51,300 جنيه";
+  const dates = distinctDates(answer);
+  check(dates.length === 2, `the answer should carry two dates, got ${dates.length}`);
+  check(unsourcedDates(dates, [document]).length === 0, "both dates came from the document, so neither is unsourced");
+});
+
+Deno.test("a date with no source behind it is still named", async () => {
+  const { unsourcedDates } = await import("./single_date.ts");
+  const named = unsourcedDates(["3 ديسمبر 2026", "20 ديسمبر 2026"], ["تاريخ الإصدار: 3 ديسمبر 2026"]);
+  check(named.length === 1 && named[0] === "20 ديسمبر 2026", `the unsourced date was not named: ${JSON.stringify(named)}`);
+  check(unsourcedDates(["3 ديسمبر 2026"], []).length === 1, "no sources means nothing is sourced");
+});
