@@ -1841,11 +1841,30 @@ async function handleRequest(req: Request, turnClock: TurnClock = createTurnCloc
       inputHash = Array.from(new Uint8Array(digest)).map((value) => value.toString(16).padStart(2, "0")).join("");
     } catch { /* logging must never break the user request */ }
     const resultRecord = result && typeof result === "object" && !Array.isArray(result) ? result as Record<string, unknown> : null;
+    // A skill that refuses because the app is not connected says so in `refused`, not in `reason`,
+    // and names no toolkit. The row then could not tell the connection guard that an app went away,
+    // so a completed row from a week ago kept claiming a connection that was already dead. Both
+    // fields are filled here: the toolkit from the tool's own name, the refusal from the result.
+    const toolkitForToolName = (tool: string): string | null => {
+      const prefix = tool.split(".", 1)[0];
+      if (prefix === "gmail") return "gmail";
+      if (prefix === "drive" || prefix === "googledrive") return "googledrive";
+      if (prefix === "calendar" || prefix === "googlecalendar") return "googlecalendar";
+      return null;
+    };
+    // A closed vocabulary written by our own skills, so it is stored as it is rather than summarised.
+    const refusedCode = resultRecord && typeof resultRecord.refused === "string"
+      ? resultRecord.refused.slice(0, 60)
+      : null;
     const resultSummary = resultRecord ? {
       status: typeof resultRecord.status === "string" ? resultRecord.status : status,
-      toolkit: typeof resultRecord.toolkit === "string" ? resultRecord.toolkit : null,
+      // The connector path names the toolkit in its input rather than in the tool's name, and that
+      // is the path every mail read here actually takes.
+      toolkit: typeof resultRecord.toolkit === "string"
+        ? resultRecord.toolkit
+        : (typeof input.toolkit === "string" ? input.toolkit : toolkitForToolName(registered.name)),
       tool: typeof resultRecord.tool === "string" ? resultRecord.tool : null,
-      reason: typeof resultRecord.reason === "string" ? safeOperationalSummary(resultRecord.reason, 180) : null,
+      reason: typeof resultRecord.reason === "string" ? safeOperationalSummary(resultRecord.reason, 180) : refusedCode,
     } : { status };
     const baseToolLogRow = {
       request_id: billingTaskId,
