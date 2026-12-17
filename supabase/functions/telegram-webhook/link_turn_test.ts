@@ -21,6 +21,7 @@ import {
   TURN_CLASSIFIER_SYSTEM,
 } from "./minimal_chat.ts";
 import { carriesLink, firstLink, pageNote, type PageReading } from "./link_turn.ts";
+import { resetLoopFlagCache } from "../_shared/direct_loop.ts";
 import type { AgentInput } from "./agent.ts";
 
 function input(overrides: Partial<AgentInput> = {}): AgentInput {
@@ -167,6 +168,10 @@ function turnDeps(options: TurnOptions = {}) {
     if (url.includes("rpc/suly_memory_stamp")) return Promise.resolve(json("stamp-1"));
     if (url.includes("rpc/suly_memory_settle")) return Promise.resolve(json("memory-1"));
     if (url.includes("rpc/suly_memory_stamp_drop")) return Promise.resolve(json(true));
+    // The loop switch and the row it resumes from: both answered here so a turn that runs with the
+    // flag on is answered by this script, not by the live project.
+    if (url.includes("suly_direct_loop")) return Promise.resolve(json([]));
+    if (url.includes("suly_direct_resume")) return Promise.resolve(json([]));
     if (url.includes("chat/completions")) {
       return Promise.resolve(json({ choices: [{ message: { content: options.answer ?? "الدولار النهاردة 54.26 في البنك المركزي." } }] }));
     }
@@ -232,14 +237,31 @@ Deno.test("a link turn: the page is read, the provider is asked once, and the tu
   assert(Number(metadata.page_chars) > 400, `page_chars was ${String(metadata.page_chars)}`);
 });
 
+// The loop is one environment variable and one cache, and neither is reset between files. A test
+// that needs it off says so here and puts back what it found, so its verdict does not depend on what
+// ran before it.
+async function withLoopOff<T>(run: () => Promise<T>): Promise<T> {
+  const before = Deno.env.get("S0LY_DIRECT_LOOP");
+  Deno.env.delete("S0LY_DIRECT_LOOP");
+  resetLoopFlagCache();
+  try {
+    return await run();
+  } finally {
+    if (before !== undefined) Deno.env.set("S0LY_DIRECT_LOOP", before);
+    resetLoopFlagCache();
+  }
+}
+
 Deno.test("a link that asks for work is still the router's, and costs no fetch", async () => {
-  const { deps, calls } = turnDeps({ classifier: "TOOL" });
-  const outcome = await askMinimalChat(
-    deps,
-    input({ message: "ابعت اللينك ده لسارة https://example.com/article" }),
-  );
-  assertEquals(outcome, { kind: "not_applicable" });
-  assertEquals(calls.filter((call) => call.url.includes("example.com")).length, 0, "a page was fetched for a turn that is not ours");
+  await withLoopOff(async () => {
+    const { deps, calls } = turnDeps({ classifier: "TOOL" });
+    const outcome = await askMinimalChat(
+      deps,
+      input({ message: "ابعت اللينك ده لسارة https://example.com/article" }),
+    );
+    assertEquals(outcome, { kind: "not_applicable" });
+    assertEquals(calls.filter((call) => call.url.includes("example.com")).length, 0, "a page was fetched for a turn that is not ours");
+  });
 });
 
 Deno.test("a block page answers 200 with a paragraph about the block, and she is told what it is", async () => {

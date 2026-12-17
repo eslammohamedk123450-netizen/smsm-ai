@@ -17,6 +17,7 @@ import {
 import type { AgentInput } from "./agent.ts";
 import { workBlockInstruction } from "../_shared/chat_work.ts";
 import { INTERNALS_RULE, STATE_CLAIM_RULE } from "../_shared/state_claim_rule.ts";
+import { resetLoopFlagCache } from "../_shared/direct_loop.ts";
 import { MEMORY_EXTRACTION_SYSTEM } from "./minimal_memory.ts";
 import type { MinimalChatWorkDoor } from "./minimal_chat.ts";
 
@@ -230,6 +231,9 @@ function theTurn(reply: Reply): Routes {
     "/rest/v1/rpc/suly_service_get_active_provider_key": jsonBody([{ configured: true, key_id: "k", api_key: "sk-test" }]),
     "/rest/v1/ai_providers": jsonBody([{ base_url: "https://tokenharbor.ai/v1" }]),
     "/rest/v1/suly_direct_loop": jsonBody([]),
+    // The loop reads its resume row on every turn it keeps. Scripted here so a turn that runs with
+    // the flag on is a turn that answers from the script, not one that reaches the live project.
+    "/rest/v1/suly_direct_resume": jsonBody([]),
     "/rest/v1/rpc/suly_memory_context": jsonBody({ person: [], conversation: [], work: { state: [], entries: [] }, company: [], self: [] }),
     "/rest/v1/agent_memories": jsonBody([]),
     "/rest/v1/suly_conversations": jsonBody([]),
@@ -354,16 +358,34 @@ Deno.test("a command never reaches the provider", async () => {
   );
 });
 
+// The loop is one environment variable and one cache, and neither is reset between files. Three
+// tests failed on a runner and passed on a laptop because of it: the verdict depended on what ran
+// before them, not on the code. A test that needs the loop off now says so, and puts back what it
+// found, so its verdict is its own.
+async function withLoopOff<T>(run: () => Promise<T>): Promise<T> {
+  const before = Deno.env.get("S0LY_DIRECT_LOOP");
+  Deno.env.delete("S0LY_DIRECT_LOOP");
+  resetLoopFlagCache();
+  try {
+    return await run();
+  } finally {
+    if (before !== undefined) Deno.env.set("S0LY_DIRECT_LOOP", before);
+    resetLoopFlagCache();
+  }
+}
+
 Deno.test("a turn the model calls a tool request goes to the router without answering", async () => {
-  const calls: string[] = [];
-  const answer = await askMinimalChat(
-    deps(said("لم تُقرأ"), { [MODEL_URL]: modelRoute(said("لم تُقرأ"), said("TOOL")) }, calls),
-    input({ message: "ابعت ايميل لأحمد" }),
-  );
-  assertEquals(answer, { kind: "not_applicable" });
-  // The routing question was asked and the reply never was: a TOOL turn leaves this path.
-  assertEquals(calls.filter((call) => call.includes(MODEL_URL)).length, 1, calls.join("\n"));
-  assert(calls.some((call) => call.includes(MODEL_URL) && call.includes(CLASSIFIER_MARK)), "the routing question");
+  await withLoopOff(async () => {
+    const calls: string[] = [];
+    const answer = await askMinimalChat(
+      deps(said("لم تُقرأ"), { [MODEL_URL]: modelRoute(said("لم تُقرأ"), said("TOOL")) }, calls),
+      input({ message: "ابعت ايميل لأحمد" }),
+    );
+    assertEquals(answer, { kind: "not_applicable" });
+    // The routing question was asked and the reply never was: a TOOL turn leaves this path.
+    assertEquals(calls.filter((call) => call.includes(MODEL_URL)).length, 1, calls.join("\n"));
+    assert(calls.some((call) => call.includes(MODEL_URL) && call.includes(CLASSIFIER_MARK)), "the routing question");
+  });
 });
 
 // ---------------------------------------------------------------------------
