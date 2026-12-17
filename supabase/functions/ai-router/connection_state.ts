@@ -20,6 +20,11 @@
 // mail read there went through the connector - reading only tool names would have called his
 // working Gmail unknown.
 //
+// The state is "last observed", and the last observation can be a refusal: a run that the vendor
+// answered with `not_connected` is the only thing allowed to say an app is not connected, and it is
+// what keeps a completed row from claiming a connection that died a week ago. The newest row per
+// toolkit decides, whichever kind it is.
+//
 // The direction it fails in matters more than the source: no record means the toolkit is absent
 // from the map, and an absent toolkit prints as «مش معروف» - not as «مش موصول». A person who
 // connected an app a minute ago and has not used it yet is unknown, and unknown forbids both
@@ -77,27 +82,30 @@ async function readGoogleState(service: RpcClient, userId: string): Promise<Conn
       .from(TOOL_LOG_TABLE)
       .select("tool_name, result_summary, completed_at")
       .eq("user_id", userId)
-      .eq("status", "completed")
       .order("completed_at", { ascending: false })
       .limit(TOOL_LOG_LIMIT);
     if (error) return null;
     const rows = Array.isArray(data) ? data as Array<ToolLogRow> : [];
-    const used = new Set<string>();
+    // Rows arrive newest first, so the first row that names a toolkit is that toolkit's newest
+    // observation, and it is the one that decides.
+    const decided = new Map<string, boolean>();
     for (const row of rows) {
-      const fromName = typeof row?.tool_name === "string" ? row.tool_name : "";
-      for (const { key, prefixes } of GOOGLE_TOOLKIT_PREFIXES) {
-        if (prefixes.some((prefix) => fromName.startsWith(prefix))) used.add(key);
-      }
-      // The connector path names the toolkit in the row's own summary instead of the tool name.
-      const summaryToolkit = row?.result_summary && typeof row.result_summary === "object"
-        ? (row.result_summary as { toolkit?: unknown }).toolkit
+      const summary = row?.result_summary && typeof row.result_summary === "object"
+        ? row.result_summary as { toolkit?: unknown; reason?: unknown }
         : null;
-      if (typeof summaryToolkit === "string") used.add(summaryToolkit);
+      const fromName = typeof row?.tool_name === "string" ? row.tool_name : "";
+      const summaryToolkit = typeof summary?.toolkit === "string" ? summary.toolkit : null;
+      // The vendor's refusal is the one answer allowed to say an app is not connected; every other
+      // row here only exists because a read actually ran.
+      const refused = typeof summary?.reason === "string" && summary.reason === "not_connected";
+      for (const { key, prefixes } of GOOGLE_TOOLKIT_PREFIXES) {
+        if (decided.has(key)) continue;
+        const named = summaryToolkit === key || prefixes.some((prefix) => fromName.startsWith(prefix));
+        if (named) decided.set(key, !refused);
+      }
     }
     const state: ConnectionState = {};
-    for (const { key } of GOOGLE_TOOLKIT_PREFIXES) {
-      if (used.has(key)) state[key] = { connected: true };
-    }
+    for (const [key, connected] of decided) state[key as ComposioToolkitKey] = { connected };
     return state;
   } catch {
     return null;

@@ -90,6 +90,27 @@ Deno.test("the module cannot reach the vendor at all", async () => {
   }
 });
 
+Deno.test("the row that records a refusal carries the toolkit and the code", async () => {
+  // The reader is only as good as the row it reads. A skill refuses with `refused: "not_connected"`
+  // and names no toolkit, so the writer has to fill both or the downgrade never happens in
+  // production while the reader tests still pass.
+  let source = "";
+  for (const path of ["supabase/functions/ai-router/index.ts", "/tmp/fix/supabase/functions/ai-router/index.ts"]) {
+    try {
+      const text = await Deno.readTextFile(path);
+      if (text.includes("recordToolExecution")) {
+        source = text;
+        break;
+      }
+    } catch {
+      // try the next path
+    }
+  }
+  assert(source.length > 0, "could not read index.ts, so this guard would prove nothing");
+  assert(source.includes("resultRecord.refused"), "the refusal code the skills emit is dropped");
+  assert(source.includes("toolkitForToolName(registered.name)"), "the row does not name the toolkit");
+});
+
 Deno.test("a reply asks the vendor nothing at all about connections", async () => {
   const h = harness({}, { accounts: 3 });
   const realFetch = globalThis.fetch;
@@ -133,6 +154,51 @@ Deno.test("a read that ran through the connector counts, because that is how his
   assertEquals(state.gmail, { connected: true });
   assertEquals(state.googledrive, { connected: true });
   assert(!("googlecalendar" in state), "a connector row names one toolkit, not the family");
+});
+
+Deno.test("a completed row does not outlive the refusal that came after it", async () => {
+  harness({}, { accounts: 1 });
+  // Newest first, as the store returns them: he read mail on the 15th, and a read he asked for on
+  // the 17th came back not_connected. Saying "connected" from the older row is the stale claim.
+  const state = await readConnectionState(
+    service({
+      toolRows: [
+        { tool_name: "gmail.search", completed_at: "2026-12-17T09:00:00Z", result_summary: { reason: "not_connected" } },
+        { tool_name: "gmail.search", completed_at: "2026-12-15T01:07:00Z", result_summary: { status: "completed" } },
+      ],
+    }),
+    QA_UID,
+  );
+  assertEquals(state.gmail, { connected: false }, "the newest observation is the refusal, not the old read");
+});
+
+Deno.test("a read after a refusal puts it back to connected", async () => {
+  harness({}, { accounts: 1 });
+  const state = await readConnectionState(
+    service({
+      toolRows: [
+        { tool_name: "gmail.find", completed_at: "2026-12-17T10:00:00Z", result_summary: { status: "completed" } },
+        { tool_name: "gmail.search", completed_at: "2026-12-17T09:00:00Z", result_summary: { reason: "not_connected" } },
+      ],
+    }),
+    QA_UID,
+  );
+  assertEquals(state.gmail, { connected: true });
+});
+
+Deno.test("a refusal on one toolkit leaves the others alone", async () => {
+  harness({}, { accounts: 1 });
+  const state = await readConnectionState(
+    service({
+      toolRows: [
+        { tool_name: "gmail.search", completed_at: "2026-12-17T09:00:00Z", result_summary: { reason: "not_connected" } },
+        { tool_name: "calendar.list_events", completed_at: "2026-12-16T09:00:00Z", result_summary: { status: "completed" } },
+      ],
+    }),
+    QA_UID,
+  );
+  assertEquals(state.gmail, { connected: false });
+  assertEquals(state.googlecalendar, { connected: true });
 });
 
 Deno.test("no completed read is unknown, never 'not connected'", async () => {
