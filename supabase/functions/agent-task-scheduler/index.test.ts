@@ -1,4 +1,4 @@
-import { assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
+import { assert, assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
 import { readBrainTaskPayload } from "../_shared/brain_task_payload.ts";
 import { chatConversationFor, conversationForTask, handJobToWorker, jobRoute, wakeWorkerForUser } from "./index.ts";
 
@@ -95,7 +95,9 @@ Deno.test("a hand-off releases the claim even when the worker cannot be woken", 
     sessions: { forUser: () => Promise.resolve(null) },
     botToken: null,
   } as unknown as Parameters<typeof handJobToWorker>[1];
-  const woken = await handJobToWorker({ id: jobId, user_id: owner }, ctx);
+  // The wake takes its fetch explicitly now; this test only cares about the row order, so the stub
+  // never answers.
+  const woken = await handJobToWorker({ id: jobId, user_id: owner }, ctx, (() => Promise.resolve(new Response("no", { status: 503 }))) as unknown as typeof fetch);
   assertEquals(woken, false);
   // Both go, in this order, whether or not the wake lands: the row is queued again first and the
   // claim row released second, so the job is never left running with nothing behind it.
@@ -274,4 +276,20 @@ Deno.test("a task with a conversation already on its row keeps it, whatever kind
   const kept = await conversationForTask(ctxWith({}, writes), "u-1", "t-3", "x", "existing-conv", "reminder");
   assertEquals(kept, "existing-conv");
   assertEquals(writes.length, 0);
+});
+
+// Added with the conversion on 17 Dec: the wake took the global fetch as a default parameter, so a
+// caller that never said how to reach the worker still reached the network. It refuses now.
+Deno.test("a scheduler wake with no injected fetch refuses instead of reading the live network", async () => {
+  let threw = false;
+  try {
+    await wakeWorkerForUser(
+      { supabaseUrl: "https://project.example", accessToken: "jwt" },
+      undefined as unknown as typeof fetch,
+    );
+  } catch (error) {
+    threw = true;
+    assert(String(error).includes("needs an injected fetchImpl"), String(error));
+  }
+  assert(threw, "the wake ran without a fetch instead of refusing");
 });

@@ -98,10 +98,15 @@ export function jobRoute(jobType: string): JobRoute {
  */
 export async function wakeWorkerForUser(
   input: { supabaseUrl: string; accessToken: string | null },
-  fetchImpl: typeof fetch = fetch,
+  fetchImpl: typeof fetch,
 ): Promise<boolean> {
   const token = input.accessToken;
   if (!token) return false;
+  // Before the try: the catch turns a failed wake into "false, the next tick carries it", which is
+  // right for a network error and wrong for a caller that never said how to reach the worker.
+  if (typeof fetchImpl !== "function") {
+    throw new Error("wakeWorkerForUser needs an injected fetchImpl: a wake must never read over the live network");
+  }
   try {
     const response = await fetchImpl(`${input.supabaseUrl}/functions/v1/agent-task-worker`, {
       method: "POST",
@@ -118,8 +123,11 @@ export async function wakeWorkerForUser(
 export async function handJobToWorker(
   job: { id: string; user_id: string },
   ctx: RunContext,
-  fetchImpl: typeof fetch = fetch,
+  fetchImpl: typeof fetch,
 ): Promise<boolean> {
+  if (typeof fetchImpl !== "function") {
+    throw new Error("handJobToWorker needs an injected fetchImpl: a wake must never read over the live network");
+  }
   const session = await ctx.sessions.forUser(job.user_id, null).catch(() => null);
   // The row goes back FIRST, then the worker is woken.
   //
@@ -663,7 +671,7 @@ async function processJob(job: QueueJob, ctx: RunContext): Promise<void> {
     // The work a plain reply handed off. The worker normally takes it the moment it is opened; this
     // tick is what carries it when that wake never landed. It wakes the worker rather than running
     // the work here, because only the worker knows that a file turn is a document summary.
-    if (await handJobToWorker(job, ctx)) {
+    if (await handJobToWorker(job, ctx, fetch)) {
       console.info("chat_work handed to the worker:", job.id);
       return;
     }
@@ -738,7 +746,7 @@ async function processJob(job: QueueJob, ctx: RunContext): Promise<void> {
     // A document summary: the worker opens the file, reads the pages the turn never saw, and
     // summarises with the chat lane's own model. Not run here, and not failed here either - a failed
     // row was the whole of 15 Dec 20:33's summary.
-    const woken = await handJobToWorker(job, ctx);
+    const woken = await handJobToWorker(job, ctx, fetch);
     if (!woken) {
       console.error("A document summary job is queued and the worker could not be woken:", job.id);
     }
