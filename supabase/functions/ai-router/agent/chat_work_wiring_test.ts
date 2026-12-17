@@ -45,12 +45,12 @@ Deno.test("the work is opened after the reply, never before, and never as words"
   check(helper.includes("wakeChatWorker("), "the worker is never woken");
   check(!helper.includes("jsonResponse"), "the handoff writes a response body");
   check(!helper.includes("content +="), "the handoff writes words");
-  const streamCall = index.indexOf("if (streamComplete && streamedWork?.order) await handOffReply(streamedWork.order);");
-  const streamFinish = index.indexOf('await finishAiRequest(streamComplete ? "completed" : "failed"');
-  check(streamCall > streamFinish, "the stream opens the work before the reply is finished");
-  const plainCall = index.indexOf("if (plainWork?.order) await handOffReply(plainWork.order);");
-  const plainFinish = index.indexOf('await finishAiRequest("completed", messageId, messageId ? null : content, finalInfo);');
-  check(plainCall > plainFinish, "the plain turn opens the work before the reply is finished");
+  // The order and the silence are behaviour, so they are tested by running them: see
+  // _shared/after_reply_test.ts, which finishes a reply, opens a work, and records which happened
+  // first and whether the handoff spoke. Reordering the two steps there makes that test fail, and so
+  // does inverting the acknowledgement. What is checked here is only that the router still goes
+  // through that tested step instead of calling the two in its own order.
+  check(index.includes("await afterReply("), "the router no longer uses the tested handoff order");
   const plainRead = index.indexOf("const plainWork = basicChatOnly ? readWorkBlock(content) : null;");
   const plainPersist = index.indexOf("const messageId = await persistAssistant(supabase, conversationId, user.id, billingTaskId, winner, content);");
   check(plainRead > 0 && plainPersist > plainRead, "the plain turn stores the block in the message");

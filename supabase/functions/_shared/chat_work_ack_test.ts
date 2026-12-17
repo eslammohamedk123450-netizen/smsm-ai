@@ -138,18 +138,32 @@ Deno.test("the router's handoff turn serves the acknowledgement instead of the m
   assertEquals(block.includes("chatWorkAckAlreadySpoken("), true, "a repeated handoff would say «بشتغل عليها» again");
   assertEquals(block.includes("handoffAckServed = true;"), true, "the turn does not remember that it served the line");
   assertEquals(
-    ROUTER.includes("handOffReply(plainWork.order, { acknowledge: !handoffAckServed })"),
+    ROUTER.includes("handOffReply(plainOrder, decision)"),
     true,
     "the handoff writes a second acknowledgement row beside the one the turn already stored",
+  );
+  // What the router owes here is the input to the decision, not the decision: afterReply turns
+  // `handoffAckServed` into `acknowledge: false`, and _shared/after_reply_test.ts runs that both ways.
+  assertEquals(
+    ROUTER.includes("handoffAckServed,"),
+    true,
+    "the turn does not tell the handoff whether it already served the line",
   );
 });
 
 Deno.test("on the stream, the model's own words are the acknowledgement", () => {
   // A stream cannot take back what it already painted. So the code stays quiet when the model wrote
-  // something around the block, and speaks only when it wrote nothing.
+  // something around the block, and speaks only when it wrote nothing. The silence itself is
+  // afterReply's and is tested by running it; what the router owes is telling it whether the model
+  // wrote anything.
   assertEquals(
-    ROUTER.includes("handOffReply(streamedWork.order, { acknowledge: !streamedWork.text.trim() })"),
+    ROUTER.includes("(decision) => handOffReply(streamedOrder, decision)"),
     true,
     "the stream writes a second acknowledgement beside words the person already read",
+  );
+  assertEquals(
+    ROUTER.includes("streamedWork.text.trim().length > 0,"),
+    true,
+    "the stream does not tell the handoff whether the model wrote around the block",
   );
 });

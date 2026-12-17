@@ -6029,8 +6029,8 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
             // two very different facts that the data could not tell apart (measured 17 Dec: the last
             // reviewer row was 13:44, and nothing after it either way). A guard that decides has to
             // leave a trace of the decision, or every measurement after it is blind.
-            try {
-              await supabase.from("tool_execution_logs").insert({
+            await recordReviewerVerdict(
+              () => supabase.from("tool_execution_logs").insert({
                 tool_name: "answer_stage:reviewer_verdict",
                 args: JSON.stringify({
                   request_id: billingTaskId ?? null,
@@ -6043,10 +6043,18 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
                 latency_ms: Date.now() - ready.startedAtMs,
                 user_id: user.id,
                 created_at: new Date().toISOString(),
-              });
-            } catch (error) {
-              console.error("Could not record reviewer verdict:", error instanceof Error ? error.message : error);
-            }
+              }),
+              // A row that does not get written has to be visible somewhere else: the insert resolves
+              // with an error instead of throwing, so without this the only trace of a verdict was a
+              // row that was never written. The turn itself is not failed by a log write.
+              (message) => recordTurnFailure({
+                requestId: billingTaskId,
+                step: "verify",
+                reason: "reviewer_verdict_row_failed",
+                modelIdentifier: ready.model.model_identifier,
+                detail: message,
+              }),
+            );
             reviewFeedback = parsed.feedback ? safeOperationalSummary(parsed.feedback, 500) : "";
             // The rewrite gets the reviewer's sentence as it was written. The stored copy is cut for
             // the log; cutting the copy the writer reads is what turned "the rate is 54.05, not 1"
@@ -7376,13 +7384,21 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
             total_ms: Date.now() - startedAt,
           };
           closeStream();
-          await finishAiRequest(streamComplete ? "completed" : "failed", messageId, messageId ? null : fullContent, finalInfo, streamComplete ? null : "stream_incomplete");
+          const finishStream = () => finishAiRequest(streamComplete ? "completed" : "failed", messageId, messageId ? null : fullContent, finalInfo, streamComplete ? null : "stream_incomplete");
           if (streamComplete && streamedWork?.order) {
             // The words he already read are the acknowledgement: a stream cannot take them back, and a
             // second line saying the same thing is worse than one. The code speaks only when the model
             // wrote nothing around the block. The stream itself is left alone: it is what makes a slow
-            // answer feel like she is talking.
-            await handOffReply(streamedWork.order, { acknowledge: !streamedWork.text.trim() });
+            // answer feel like she is talking. The order and the silence are afterReply's, so they are
+            // tested by running them (_shared/after_reply_test.ts) instead of by the shape of this line.
+            const streamedOrder = streamedWork.order;
+            await afterReply(
+              finishStream,
+              (decision) => handOffReply(streamedOrder, decision),
+              streamedWork.text.trim().length > 0,
+            );
+          } else {
+            await finishStream();
           }
           emit({ done: true, ...finalInfo });
           try { controller.close(); } catch { /* disconnected client */ }
@@ -7728,8 +7744,16 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
       first_chunk_ms: Date.now() - startedAt,
       total_ms: Date.now() - startedAt,
     };
-    await finishAiRequest("completed", messageId, messageId ? null : content, finalInfo);
-    if (plainWork?.order) await handOffReply(plainWork.order, { acknowledge: !handoffAckServed });
+    if (plainWork?.order) {
+      const plainOrder = plainWork.order;
+      await afterReply(
+        () => finishAiRequest("completed", messageId, messageId ? null : content, finalInfo),
+        (decision) => handOffReply(plainOrder, decision),
+        handoffAckServed,
+      );
+    } else {
+      await finishAiRequest("completed", messageId, messageId ? null : content, finalInfo);
+    }
     return jsonResponse({ ...finalInfo, response: { choices: [{ message: { role: "assistant", content } }] } }, 200, req, latestUserMessage, hisWordsForGuards);
   } catch (error) {
     const summary = error instanceof Error ? error.message : String(error);
@@ -7952,6 +7976,8 @@ import { guardFileClaims, guardPictureClaims, hasSandboxLink, isArabic, removeSa
 import { guardAvailabilityClaims } from "./availability_claim.ts";
 import { plainChatEnabled } from "../_shared/plain_chat.ts";
 import { CHAT_WORK_ACK, chatWorkAckAlreadySpoken, chatWorkEnabled, createWorkBlockFilter, handOffWork, inFlightBlock, readInFlight, readWorkBlock, wakeChatWorker, workBlockInstruction, type ChatWorkOrder } from "../_shared/chat_work.ts";
+import { afterReply } from "../_shared/after_reply.ts";
+import { recordReviewerVerdict } from "../_shared/verdict_row.ts";
 import { draftInstruction } from "../_shared/draft_instruction.ts";
 import { buildFreshnessInstruction, claimsFreshWording, dateOfUsedRow, daysBetween, searchAnswerCoversNothing, stripFreshWordingSentences, type EvidenceRow } from "../_shared/freshness.ts";
 import { buildEvidenceDigest } from "./agent/evidence_digest.ts";
