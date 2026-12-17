@@ -204,8 +204,12 @@ migration_tree() {
     echo "  no $snapshot on this tree (or it is empty): red, not green - the recorded versions are not in this commit"
     return 1
   fi
-  recorded="$(sed -n 's/^[[:space:]]*\([0-9]\{14\}\).*/\1/p' "$snapshot" | sort -u)"
-  tree_versions="$(ls supabase/migrations/*.sql 2>/dev/null | sed 's#.*/##' | sed -n 's/^\([0-9]\{14\}\).*/\1/p' | sort -u)"
+  # The version is whatever the line says, and the tree's version is the part of the filename before
+  # the first underscore. Not 14 digits: this database records 24 short versions (004, 007, 013...)
+  # beside the timestamped ones, and a parser that wants 14 digits drops them from both sides at once,
+  # which reads as green. Measured on the real snapshot at 374314e2: 215 lines, 24 of them short.
+  recorded="$(sed -n 's/^[[:space:]]*\([^[:space:]]*\)[[:space:]]*$/\1/p' "$snapshot" | sed '/^$/d' | sort -u)"
+  tree_versions="$(ls supabase/migrations/*.sql 2>/dev/null | sed 's#.*/##; s#\.sql$##; s#_.*##' | sed '/^$/d' | sort -u)"
   printf 'recorded in the snapshot: %s   migration files in the tree: %s\n' \
     "$(printf '%s\n' "$recorded" | grep -c .)" "$(printf '%s\n' "$tree_versions" | grep -c .)"
   missing="$(comm -23 <(printf '%s\n' "$recorded" | sed '/^$/d') <(printf '%s\n' "$tree_versions" | sed '/^$/d'))"
@@ -222,15 +226,24 @@ migration_tree() {
   done <<EOF
 $missing
 EOF
+  # A baseline entry that is not missing any more is a version somebody repaired. Leaving it in the
+  # baseline means the next deletion of that file is tolerated in silence, so it is counted and named
+  # here: the baseline is a list of what is still broken, not a list of what once was.
+  satisfied=0
+  if [ -f "$baseline" ]; then
+    satisfied="$(comm -13 <(printf '%s\n' "$missing" | sed '/^$/d' | sort -u) \
+      <(sed -n 's/^[[:space:]]*\([^[:space:]]*\)[[:space:]]*$/\1/p' "$baseline" | sed '/^$/d' | sort -u) | grep -c . || true)"
+  fi
   if [ "$new" -gt 0 ]; then
     echo "migration tree: $new new, $known already known - red"
     return 1
   fi
   echo "baseline: $known known, new: 0"
+  [ "${satisfied:-0}" -gt 0 ] && echo "  $satisfied baseline entries are not missing any more - prune them, or their next deletion is tolerated"
   # The step function prints a command's output only when it fails, and a green that does not show
   # its baseline is a word. This is printed after the step, on the way out.
-  printf 'baseline: %s known, new: 0 (snapshot: %s recorded, tree: %s files)\n' \
-    "$known" "$(printf '%s\n' "$recorded" | grep -c .)" "$(printf '%s\n' "$tree_versions" | grep -c .)" > "$migration_summary"
+  printf 'baseline: %s known, new: 0 (snapshot: %s recorded, tree: %s files, %s baseline entries already satisfied)\n' \
+    "$known" "$(printf '%s\n' "$recorded" | grep -c .)" "$(printf '%s\n' "$tree_versions" | grep -c .)" "${satisfied:-0}" > "$migration_summary"
 }
 migration_summary="$(mktemp)"
 step "every migration the snapshot records has a file in the tree" migration_tree
