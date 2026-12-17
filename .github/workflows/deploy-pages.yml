@@ -44,36 +44,9 @@ jobs:
       - name: Checkout production source
         uses: actions/checkout@v4
         with:
-          fetch-depth: 2
-
-      - name: No rollback file may sit in the migrations folder
-        # supabase/migrations is globbed by every runner that applies migrations, so a file named
-        # *_rollback* with drops in it would execute as a migration on the next push. The rollback
-        # for a change belongs beside it in supabase/rollbacks/, which nothing reads automatically.
-        run: |
-          set -euo pipefail
-          found="$(find supabase/migrations -maxdepth 1 -type f -name '*rollback*' -print | sort)"
-          if [ -n "$found" ]; then
-            echo "::error title=A rollback file is sitting in supabase/migrations::${found}"
-            exit 1
-          fi
-          echo "no rollback file under supabase/migrations"
-
-      - name: No provider id or model list in the functions tree
-        # The lane table decides which model answers, and a model id written in code cannot move to
-        # the next row when the first one runs out of credit: the document runner pinned one, that key
-        # hit its spending limit, and the product stopped summarising. This rule used to live in a
-        # reviewer's attention, which is the same failure shape as a status list written twice. It is a
-        # step here, on the tree that would ship, so a commit that names a provider id goes red on
-        # itself. The baseline in scripts/model-policy-baseline.txt is the debt that already existed
-        # when the check was written, and it only shrinks.
-        run: node scripts/check-model-policy.mjs
-
-      - name: One bar, one sheet
-        # Every page under marketing/solina must carry the same bar and the same sheet, and every
-        # page that is not a destination, a forwarder or /connect/ must have a row in that sheet.
-        # A page that lands without its row fails here rather than shipping a menu nobody can reach.
-        run: node scripts/check-solina-nav.mjs
+          # Full history: scripts/gate.sh proves the live tip is in the change's ancestry, and a
+          # shallow clone answers that question wrong rather than answering it late.
+          fetch-depth: 0
 
       - name: Resolve the revision under release
         id: release
@@ -101,37 +74,19 @@ jobs:
           git checkout --detach "${{ steps.release.outputs.target }}"
           echo "Building $(git rev-parse HEAD) $(git log -1 --format=%s)"
 
-      # The skill gate is checked on the tree this run would ship, not on the event revision: at this
-      # point HEAD is the revision under release, which is HEAD^ for a marker push. A gate that
-      # checks a different tree than the one that ships proves nothing about what ships.
-      - name: Set up Deno
-        uses: denoland/setup-deno@v2
-        with:
-          deno-version: v2.x
-
-      - name: The skill gate is fresh on the tree that ships
-        run: deno run --allow-env --allow-net --allow-read --node-modules-dir=auto supabase/functions/ai-router/skills/skills_verify.ts
-
-      # The same tree, read by a probe the gate's own lane did not write: every credited test exists,
-      # every fingerprint still recomputes from the spec and the test sources, every skill is either
-      # verified or refused.
-      - name: The gate file survives an independent read
-        run: deno test -A --node-modules-dir=auto supabase/functions/ai-router/skills/verify/gate_integrity_test.ts
-
-      # A red test must stop a publish, not merely be reported, and the same step must fail on a type
-      # error: the tree that ships is the tree that is tested, and it is tested the way a caller will
-      # read it. The flag is -A rather than a narrower set because the gate_guard tests rewrite the
-      # gate file on disk, so a run without write permission fails them and a real publish would be
-      # blocked by the harness rather than by the code.
+      # One gate, not a second copy of it. The six steps that used to sit here inline ran 6 of the 8
+      # in scripts/gate.sh, and the two they left out were the two that would have caught tonight's
+      # incidents: "the change contains the live tip" and "every rollback file is a closed statement".
+      # Two copies of one guard drift, and the copy people trust is always the one that is cheaper to
+      # read. So the workflow calls the gate itself, on the revision that ships.
       #
-      # One process for the whole tree, type checking on: 2482 tests in about 42 seconds. The
-      # per-file shape this replaces lives on in verify-agent-queue.yml's whole-tree job, where the
-      # isolation it buys is worth the minutes; here it would cost them on every publish. A single
-      # process depends on every test restoring its own environment, which today they do (media.test.ts
-      # wraps each test for exactly that reason) and which a future test could break - if these two
-      # ever disagree, this one wins and the other is wrong.
-      - name: Every test under supabase/functions passes on the tree that ships
-        run: deno test -A --node-modules-dir=auto supabase/functions/
+      # gate.sh extracts the commit to a temp directory and runs every step there, so the checkout this
+      # job stands in is not touched and what passes is what ships. On green it writes .git/gate/<sha>.txt.
+      - name: The gate, on the revision that ships
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          SUPABASE_PROJECT_REF: razvryvazmqvvqkzetuo
+        run: bash scripts/gate.sh --rev "${{ steps.release.outputs.target }}"
 
       # The app was removed on 15 Dec 2026 (branch app-drop). Its four steps lived here: npm ci, the
       # typecheck, the Jest suite and `npx expo export --platform web`. With them go the two steps
