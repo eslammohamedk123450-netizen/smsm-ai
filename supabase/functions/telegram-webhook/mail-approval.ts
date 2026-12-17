@@ -15,7 +15,9 @@ import type { FetchLike } from "./telegram_api.ts";
 export interface MailApprovalOptions {
   url: string;
   serviceRoleKey: string;
-  fetchImpl?: FetchLike;
+  /** Required: a path that falls through to the global fetch is a path whose test verdict
+   * depends on the network. */
+  fetchImpl: FetchLike;
   now?: () => Date;
   /** Sends the approved draft. Injected so a harness can prove the flow without sending mail. */
   sendDraft: (draftId: string, userId: string) => Promise<{ ok: true; messageId?: string | null } | { ok: false; reason: string }>;
@@ -60,7 +62,10 @@ export function mailFailedWords(reason: string): string {
 export function createMailApprovals(options: MailApprovalOptions) {
   const base = `${options.url.replace(/\/+$/, "")}/rest/v1`;
   const key = options.serviceRoleKey;
-  const fetchImpl: FetchLike = options.fetchImpl ?? ((input, init) => fetch(input, init));
+  const fetchImpl: FetchLike = options.fetchImpl;
+  if (typeof options.fetchImpl !== "function") {
+    throw new Error("mail-approval needs an injected fetchImpl: this path must never read over the live network");
+  }
 
   const headers = (extra: Record<string, string> = {}): Record<string, string> => ({
     apikey: key,
