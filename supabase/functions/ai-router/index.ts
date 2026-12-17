@@ -4252,6 +4252,13 @@ async function handleRequest(req: Request, turnClock: TurnClock = createTurnCloc
     /** The gate verdict for the model the current surface was built on, recorded on the step row. */
     let gateForStep: { code: string; model: string | null } = { code: "allowed", model: null };
     /**
+     * The tools whose argument schema the planner's prompt actually carried, in prompt order.
+     *
+     * Declared here, beside the gate, because the step row is written by the loop's callback and the
+     * prompt is built inside the plan attempt: the same fact has to reach both.
+     */
+    let plannerSchemaTools: string[] = [];
+    /**
      * What this turn's routing decided, and what the door opened while it ran.
      *
      * One decision for the whole turn. The words decide the floor, the door adds to it, and nothing
@@ -4517,6 +4524,13 @@ async function handleRequest(req: Request, turnClock: TurnClock = createTurnCloc
       // 3,245 for gpt-oss-120b on a search request, 3,621 / 3,654 on a document request,
       // against a per-request input ceiling of 7,000 and a previous prompt of 67,677 bytes
       // that was refused with 413 on every tool-using turn.
+      // The ten whose argument schema travels with the prompt. Kept in a variable so the step row can
+      // say which ten they were: measured offline, this set decided whether a tool the request needed
+      // arrived with its fields, and until now it existed only inside this string and was gone by the
+      // time anyone asked. A number that has to be rebuilt from a different source is a number that
+      // disagrees with itself - today it read 1/5 once and 3/5 once for the same five sentences.
+      plannerSchemaTools = matchedTools(latestUserMessage, policyTools.filter((tool) => tool.available !== false), 10)
+        .map((tool) => tool.name);
       const plannerSystem = buildPlannerSystemPrompt(policyTools, {
         schemaTools: matchedTools(latestUserMessage, policyTools.filter((tool) => tool.available !== false), 10),
       });
@@ -5499,6 +5513,10 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
           result: {
             decision,
             tools_offered: policyTools.filter((tool) => tool.available !== false).map((tool) => tool.name),
+            // The ten that carried an argument schema, in the order the prompt listed them. The
+            // question "did the tool this request needed arrive with its fields" is answerable from
+            // this row alone, months later, without rebuilding the prompt from any other source.
+            matched: plannerSchemaTools,
             // Why the surface was the size it was: model_unmeasured means the tools were offered
             // and the row is missing, which is the count that finds the gaps.
             gate: gateForStep,
