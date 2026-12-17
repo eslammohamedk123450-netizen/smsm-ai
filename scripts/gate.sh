@@ -144,21 +144,18 @@ step "the branch is based on the live tip" parent_check
 
 # Every commit the branch carried has to be on the tree. On 17 Dec a three-commit branch was rebased
 # with two of them and the gate stayed green: the missing commit carried the change and the test that
-# proved it, and a rebase that drops a commit looks exactly like one that worked. Commits are compared
-# by subject, because a rebase rewrites the sha and keeps the message. LANE_CARRY_FROM names the tip
-# before a force-push when the branch ref has already moved; without it the step compares the branch
-# as the remote has it now, and says so when that is the commit under test.
+# proved it, and a rebase that drops a commit looks exactly like one that worked. Answered by
+# reachability - the branch's tip is an ancestor of the commit under test - because counting subjects
+# from a base was wrong in both directions: a normal publish (commits on top of the live tip) came out
+# red, and an empty range came out green. A branch with nothing beyond the live tip says so instead of
+# claiming a comparison it did not make.
 lane_carry() {
   if [ "$mode" = "worktree" ]; then
     echo "a working-tree gate is not a commit gate: the branch's commits are not compared"
     return 0
   fi
-  local from="${LANE_CARRY_FROM:-$branch_ref}" base
-  if ! base="$(git -C "$repo_root" merge-base "$from" "$sha" 2>/dev/null)" || [ -z "$base" ]; then
-    echo "lane_carry: RED - $from and the commit under test share no commit"
-    return 1
-  fi
-  sh "$repo_root/scripts/lane_carry.sh" --base "$base" --from "$from" --onto "$sha" --repo "$repo_root"
+  sh "$repo_root/scripts/lane_carry.sh" --branch "$branch_ref" --tree "$sha" \
+    --live "${LIVE_TIP_REF:-origin/release/v1}" --repo "$repo_root"
 }
 step "the tree carries every commit the branch carried" lane_carry
 # A rollback file in supabase/migrations would execute as a migration on the next push.

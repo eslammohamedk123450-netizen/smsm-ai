@@ -5,9 +5,14 @@
 // like one that worked - same files, same green suite - so the only way to hold the guard to it is to
 // build the repository where it happens and watch it refuse.
 //
-// The unreadable-ref cases are here for the same reason: an empty list is equal to an empty list, and
-// a guard that reads a typo as "nothing was carried, nothing is missing" prints green on the case it
-// exists to catch.
+// The first version counted two lists of subjects from a base, and the parent caught it failing on a
+// real publish: with the base at the live tip, the eight new commits counted as "out" and the gate was
+// red on an ordinary day. The second version answers the question the check is actually asking - is
+// the branch's tip an ancestor of the tree - so a normal publish is green, a dropped commit is red,
+// and an empty range says it compared nothing instead of claiming a pass.
+//
+// The unreadable-ref cases are here for the same reason: a guard that reads a typo as "nothing was
+// carried, nothing is missing" prints green on the case it exists to catch.
 
 const HERE = new URL(".", import.meta.url).pathname;
 const SCRIPT = `${HERE}../../../scripts/lane_carry.sh`;
@@ -24,9 +29,9 @@ function commit(dir: string, file: string, subject: string): string {
   return git(dir, "rev-parse", "HEAD").out;
 }
 
-function carry(repo: string, base: string, from: string, onto: string): { code: number; out: string } {
+function carry(repo: string, branch: string, tree: string, live = "live"): { code: number; out: string } {
   const result = new Deno.Command("sh", {
-    args: [SCRIPT, "--base", base, "--from", from, "--onto", onto],
+    args: [SCRIPT, "--branch", branch, "--tree", tree, "--live", live],
     cwd: repo,
     stdout: "piped",
     stderr: "piped",
@@ -34,86 +39,71 @@ function carry(repo: string, base: string, from: string, onto: string): { code: 
   return { code: result.code, out: new TextDecoder().decode(result.stdout).trim() };
 }
 
-type Fixture = { dir: string; base: string; branch: string; all: string; one: string; swapped: string };
+type Fixture = { dir: string; live: string; branch: string; tree: string; dropped: string };
 
-/** A repo with a two-commit branch, a tree carrying both, a tree carrying one, and a tree carrying
- *  one of them plus a different commit. */
+/** A repo with a live tip, a two-commit branch on top of it, the branch as the tree, and a tree that
+ *  lost the second commit. */
 function fixture(): Fixture {
   const dir = Deno.makeTempDirSync({ prefix: "lane-carry-" });
   git(dir, "init", "-q", "-b", "main");
   git(dir, "config", "user.email", "t@example.com");
   git(dir, "config", "user.name", "t");
-  const base = commit(dir, "a.txt", "A");
-  git(dir, "checkout", "-q", "-b", "work", base);
+  commit(dir, "a.txt", "A");
+  const live = commit(dir, "b.txt", "B is the live tip");
+  git(dir, "branch", "live", live);
+  git(dir, "checkout", "-q", "-b", "work", live);
   commit(dir, "d.txt", "D carries the change");
   const branch = commit(dir, "e.txt", "E carries the test");
-  // The rebased tree: same two commits, new shas.
-  git(dir, "checkout", "-q", "-b", "rebased", base);
-  // A real rebase rewrites the tree under the commit, which is why the shas differ and the subjects do not.
-  Deno.writeTextFileSync(`${dir}/rebase-note.txt`, "replayed on the new base\n");
-  git(dir, "add", "-A");
-  commit(dir, "d.txt", "D carries the change");
-  const all = commit(dir, "e.txt", "E carries the test");
-  // The tree that lost E.
-  git(dir, "checkout", "-q", "-b", "lost", base);
-  const one = commit(dir, "d.txt", "D carries the change");
-  // The tree that kept the count and swapped a commit.
-  git(dir, "checkout", "-q", "-b", "swapped", base);
-  commit(dir, "d.txt", "D carries the change");
-  const swapped = commit(dir, "f.txt", "F is something else");
-  return { dir, base, branch, all, one, swapped };
+  // A tree that lost E: the rebase that dropped a commit.
+  git(dir, "checkout", "-q", "-b", "lost", live);
+  const dropped = commit(dir, "d.txt", "D carries the change");
+  return { dir, live, branch, tree: branch, dropped };
 }
 
 function expect(cond: boolean, message: string): void {
   if (!cond) throw new Error(message);
 }
 
-Deno.test("a tree missing a commit the branch carried is red, and names the commit", () => {
+Deno.test("a normal publish - the branch tip is the tree - is green and says how many it carried", () => {
   const f = fixture();
-  const r = carry(f.dir, f.base, f.branch, f.one);
+  const r = carry(f.dir, "work", f.tree);
+  expect(r.code === 0, `expected exit 0 on an ordinary publish, got ${r.code}: ${r.out}`);
+  expect(r.out.includes("carried=2"), `expected carried=2: ${r.out}`);
+  expect(r.out.includes("GREEN - the tree carries all 2"), `expected the green with its count: ${r.out}`);
+});
+
+Deno.test("a tree that lost a commit the branch carries is red, and names the commit", () => {
+  const f = fixture();
+  const r = carry(f.dir, "work", f.dropped);
   expect(r.code === 1, `expected exit 1, got ${r.code}: ${r.out}`);
-  expect(r.out.includes("in=2 out=1"), `expected in=2 out=1: ${r.out}`);
   expect(r.out.includes("dropped: E carries the test"), `expected E named as dropped: ${r.out}`);
-  // The count branch and the different-commits branch both exit 1 and both name E, so the verdict line
-  // is the only thing that says which one ran. Without this the count check could be deleted and the
-  // test would still pass on the branch below it.
-  expect(r.out.includes("does not carry every commit"), `expected the count verdict: ${r.out}`);
 });
 
-Deno.test("a tree with the same count but a different commit is red", () => {
+Deno.test("a branch with nothing beyond the live tip says it compared nothing", () => {
   const f = fixture();
-  const r = carry(f.dir, f.base, f.branch, f.swapped);
-  expect(r.code === 1, `expected exit 1, got ${r.code}: ${r.out}`);
-  expect(r.out.includes("in=2 out=2"), `expected equal counts: ${r.out}`);
-  expect(r.out.includes("same count, different commits"), `expected the different-commits verdict: ${r.out}`);
-  expect(r.out.includes("dropped: E carries the test"), `expected E named: ${r.out}`);
-});
-
-Deno.test("a rebased tree that carries both commits is green and prints the counts", () => {
-  const f = fixture();
-  const r = carry(f.dir, f.base, f.branch, f.all);
+  const r = carry(f.dir, "live", f.live);
   expect(r.code === 0, `expected exit 0, got ${r.code}: ${r.out}`);
-  expect(r.out.includes("in=2 out=2"), `expected in=2 out=2: ${r.out}`);
-  expect(r.out.includes("GREEN"), `expected GREEN: ${r.out}`);
+  expect(r.out.includes("nothing to compare"), `expected the honest line: ${r.out}`);
+  expect(!r.out.includes("GREEN"), `a comparison it did not make must not say GREEN: ${r.out}`);
 });
 
-Deno.test("an unreadable --from is red, not an empty comparison", () => {
+Deno.test("an unreadable branch is red, not an empty comparison", () => {
   const f = fixture();
-  const r = carry(f.dir, f.base, "no-such-branch", f.all);
+  const r = carry(f.dir, "no-such-branch", f.tree);
   expect(r.code === 1, `expected exit 1 on an unreadable ref, got ${r.code}: ${r.out}`);
   expect(r.out.includes("cannot read ref: no-such-branch"), `expected the ref named: ${r.out}`);
 });
 
-Deno.test("an unreadable --base is red, not an empty comparison", () => {
+Deno.test("an unreadable tree is red, not an empty comparison", () => {
   const f = fixture();
-  const r = carry(f.dir, "deadbeef", f.branch, f.all);
-  expect(r.code === 1, `expected exit 1 on an unreadable base, got ${r.code}: ${r.out}`);
-  expect(r.out.includes("cannot read ref: deadbeef"), `expected the base named: ${r.out}`);
+  const r = carry(f.dir, "work", "deadbeef");
+  expect(r.code === 1, `expected exit 1 on an unreadable tree, got ${r.code}: ${r.out}`);
+  expect(r.out.includes("cannot read ref: deadbeef"), `expected the ref named: ${r.out}`);
 });
 
-Deno.test("when the branch is the commit under test it says so instead of claiming a comparison", () => {
+Deno.test("an unreadable live tip is red, not a carried=0 green", () => {
   const f = fixture();
-  const r = carry(f.dir, f.base, f.branch, f.branch);
-  expect(r.code === 0, `expected exit 0, got ${r.code}: ${r.out}`);
-  expect(r.out.includes("compared nothing"), `expected the honest line: ${r.out}`);
+  const r = carry(f.dir, "work", f.tree, "no-such-live");
+  expect(r.code === 1, `expected exit 1 on an unreadable live ref, got ${r.code}: ${r.out}`);
+  expect(r.out.includes("cannot read ref: no-such-live"), `expected the ref named: ${r.out}`);
 });
