@@ -274,9 +274,12 @@ function aladhanDate(date: Date): string {
  */
 export async function egyptPrayerTimes(
   place: EgyptPlace,
-  options: { date?: Date; fetchImpl?: EgyptFetchLike } = {},
+  options: { date?: Date; fetchImpl: EgyptFetchLike },
 ): Promise<EgyptPrayerTimes | null> {
-  const fetchImpl = options.fetchImpl ?? fetch;
+  const fetchImpl = options.fetchImpl;
+  if (typeof fetchImpl !== "function") {
+    throw new Error("egyptPrayerTimes needs an injected fetchImpl: prayer times must never read over the live network");
+  }
   const date = options.date ?? new Date();
   const when = aladhanDate(date);
   const query = place.latitude !== null && place.longitude !== null
