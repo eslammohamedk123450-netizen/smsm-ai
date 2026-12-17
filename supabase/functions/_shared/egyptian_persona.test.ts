@@ -191,9 +191,12 @@ Deno.test("the layer is a character: five stances and four laws, and nothing els
   // The look after not knowing is a look, not a shrug.
   assert(EGYPTIAN_PERSONA_LAYER.includes("بتدوري"), "not knowing must lead to a look");
 
-  // Three laws since 17 Dec, not four: «مش بتقولي إنك خلصت حاجة قبل ما تخلص» was cut because
-  // STATE_CLAIM_RULE says it more precisely and is in every prompt shape with its own test.
+  // Four laws, and the first one came back on 17 Dec after the review read STATE_CLAIM_RULE: it says
+  // nothing about finishing a thing - it is about state (connected, available, present), the promise,
+  // and the medium of the reply. The only rule left saying "she does not claim a finished thing" was an
+  // instruction inside direct_loop.ts, one path, and this law is the persona every prompt carries.
   const laws: Array<[string, string]> = [
+    ["no claim before it is done", "لازم تكون خلصت فعلاً"],
     ["irreversible waits for his word", "بتستني كلمته"],
     ["memory is written", "مكتوب في ذاكرة الحساب"],
   ];

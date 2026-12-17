@@ -26,6 +26,7 @@ import { REFERENCE_LOOKUP_TOOL, referenceAnswer, referenceBlockForTurn } from ".
 import { answerFromDocument, DOCUMENT_PART_TOOL, documentRefLine, readDocumentEnvelope, recentDocumentId, storeDocument } from "../_shared/document_store.ts";
 import { documentArrivedNotStored } from "../_shared/document_failure.ts";
 import { filterModelMentions } from "../_shared/identity_filter.ts";
+import { draftInHisVoice } from "../_shared/draft_voice.ts";
 import { asksForSensitivePaste, sensitivePasteReply, stripEmptyPromise, stripMachineryTalk, stripUnrunActionClaim } from "../_shared/action_claims.ts";
 import { applyEgyptianPersona, describeEgyptianDrift, detectEgyptianDrift, guardChatAnswer, EMPTY_ANSWER_SENTENCE } from "../_shared/egyptian_persona.ts";
 import { buildPersonalContextBlocks } from "../_shared/user_identity.ts";
@@ -7537,6 +7538,20 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
       content = echo.text;
     }
     content = guardChatAnswer(content);
+    // A draft is his words, so it is his gender: «أنا محتاجة رأيك» inside a message he sends to his
+    // manager is her voice in his mouth. The block is marked by the model, so the boundary is known and
+    // only what is inside it changes. Measured on the door, 17 Dec.
+    const hisDraft = draftInHisVoice(content);
+    if (hisDraft.changed.length > 0) {
+      content = hisDraft.text;
+      void recordTurnFailure({
+        requestId: billingTaskId,
+        step: "serve",
+        reason: "draft_voice_corrected",
+        modelIdentifier: winner.model.model_identifier,
+        detail: `shapes=${hisDraft.changed.length}`,
+      });
+    }
     // «تحت أمرك.» came out of the guard as the fallback sentence, not as an empty string, so the empty
     // check at the serve point never saw it and the turn failed with no row in the log. A reply that was
     // one bare address is exactly the failure worth reading, so it writes the same row. Review, 16 Dec.

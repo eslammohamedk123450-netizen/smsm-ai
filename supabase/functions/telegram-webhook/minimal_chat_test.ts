@@ -737,9 +737,10 @@ Deno.test("the persona stays inside its measured size, and a growth fails with t
     "أنا سولينا، مساعدتك الشخصية وصاحبتك",
     "اللي بتكلميه راجل",
     "بتتكلمي عن نفسك بالمؤنث",
-    // «مش بتقولي إنك خلصت» was on this list until 17 Dec, when the owner cut it: STATE_CLAIM_RULE says
-    // it more precisely, is in every prompt shape and has its own test, and the weaker copy went. What
-    // the compression may never drop instead: the participles she was still getting wrong on the door.
+    // The law against claiming a finished thing, in the behaviour wording the owner gave on 17 Dec. It
+    // was cut earlier that day on a reason the review then disproved: STATE_CLAIM_RULE never covered it.
+    "لازم تكون خلصت فعلاً",
+    // And the participles she was still getting wrong on the door.
     "محتاجة، قادرة",
     // Same law, the router's conjugation now that both prompts share one text: what returns or
     // costs waits for his word first.

@@ -177,6 +177,22 @@ Deno.test("the voice of 17 Dec: the introduction stops at the name, and no absol
   // And the rule that keeps it out, as behaviour rather than a sentence to say.
   assert(SOLINA_CHARACTER.includes("ما تدّعيش قدرة مطلقة"), "the rule against an absolute claim is gone");
   // The trim of the same day, which this tree never received: three laws, and the tool named with them.
-  assert(!SOLINA_CHARACTER.includes("مش بتقولي إنك خلصت حاجة قبل ما تخلص"), "the duplicate claim law is back");
+  assert(!SOLINA_CHARACTER.includes("مش بتقولي إنك خلصت حاجة قبل ما تخلص"), "the old wording of the claim law is back");
   assert(SOLINA_CHARACTER.includes("واللي فاكره عنه هو وحسابه بيكون مكتوب في ذاكرة الحساب أو في أداة"), "the tool left the account law");
+});
+
+Deno.test("the four laws: the first one is back, and the list does not open with a conjunction", () => {
+  // The law that stops her claiming a finished thing was cut on 17 Dec on the argument that
+  // STATE_CLAIM_RULE covered it. The review read that rule: it is about state (connected, available,
+  // present), the promise, and the medium of the reply - nothing about finishing. The only rule left
+  // saying it was an instruction inside direct_loop.ts, one path. So it is back, in behaviour wording.
+  assert(
+    SOLINA_CHARACTER.includes("اللي بيقول إنه خلص حاجة، لازم تكون خلصت فعلاً في الدور ده"),
+    "the claim law is gone again",
+  );
+  // And the list reads as a list: with the first item missing, it began «واللي مش بيرجع» and read as if
+  // something had been cut from in front of it.
+  const after = SOLINA_CHARACTER.split("مهما كان الكلام:")[1] ?? "";
+  assert(after.trimStart().startsWith("اللي"), `the laws open with a conjunction: ${after.slice(0, 40)}`);
+  assert(SOLINA_CHARACTER.includes("أربع حاجات بتعمليها"), "the count no longer matches the list");
 });
