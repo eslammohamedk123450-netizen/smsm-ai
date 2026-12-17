@@ -4,10 +4,17 @@
 // real file was written to storage in this same turn and has a real https link. Nothing in this
 // module trusts the model's words about files.
 //
-//  - guardFileClaims   the last stop before a reply leaves. Removes `sandbox:` links (they are not
-//                      links, nothing serves them), removes sentences that claim a file that does not
-//                      exist, and adds either the real download link or a plain "no file" note in the
-//                      language of the reply.
+//  - guardFileClaims   the last stop before a reply leaves, on the one path where the turn's own files
+//                      are known. Removes `sandbox:` links (they are not links, nothing serves them),
+//                      removes sentences that claim a file that does not exist, and adds the real
+//                      download link when there is one. It never writes a note about the reply: the
+//                      wrong sentence goes and the rest stands, and when nothing stands the turn is
+//                      one plain sentence.
+//
+// It is called with the files the turn produced, never with a constant. A caller that has no file
+// list to pass does not call it: a guard fed `[]` on a path that cannot produce a file can only delete
+// an answer, and that is how a correct invoice summary became «ملحوظة: ... اعتبر أي كلام فوق غير
+// صحيح» on 17 Dec.
 //  - fileLinkLine      the line that hands a real file over.
 //
 // This module no longer decides what a person asked for. It used to hold requestedFileKind, a word
@@ -33,7 +40,7 @@ export interface FileGuardResult {
   /** What to append to a reply that has already been streamed. Empty when nothing is added. */
   suffix: string;
   changed: boolean;
-  reason: "clean" | "file_attached" | "claim_without_file" | "claim_without_file_whole_reply";
+  reason: "clean" | "file_attached" | "claim_without_file";
 }
 
 const ARABIC = /[\u0600-\u06FF]/u;
@@ -133,10 +140,19 @@ function baseName(ref: string): string {
 // The guard
 // ---------------------------------------------------------------------------------------------
 
+/**
+ * The one sentence a turn gets when its only content was a claim of a file.
+ *
+ * It is an answer, not a note about an answer. The sentence this replaced said «اعتبر أي كلام فوق عن
+ * ملف أو رابط غير صحيح» - it told the person to distrust the reply they had just read, and on 17 Dec
+ * at 13:12 it was served on its own in place of a whole invoice summary. A guard has no business
+ * addressing the person about its own work: it removes the wrong sentence and leaves a good reply, and
+ * only when nothing is left does it answer with one plain sentence like this one.
+ */
 export function noFileNote(arabic: boolean): string {
   return arabic
-    ? "ملحوظة: ما اتعملش ملف فعلي في الرد ده، ومفيش رابط تحميل حقيقي. اعتبر أي كلام فوق عن ملف أو رابط غير صحيح. النص موجود هنا في الشات وتقدر تنسخه."
-    : "Note: no real file was created in this reply and there is no real download link. Disregard anything above that mentions a file or a link. The content is in this chat, so you can copy it.";
+    ? "مش قدرت أجهّز الملف ده فعليًا في الرد ده."
+    : "I couldn't actually make that file in this reply.";
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -266,20 +282,28 @@ export function guardFileClaims(text: string, files: RealFile[], userText = ""):
     if (!line.trim()) return line;
     // A line that is a handover and has nothing after it goes whole: its claim is the line.
     if (isDanglingHandover(sourceLines, index)) return "";
+    // A handover that names the file instead of linking it is the same claim in another shape:
+    // «Download: a.docx» and «تحميل الملف: a.docx» promise a file with no link in the line at all.
+    // It goes with the claim that introduced it, because the file it names does not exist.
+    if (!/https?:\/\/|solina-file:/iu.test(line) && /(?:تحميل|حمّل|تنزيل|رابط|لينك|download|link)\s*[:：]/iu.test(line)) return "";
     const parts = line.split(/(?<=[.!?؟])\s+/u).filter((part) => !sentenceClaimsFile(part));
     return parts.join(" ");
   });
   cleaned = lines.join("\n").replace(/\n{3,}/g, "\n\n").trimEnd();
-  const suffix = `\n\n${noFileNote(arabic)}`;
   // What is left has to be an answer of its own. Measured 17 Dec: the claim was the opening sentence,
   // and the person was served the tail of it - «أو لو حاطّه في Drive أو Gmail، قولّي وأنا أحاول
-  // أوصله.» - a reply that starts mid-thought. A sentence is either removed whole or the whole reply
-  // is replaced; nothing is cut in the middle and nothing is left dangling.
-  if (cleaned.trim() && !startsAnAnswer(cleaned)) {
-    const whole = noFileNote(arabic);
-    return { text: whole, suffix: "", changed: true, reason: "claim_without_file_whole_reply" };
+  // أوصله.» - a reply that starts mid-thought. Nothing is cut in the middle and nothing is left
+  // dangling: what is left is either an answer or it is not.
+  //
+  // When it is not, the turn gets one plain sentence and nothing else. It used to get a note appended
+  // to (or standing in for) the reply that told the person to distrust the words above it; the words
+  // above it were the answer, and on 17 Dec the note was served alone in place of the invoice.
+  if (!cleaned.trim() || !startsAnAnswer(cleaned)) {
+    return { text: noFileNote(arabic), suffix: "", changed: true, reason: "claim_without_file" };
   }
-  return { text: `${cleaned}${suffix}`.trimStart(), suffix, changed: true, reason: "claim_without_file" };
+  // What is left is a good answer, so it is served whole and nothing is added. The wrong sentence is
+  // gone; a reply plus a note about the reply is not a reply.
+  return { text: cleaned, suffix: "", changed: true, reason: "claim_without_file" };
 }
 
 /**

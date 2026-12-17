@@ -3961,7 +3961,11 @@ async function handleRequest(req: Request, turnClock: TurnClock = createTurnCloc
     await updateTaskLedger(resultStepKey, "running");
     const rawMerged = mergePartAnswers(partResults);
     const limitedMerged = applyFinalOutputLimit(rawMerged, maxOutputChars);
-    const merged = filterModelMentions(guardFileClaims(limitedMerged.content, [], latestUserMessage).text, IDENTITY_ANSWER_TEXT).text;
+    // Each part was answered by its own router run, and that run already checked its own file claims
+    // against its own produced files. Checking the merged text here again passed `[]` - a constant, on
+    // a path with no file list of its own - so the only thing this second check could do was deny a
+    // file a part had really built. One file-claim check, where the files are known.
+    const merged = filterModelMentions(limitedMerged.content, IDENTITY_ANSWER_TEXT).text;
     const mergedModel = bestCandidate;
     const messageId = mergedModel
       ? await persistAssistant(supabase, conversationId, user.id, billingTaskId, mergedModel, merged)
@@ -7319,15 +7323,10 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
             emit({ chunk: notice, done: false });
           }
 
-          // The reply is already on screen, so the guard can only add: the real file link, or the
-          // plain note that no file exists. What is stored is the guarded version, never a fake link.
-          if (streamComplete && !clientCancelled && !refusalSettled) {
-            const fileGuard = guardFileClaims(fullContent, [], latestUserMessage);
-            if (fileGuard.changed) {
-              if (fileGuard.suffix) emit({ chunk: fileGuard.suffix, done: false });
-              fullContent = fileGuard.text;
-            }
-          }
+          // No file-claim stage here either, for the same reason as the JSON path below: this branch
+          // runs no tools, so it has no produced file to compare a claim against. The stream used to
+          // hand the guard `[]` and append its "no file" note to a reply that was already on screen.
+          //
           // The page-claim guard does not run here, and its absence is the rule: it exists for a turn
           // that tried to read a page and failed, and this path attempts no reads at all. Passing it
           // `readOk: false` as a constant meant the guard fired on a constant, so any message that
@@ -7446,12 +7445,14 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
     const collected = await collectCandidate(winner, maxOutputChars, req.signal);
     const rawContent = collected.content + (collected.reason ? outputGuardNotice(collected.reason) : "");
     if (!rawContent.trim()) throw new Error("model returned no safe response text");
-    // The words may claim a file only when one was produced this turn. No route builds a file from
-    // the reply's own text any more: a document is built by the model calling document.word or
-    // document.pdf, and that file arrives here in the turn's own results.
+    // The words may claim a file only when one was produced this turn - and this path produces none:
+    // it runs no tools, so there is no file list to compare a claim against. It used to call
+    // `guardFileClaims` with a constant `[]`, which left the guard one thing it could do: delete the
+    // sentences that mentioned a file. On 17 Dec at 13:12 that deleted a correct invoice summary and
+    // served the note alone, with no invoice in it. A guard fed a constant is not a check. The file
+    // claim is checked once, on the agent path, where `producedFiles` is the turn's own result.
     const rawModelText = rawContent;
-    let content = guardFileClaims(rawContent, [], latestUserMessage).text;
-    await recordAnswerStage("file_claims", rawModelText, content);
+    let content = rawContent;
     // A canned refusal is not an answer. It is settled before it is stored, billed or shown, so the
     // model's own sentence never becomes the reply.
     const refusal = await guardRefusalTurn({

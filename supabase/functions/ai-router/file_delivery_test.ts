@@ -4,20 +4,25 @@ import { claimsFileCreated, deliveredFile, fileLinkLine, guardFileClaims } from 
 // The reply the deployed app gave on Dec 9: a file claim and a link nothing serves.
 const OBSERVED = "لقد قمت بإنشاء ملف Word فعلي بعنوان فوائد المشي الصباحي.\nيمكنك تحميله من هنا: [morning_walk_benefits.docx](sandbox:/morning_walk_benefits.docx)";
 
-Deno.test("the observed fake reply loses its link and its claim, and says no file exists", () => {
+Deno.test("the observed fake reply loses its link and its claim, and the turn is one plain sentence", () => {
   const out = guardFileClaims(OBSERVED, [], "اعمللي ملف وورد عن فوائد المشي");
   assert(out.changed);
   assertEquals(out.reason, "claim_without_file");
   assert(!/sandbox:/i.test(out.text), out.text);
   assert(!out.text.includes("قمت بإنشاء ملف"), out.text);
-  assertStringIncludes(out.text, "ما اتعملش ملف فعلي");
+  // The turn was nothing but the claim, so it is one sentence that says what happened - and it does
+  // not talk about the reply: no «ملحوظة», no «اعتبر أي كلام فوق غير صحيح».
+  assertEquals(out.text.includes("ملحوظة"), false, out.text);
+  assertEquals(out.text.includes("اعتبر"), false, out.text);
+  assertEquals(out.text.trim(), "مش قدرت أجهّز الملف ده فعليًا في الرد ده.");
 });
 
 
-Deno.test("english reply: claim and sandbox link are stripped, plain English note added", () => {
+Deno.test("english reply: claim and sandbox link are stripped, one plain English sentence", () => {
   const out = guardFileClaims("I've created a Word document for you. Download: [a.docx](sandbox:/a.docx)", [], "make me a word file");
   assert(!/sandbox:/i.test(out.text));
-  assertStringIncludes(out.text, "no real file was created");
+  assertStringIncludes(out.text, "couldn't actually make that file");
+  assertEquals(/\bnote\b/iu.test(out.text), false, out.text);
 });
 
 
@@ -127,16 +132,20 @@ Deno.test("his own file, denied files and ordinary answers are untouched", () =>
   }
 });
 
-Deno.test("a reply that would be left as the tail of a removed sentence is replaced whole", () => {
+Deno.test("a reply that would be left as the tail of a removed sentence is not served mid-thought", () => {
   const cut = guardFileClaims("لقد قمت بإنشاء ملف Word فعلي بعنوان الملخص.\nأو لو حاطّه في Drive أو Gmail، قولّي وأنا أحاول أوصله.", [], "خد الملف ده ولخصه");
   assert(cut.changed, "the guard did not act on a file claim");
   assert(!cut.text.trimStart().startsWith("أو"), `the reply still starts mid-sentence: ${cut.text}`);
-  assert(cut.reason === "claim_without_file_whole_reply", `wrong reason: ${cut.reason}`);
-  assert(cut.text.trim().length > 0, "the reply became empty");
+  assertEquals(cut.reason, "claim_without_file", `wrong reason: ${cut.reason}`);
+  assertEquals(cut.text.trim(), "مش قدرت أجهّز الملف ده فعليًا في الرد ده.", cut.text);
 });
 
-Deno.test("a reply whose remainder is a real answer keeps it and gets the note", () => {
+Deno.test("a reply whose remainder is a real answer keeps it, whole and without a note", () => {
   const kept = guardFileClaims("لقد قمت بإنشاء ملف Word فعلي بعنوان الملخص.\nالمبلغ الإجمالي 51,300 جنيه وآخر ميعاد للسداد 20 ديسمبر 2026.", [], "خد الملف ده ولخصه");
   assert(kept.text.includes("51,300"), "the answer was thrown away with the claim");
-  assert(kept.reason === "claim_without_file", `wrong reason: ${kept.reason}`);
+  assertEquals(kept.reason, "claim_without_file", `wrong reason: ${kept.reason}`);
+  // The wrong sentence is gone; nothing is added after the answer.
+  assertEquals(kept.text.includes("ملحوظة"), false, kept.text);
+  assertEquals(kept.text.trim(), "المبلغ الإجمالي 51,300 جنيه وآخر ميعاد للسداد 20 ديسمبر 2026.", kept.text);
+  assertEquals(kept.suffix, "", "a good answer was handed a note");
 });
