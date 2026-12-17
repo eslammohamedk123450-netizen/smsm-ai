@@ -140,17 +140,24 @@ export function figuresMustHaveRows(answer: string, rows: readonly string[]): Fi
  * and the chat route has none - deleted it and served «مفيش رقم سعر أقدر أنقله من مصدر». The number
  * came from the document the person attached, so the document is a row.
  *
- * When a file arrived but produced no text, the figure cannot be checked either way, and skipping
- * beats deleting a true answer: that case is reported as skipped, never as a replacement.
+ * A file that arrived and produced no text is not a licence to state a number: the gate still runs, and
+ * when it would delete, the sentence names the real cause - the file could not be read - instead of
+ * blaming the source. Owner's decision, 17 Dec: no true answer cut, and no number without a source
+ * through, and the words have to tell the reader which of the two happened.
  */
+export const PRICE_IN_UNREADABLE_FILE_SENTENCE =
+  "الرقم ده جوه الملف اللي بعته، ومش قادر أقرا الملف.";
+
 export function figuresMustHaveRowsWithAttachments(
   answer: string,
   attachmentTexts: readonly string[],
   attachmentCount: number,
-): { verdict: FigureRowVerdict; skippedForAttachment: boolean; rows: number } {
+): { verdict: FigureRowVerdict; unreadableFile: boolean; rows: number } {
   const rows = attachmentTexts.map((text) => String(text ?? "")).filter((text) => text.trim().length > 0);
-  if (attachmentCount > 0 && rows.length === 0) {
-    return { verdict: { text: String(answer ?? ""), replaced: false, figure: null }, skippedForAttachment: true, rows: 0 };
+  const unreadableFile = attachmentCount > 0 && rows.length === 0;
+  const verdict = figuresMustHaveRows(answer, rows);
+  if (unreadableFile && verdict.replaced) {
+    return { verdict: { ...verdict, text: PRICE_IN_UNREADABLE_FILE_SENTENCE }, unreadableFile: true, rows: 0 };
   }
-  return { verdict: figuresMustHaveRows(answer, rows), skippedForAttachment: false, rows: rows.length };
+  return { verdict, unreadableFile, rows: rows.length };
 }

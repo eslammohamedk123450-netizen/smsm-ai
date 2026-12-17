@@ -1,5 +1,5 @@
 import { assert, assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
-import { ensureFiguresCarryTheirLink, PRICE_NO_LINKED_SOURCE_SENTENCE } from "./price_answer.ts";
+import { ensureFiguresCarryTheirLink, PRICE_IN_UNREADABLE_FILE_SENTENCE, PRICE_NO_LINKED_SOURCE_SENTENCE } from "./price_answer.ts";
 
 // The number and its link are one sentence, checked after the model wrote it.
 //
@@ -121,9 +121,16 @@ Deno.test("a file the person sent backs the figure in the answer", async () => {
   assertEquals(withFile.verdict.text, summary);
   assertEquals(withFile.rows, 1);
 
-  // A file that produced no text cannot back the figure, and the answer is left alone rather than cut.
+  // A file that produced no text is not a licence to state a number: the gate still runs, and the
+  // sentence names the file, not the source. Owner's decision, 17 Dec.
   const noText = figuresMustHaveRowsWithAttachments(summary, [], 1);
-  assertEquals(noText.verdict.replaced, false);
-  assertEquals(noText.verdict.text, summary);
-  assertEquals(noText.skippedForAttachment, true);
+  assertEquals(noText.verdict.replaced, true);
+  assertEquals(noText.verdict.text, PRICE_IN_UNREADABLE_FILE_SENTENCE);
+  assertEquals(noText.unreadableFile, true);
+  assert(noText.verdict.text.includes("جوه الملف"), `the sentence does not name the file: ${noText.verdict.text}`);
+  assert(!noText.verdict.text.includes("من مصدر"), `the sentence blames the source instead: ${noText.verdict.text}`);
+  // With no file at all the same figure still gets the source sentence.
+  const noFile = figuresMustHaveRowsWithAttachments(summary, [], 0);
+  assertEquals(noFile.verdict.text, PRICE_NO_LINKED_SOURCE_SENTENCE);
+  assertEquals(noFile.unreadableFile, false);
 });

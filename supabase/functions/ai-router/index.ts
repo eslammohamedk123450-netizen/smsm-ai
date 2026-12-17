@@ -7519,11 +7519,15 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
       trustedAttachments.map((asset) => asset.extractedText ?? ""),
       trustedAttachments.length,
     );
-    if (figureCheck.skippedForAttachment) {
-      await recordAnswerGate("price_figure_skipped_attachment", content, content, `attachments=${trustedAttachments.length} text=0`);
-    }
     if (figureCheck.verdict.replaced) {
-      await recordAnswerGate("price_figure_no_rows", content, figureCheck.verdict.text, `figure=${figureCheck.verdict.figure} rows=${figureCheck.rows}`);
+      // A file that produced no text is named as the cause in the sentence and in the row; the gate
+      // itself still runs, so a number with no source behind it never passes on this route.
+      await recordAnswerGate(
+        figureCheck.unreadableFile ? "price_figure_in_unreadable_file" : "price_figure_no_rows",
+        content,
+        figureCheck.verdict.text,
+        `figure=${figureCheck.verdict.figure} rows=${figureCheck.rows} attachments=${trustedAttachments.length}`,
+      );
       content = figureCheck.verdict.text;
     }
     if (!content.trim()) {
