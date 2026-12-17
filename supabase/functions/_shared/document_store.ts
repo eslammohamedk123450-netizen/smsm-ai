@@ -337,6 +337,67 @@ export function documentRefLine(
   return `[ملف «${name}» اتخزن — solina-doc:${id}]\nالملف فيه ${partCount} جزء: ${shown.join("، ")}${more}. لو السؤال عن حاجة فيه، الجزء اللي بيجاوبها بيتجاب لوحده.`;
 }
 
+/**
+ * The one line that tells the turn a file already exists on this account.
+ *
+ * The owner's decision, 17 Dec: a turn that asks «لخص الملف» on an account that holds the file was
+ * answered «مفيش تطبيق ملفات» - the model did not know the file was there, because nothing in the
+ * prompt said so unless the file arrived with the turn. So the prompt carries a reference: the name
+ * and the date, never the content, and only for the newest file (two at most). The text itself is
+ * still fetched only when the turn asks for it.
+ */
+export function documentRefSentences(
+  documents: ReadonlyArray<{ name: string; createdAt: string | null }>,
+  options: { limit?: number; timeZone?: string } = {},
+): string | null {
+  const limit = Math.max(1, Math.min(2, Math.trunc(options.limit ?? 1)));
+  const shown = documents.filter((document) => String(document.name ?? "").trim().length > 0).slice(0, limit);
+  if (shown.length === 0) return null;
+  const day = (iso: string | null): string => {
+    if (!iso) return "";
+    const at = new Date(iso);
+    if (Number.isNaN(at.getTime())) return "";
+    try {
+      return new Intl.DateTimeFormat("ar-EG", { day: "numeric", month: "long", year: "numeric", timeZone: options.timeZone ?? "Africa/Cairo" }).format(at);
+    } catch {
+      return at.toISOString().slice(0, 10);
+    }
+  };
+  const lines = shown.map((document) => {
+    const date = day(document.createdAt);
+    return date
+      ? `عندك ملف «${document.name}» متخزن بتاريخ ${date}.`
+      : `عندك ملف «${document.name}» متخزن.`;
+  });
+  return lines.join("\n");
+}
+
+/** The newest stored documents on this account, name and date only. */
+export async function recentStoredDocuments(
+  client: any,
+  input: { userId: string; limit?: number },
+): Promise<Array<{ id: string; name: string; createdAt: string | null }>> {
+  if (!input.userId) return [];
+  try {
+    const { data, error } = await client
+      .from("reference_documents")
+      .select("id,name,created_at")
+      .eq("user_id", input.userId)
+      .order("created_at", { ascending: false })
+      .limit(Math.max(1, Math.min(5, Math.trunc(input.limit ?? 2))));
+    if (error || !Array.isArray(data)) return [];
+    return data
+      .filter((row: { id?: unknown }) => typeof row.id === "string")
+      .map((row: { id: string; name?: unknown; created_at?: unknown }) => ({
+        id: row.id,
+        name: String(row.name ?? "ملف"),
+        createdAt: typeof row.created_at === "string" ? row.created_at : null,
+      }));
+  } catch {
+    return [];
+  }
+}
+
 /** The most recent stored document a conversation mentions, or null. */
 export function recentDocumentId(text: string): string | null {
   const ids = [...String(text ?? "").matchAll(DOCUMENT_ID)].map((match) => match[1]);

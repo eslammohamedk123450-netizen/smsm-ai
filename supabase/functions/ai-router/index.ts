@@ -1759,9 +1759,16 @@ async function handleRequest(req: Request, turnClock: TurnClock = createTurnCloc
   } catch (error) {
     console.error("Could not resolve the document for this turn:", error instanceof Error ? error.message : String(error));
   }
+  // A file the account already holds is a fact of the account, and the model cannot deny what it is
+  // not told. The owner's decision, 17 Dec: one line with the name and the date, nothing of the
+  // content, newest only - so «لخص الملف» on an account that holds it stops being answered with «مفيش
+  // تطبيق ملفات». The text itself still comes only when the turn asks for it.
+  const storedDocumentsBlock = await recentStoredDocuments(supabase, { userId: user.id, limit: 2 })
+    .then((documents) => documentRefSentences(documents))
+    .catch(() => null);
   let systemPrompt = prunedPrompt
-    ? buildPrunedSystemPrompt([referenceBlock, documentBlock])
-    : [identityContext.systemPrompt, personaPromptBlock, referenceBlock, documentBlock].filter(Boolean).join("\n\n");
+    ? buildPrunedSystemPrompt([referenceBlock, documentBlock, storedDocumentsBlock])
+    : [identityContext.systemPrompt, personaPromptBlock, referenceBlock, storedDocumentsBlock, documentBlock].filter(Boolean).join("\n\n");
   // A message he asked for is the answer, on every door and in both modes: the draft instruction is
   // part of the prompt rather than a rule in the persona layer, because it is about the shape of the
   // deliverable and not about who she is.
@@ -7510,6 +7517,15 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
     // deterministic, so it costs nothing and cannot make the answer worse; when it strips the whole
     // reply the person gets a sentence, never an empty bubble.
     const beforeGuard = content;
+    // A reply that talks to the assistant is not a reply. Measured 17 Dec: a person read
+    // «متقوليش إنك مش قادرة، قولي إنك مش قادرة تفتحيه دلوقتي، واعرضي إنه يكتبلك التفاصيل.» The guard
+    // looks at the shape of the sentence, not at a list of known strings, because the line was the
+    // model's own output and the same turn minutes earlier did not carry it.
+    const echo = stripInstructionEchoes(content);
+    if (echo.removed.length > 0) {
+      await recordAnswerStage("instruction_echo", content, echo.text);
+      content = echo.text;
+    }
     content = guardChatAnswer(content);
     // «تحت أمرك.» came out of the guard as the fallback sentence, not as an empty string, so the empty
     // check at the serve point never saw it and the turn failed with no row in the log. A reply that was
@@ -7874,7 +7890,8 @@ import { staleWorkspaceCutoff, strandedFinalResult, supersededFinalResult } from
 import { answerFreshnessDate, liveFactNewestEvidence, newestSubjectFigure } from "./agent/live_retry.ts";
 import { answerGateRow } from "./answer_gate_row.ts";
 import { distinctDates } from "./agent/single_date.ts";
-import { newestDocumentForConversation, readDocumentParts, turnDocumentBlock } from "../_shared/document_store.ts";
+import { stripInstructionEchoes } from "../_shared/instruction_echo.ts";
+import { documentRefSentences, newestDocumentForConversation, readDocumentParts, recentStoredDocuments, turnDocumentBlock } from "../_shared/document_store.ts";
 import { dropSecondClock, ensureNotTodaysClause } from "./agent/single_date.ts";
 import { ensureFiguresCarryTheirLink, figuresMustHaveRows, figuresMustHaveRowsWithAttachments, PRICE_NO_LINKED_SOURCE_SENTENCE, turnEvidenceRows } from "../_shared/price_answer.ts";
 import { isToolCallRejection, noToolsBody, shouldRetryEmptyAnswer, withNoToolsInstruction } from "./agent/provider_retry.ts";
