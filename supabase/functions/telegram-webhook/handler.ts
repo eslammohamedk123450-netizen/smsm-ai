@@ -517,6 +517,9 @@ const SENDING = new Set(["sendText", "editText", "sendDocument", "sendVoice", "s
     } = {},
   ): Promise<AnswerOutcome> {
     let conversationId = await ensureConversation(link, chatId, message);
+    // Read with the conversation, not instead of it: the direct door answers in a thread it now also
+    // knows the kind of. A failed read is false, so a test thread is the only way to get the flag.
+    let conversationIsTest = await store.conversationIsTest(conversationId).catch(() => false);
 
     // The insert and the history read run together. The row the insert just wrote is left
     // out of the history by its id, so his own message is never sent to the router twice.
@@ -642,6 +645,7 @@ const SENDING = new Set(["sendText", "editText", "sendDocument", "sendVoice", "s
         userId: link.userId,
         userEmail: link.userEmail,
         conversationId,
+        conversationIsTest,
         userMessageId,
         history,
         message,
@@ -666,6 +670,8 @@ const SENDING = new Set(["sendText", "editText", "sendDocument", "sendVoice", "s
         link.userId,
         conversationTitle(message),
       );
+      // A conversation that was just made is not a test one.
+      conversationIsTest = false;
       await store.setConversationId(chatId, telegramUserId, conversationId);
       userMessageId = await store.saveUserMessage(
         conversationId,
@@ -679,6 +685,7 @@ const SENDING = new Set(["sendText", "editText", "sendDocument", "sendVoice", "s
           userId: link.userId,
           userEmail: link.userEmail,
           conversationId,
+          conversationIsTest,
           userMessageId,
           history: [],
           message,

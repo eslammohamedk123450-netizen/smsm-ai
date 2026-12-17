@@ -78,6 +78,14 @@ export interface TelegramStore {
   ): Promise<IssuedLinkRequest>;
   consumeLinkRequest(secret: string): Promise<ConsumeResult>;
   getConversationId(telegramChatId: number): Promise<string | null>;
+  /**
+   * Whether this conversation is flagged as a test one (`suly_conversations.is_test`).
+   *
+   * The id alone was what this store returned, so the direct door knew which thread it was answering
+   * in and not what kind of thread it was. A read that fails is false: the flag decides who gets
+   * extra room, and a failed read must not hand it out.
+   */
+  conversationIsTest(conversationId: string): Promise<boolean>;
   setConversationId(
     telegramChatId: number,
     telegramUserId: number,
@@ -404,6 +412,18 @@ export class SupabaseStore implements TelegramStore {
     return value == null ? null : String(value);
   }
 
+  async conversationIsTest(conversationId: string): Promise<boolean> {
+    try {
+      const rows = await this.request<Record<string, unknown>[]>(
+        "conversationIsTest",
+        `/suly_conversations?id=eq.${encodeURIComponent(conversationId)}&select=is_test&limit=1`,
+      );
+      return rows?.[0]?.is_test === true;
+    } catch {
+      return false;
+    }
+  }
+
   async setConversationId(
     telegramChatId: number,
     telegramUserId: number,
@@ -689,6 +709,7 @@ export class MemoryStore implements TelegramStore {
     id: string;
     userId: string;
     title: string;
+    isTest?: boolean;
   }[] = [];
   private readonly messages = new Map<string, ChatMessageRow[]>();
   private readonly now: () => number;
@@ -827,6 +848,17 @@ export class MemoryStore implements TelegramStore {
       telegramUserId: request.telegramUserId,
       chatId: request.chatId,
     };
+  }
+
+  async conversationIsTest(conversationId: string): Promise<boolean> {
+    const row = this.conversations.find((conversation) => conversation.id === conversationId);
+    return row?.isTest === true;
+  }
+
+  /** Test hook: flag a conversation the way the database row would be flagged. */
+  markConversationTest(conversationId: string): void {
+    const row = this.conversations.find((conversation) => conversation.id === conversationId);
+    if (row) row.isTest = true;
   }
 
   async getConversationId(telegramChatId: number): Promise<string | null> {
