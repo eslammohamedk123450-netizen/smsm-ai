@@ -142,7 +142,18 @@ check("catalog rows carry provenance", skillCatalog().every((row) => typeof row.
 // 5b. PDF, including Arabic (needs network for the Amiri font on first use)
 {
   const capture: { uploads: Array<{ filename: string; mime: string; bytes: number }> } = { uploads: [] };
-  const result = await runSkill("document.pdf", { title: "ملف تجريبي", content: "# عنوان\n\nنص عربي للاختبار." }, fakeCtx(capture));
+  // The writer lives in functions/v1/document-render now, so the gate calls that handler directly
+  // in-process: the real pdf-lib, the real font, a real file. A stub here would make the gate green
+  // about bytes nobody built.
+  // The handler refuses a call that does not carry the platform's own key, so the gate sets the same
+  // variable the deploy environment carries and sends it. Only the transport is simulated here; the
+  // renderer, the font and the file are the real ones.
+  Deno.env.set("SUPABASE_SERVICE_ROLE_KEY", "gate-local-service-role");
+  const renderer = await import("../../document-render/index.ts");
+  const ctx = fakeCtx(capture);
+  (ctx as any).httpFetch = (input: string | URL | Request, init?: RequestInit) =>
+    renderer.handleRenderRequest(new Request(input as string, init));
+  const result = await runSkill("document.pdf", { title: "ملف تجريبي", content: "# عنوان\n\nنص عربي للاختبار." }, ctx);
   check("document.pdf returns ok", result.ok === true, result.text);
   check("document.pdf uploaded a pdf", capture.uploads[0]?.mime === "application/pdf");
   check("document.pdf is bigger than 100KB (embedded Arabic font)", (capture.uploads[0]?.bytes ?? 0) > 100_000, `bytes=${capture.uploads[0]?.bytes}`);

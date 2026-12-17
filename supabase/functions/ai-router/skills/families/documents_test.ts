@@ -61,12 +61,29 @@ Deno.test("document.pdf refuses a refusal instead of building it", async () => {
   assertEquals(uploads.length, 0);
 });
 
-Deno.test("a real document still builds, with one extension", async () => {
-  const { ctx: c, uploads } = ctx();
+Deno.test("the pdf skill asks the renderer for the file and delivers what comes back", async () => {
+  const uploads: Array<{ filename: string; bytes: Uint8Array }> = [];
+  const sent: any[] = [];
+  const c = {
+    httpFetch: async (_input: any, init?: RequestInit) => {
+      sent.push(JSON.parse(String(init?.body ?? "{}")));
+      return new Response(new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x2d]), {
+        status: 200,
+        headers: { "Content-Type": "application/octet-stream" },
+      });
+    },
+    upload: async ({ bytes, filename }: { bytes: Uint8Array; filename: string }) => {
+      uploads.push({ filename, bytes });
+      return { url: `https://storage.example/${encodeURIComponent(filename)}`, path: filename };
+    },
+  } as any;
   const result = await pdf.run!({ title: "تقرير المبيعات.pdf", content: "# تقرير المبيعات\n\nهذا نص المستند الكامل عن مبيعات الشهر الماضي وأرقامه." }, c);
   assertEquals(result.ok, true);
   assertEquals(uploads.length, 1);
   assertEquals(uploads[0].filename, "تقرير المبيعات.pdf");
+  assertEquals(new TextDecoder().decode(uploads[0].bytes), "%PDF-");
+  assertEquals(sent.length, 1);
+  assertEquals(sent[0].format, "pdf");
   assertStringIncludes(String(result.text), "تم إنشاء ملف PDF");
 });
 
@@ -76,4 +93,57 @@ Deno.test("a three-line text file builds: length is not evidence of intent", asy
   assertEquals(result.ok, true);
   assertEquals(uploads.length, 1);
   assertEquals(new TextDecoder().decode(uploads[0].bytes).trim(), "سطر أول\nسطر تاني\nسطر تالت");
+});
+
+// The renderer is a function of its own now, reached over HTTP. That hop is a new way for the PDF
+// skill to fail - unreachable, slow, refusing - and every one of those has to reach the person as a
+// sentence in the turn. A tool call that never returns is the one outcome that must not happen.
+function renderCtx(httpFetch: (input: any, init?: RequestInit) => Promise<Response>) {
+  return {
+    uploads: [] as Array<{ filename: string; bytes: Uint8Array }>,
+    ctx: {
+      httpFetch,
+      upload: async ({ bytes, filename }: { bytes: Uint8Array; filename: string }) => {
+        return { url: `https://storage.example/${encodeURIComponent(filename)}`, path: filename };
+      },
+    } as any,
+  };
+}
+
+Deno.test("a renderer that answers 500 gives the person a sentence, not a hang", async () => {
+  const { ctx } = renderCtx(async () => new Response("render_failed: boom", { status: 500 }));
+  const result: any = await pdf.run!({ title: "تقرير", content: "نص المستند الكامل." }, ctx);
+  assertEquals(result.ok, false);
+  assertStringIncludes(result.text, "تعذّر بناء الملف");
+  assertEquals(result.refused, "render_failed");
+});
+
+Deno.test("a renderer that never answers is a timeout sentence, not a stuck turn", async () => {
+  const { ctx } = renderCtx(async () => {
+    const error = new Error("The operation timed out.");
+    error.name = "TimeoutError";
+    throw error;
+  });
+  const result: any = await pdf.run!({ title: "تقرير", content: "نص المستند الكامل." }, ctx);
+  assertEquals(result.ok, false);
+  assertStringIncludes(result.text, "وقت أطول من المسموح");
+  assertEquals(result.refused, "render_timeout");
+});
+
+Deno.test("when the renderer answers with bytes, they become the file the person gets", async () => {
+  const seen: Array<{ url: string; body: any }> = [];
+  const { ctx } = renderCtx(async (input: any, init?: RequestInit) => {
+    seen.push({ url: String(input), body: JSON.parse(String(init?.body ?? "{}")) });
+    return new Response(new Uint8Array([0x25, 0x50, 0x44, 0x46]), {
+      status: 200,
+      headers: { "Content-Type": "application/octet-stream" },
+    });
+  });
+  const result: any = await pdf.run!({ title: "تقرير", content: "نص المستند الكامل." }, ctx);
+  assertEquals(result.ok, true);
+  assertEquals(seen.length, 1);
+  assertStringIncludes(seen[0].url, "/functions/v1/document-render");
+  assertEquals(seen[0].body.format, "pdf");
+  assertEquals(seen[0].body.title, "تقرير");
+  assertEquals(result.files[0].bytes, 4);
 });

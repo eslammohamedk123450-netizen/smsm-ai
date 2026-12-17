@@ -35,6 +35,39 @@ export function stubCtx(
   return { ctx, capture };
 }
 
+/**
+ * A stand-in for functions/v1/document-render that runs the real writer in-process.
+ *
+ * The router no longer builds PDFs itself - pdf-lib and fontkit are 43 MB of deploy body and they
+ * live in document-render now - so a test that wants real bytes serves the real writer here, over
+ * the same HTTP contract the router uses in production. The assertions stay about a real file, not
+ * about a stub that returns four bytes.
+ */
+export function renderFetch(): (input: string | URL | Request, init?: RequestInit) => Promise<Response> {
+  const octets = (bytes: Uint8Array) =>
+    new Response(bytes as unknown as BodyInit, { status: 200, headers: { "Content-Type": "application/octet-stream" } });
+  const decode = (value: string) => {
+    const binary = atob(value);
+    const bytes = new Uint8Array(binary.length);
+    for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index);
+    return bytes;
+  };
+  return async (_input, init) => {
+    const body = JSON.parse(String(init?.body ?? "{}"));
+    const { buildPdf, DEFAULT_FORMAT } = await import("../studio/documents/pdf.ts");
+    const { mergePdfs, readPdfMetadata, rotatePdf } = await import("../lib/pdf_edit.ts");
+    if (body.action === "merge") return octets(await mergePdfs((body.sources ?? []).map(decode)));
+    if (body.action === "rotate") return octets(await rotatePdf(decode(body.source), Number(body.degrees ?? 90)));
+    if (body.action === "metadata") {
+      return new Response(JSON.stringify(await readPdfMetadata(decode(body.source))), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    }
+    return octets(await buildPdf(String(body.title ?? ""), String(body.content ?? ""), DEFAULT_FORMAT, { toc: body.toc === true }));
+  };
+}
+
 /** Office files are zips: a part name in the archive is proof the builder wrote that part. */
 export function zipHas(bytes: Uint8Array, needle: string): boolean {
   return new TextDecoder("latin1").decode(bytes).includes(needle);

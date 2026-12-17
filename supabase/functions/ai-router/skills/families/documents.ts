@@ -3,6 +3,7 @@
 // The file lands in this platform's private storage and comes back as a short-lived link.
 import { arr, fail, str, type SkillResult, type SkillSpec } from "../types.ts";
 import { EXCEL_MIME, PDF_MIME, SLIDES_MIME, WORD_MIME, excel, pdf, slides, word } from "../lib/documents.ts";
+import { RenderError, renderFailureText, renderPdfEdit } from "../lib/render_client.ts";
 
 async function store(
   ctx: Parameters<NonNullable<SkillSpec["run"]>>[1],
@@ -12,6 +13,16 @@ async function store(
 ): Promise<{ url: string; path: string }> {
   if (!ctx.upload) throw new Error("skill_upload_unavailable");
   return await ctx.upload({ bytes, filename, mime });
+}
+
+/** The renderer takes the file inline; it never fetches a URL of its own. */
+function toBase64(bytes: Uint8Array): string {
+  let binary = "";
+  const chunk = 0x8000;
+  for (let index = 0; index < bytes.length; index += chunk) {
+    binary += String.fromCharCode(...bytes.subarray(index, index + chunk));
+  }
+  return btoa(binary);
 }
 
 const KNOWN_EXTENSION = /\.(?:docx?|pdf|xlsx?|pptx?|txt|md|csv|rtf|odt)$/iu;
@@ -248,7 +259,15 @@ export const DOCUMENT_SKILLS: SkillSpec[] = [
       const content = String(input.content ?? "");
       if (!content.trim()) return fail("لا يوجد نص لبناء الملف. اطلب النص من المستخدم.", "no_content");
       if (!isDocumentText(content)) return fail("اللي اتبعت نصه رد على الطلب مش مستند، فمفيش ملف اتعمل. اكتب نص المستند نفسه الأول.", "not_a_document");
-      const bytes = await pdf(title || "ملف", content, { toc: input.toc === true });
+      let bytes: Uint8Array;
+      try {
+        bytes = await pdf(title || "ملف", content, { toc: input.toc === true, fetch: ctx.httpFetch });
+      } catch (error) {
+        // The renderer is a function of its own now, so it can be unreachable, slow, or refusing.
+        // Every one of those ends as a sentence in the turn rather than a tool call that never returns.
+        const reason = error instanceof RenderError ? error.reason : "failed";
+        return fail(renderFailureText(reason), `render_${reason}`);
+      }
       const name = cleanName(title, "pdf");
       const file = await store(ctx, bytes, name, PDF_MIME);
       return {
@@ -307,12 +326,16 @@ export const DOCUMENT_SKILLS: SkillSpec[] = [
         return bytes;
       };
       try {
-        const { mergePdfs, readPdfMetadata, rotatePdf } = await import("../lib/pdf_edit.ts");
         if (action === "merge") {
           if (many.length < 2) return fail("الدمج محتاج رابطين على الأقل لملفات PDF.", "need_two_urls");
           const sources: Uint8Array[] = [];
           for (const target of many) sources.push(await fetchBytes(target));
-          const bytes = await mergePdfs(sources);
+          const merged = await renderPdfEdit(
+            { action: "merge", sources: sources.map(toBase64) },
+            { fetch: ctx.httpFetch },
+          );
+          const bytes = merged.bytes;
+          if (!bytes || bytes.length === 0) throw new RenderError("failed", 0, "empty_merge");
           const name = cleanName("ملف مدمج", "pdf");
           const file = await store(ctx, bytes, name, PDF_MIME);
           return {
@@ -325,7 +348,12 @@ export const DOCUMENT_SKILLS: SkillSpec[] = [
         if (action === "rotate") {
           if (!single) return fail("التدوير محتاج رابط ملف PDF واحد.", "need_url");
           const degrees = Number(input.degrees ?? 90);
-          const bytes = await rotatePdf(await fetchBytes(single), degrees);
+          const rotated = await renderPdfEdit(
+            { action: "rotate", source: toBase64(await fetchBytes(single)), degrees },
+            { fetch: ctx.httpFetch },
+          );
+          const bytes = rotated.bytes;
+          if (!bytes || bytes.length === 0) throw new RenderError("failed", 0, "empty_rotate");
           const name = cleanName("ملف مدوّر", "pdf");
           const file = await store(ctx, bytes, name, PDF_MIME);
           return {
@@ -337,7 +365,11 @@ export const DOCUMENT_SKILLS: SkillSpec[] = [
         }
         if (action === "metadata") {
           if (!single) return fail("قراءة المعلومات محتاجة رابط ملف PDF واحد.", "need_url");
-          const info = await readPdfMetadata(await fetchBytes(single));
+          const read = await renderPdfEdit(
+            { action: "metadata", source: toBase64(await fetchBytes(single)) },
+            { fetch: ctx.httpFetch },
+          );
+          const info = (read.json ?? {}) as { pages?: number; title?: string; author?: string };
           const lines = [`عدد الصفحات: ${info.pages}`];
           lines.push(info.title ? `العنوان: ${info.title}` : "العنوان: غير مذكور في الملف");
           if (info.author) lines.push(`المؤلف: ${info.author}`);
@@ -350,6 +382,7 @@ export const DOCUMENT_SKILLS: SkillSpec[] = [
         if (reason.startsWith("pdf_fetch_")) return fail("مش قدرت أحمّل ملف PDF من الرابط ده.", reason);
         if (reason === "pdf_url_not_https") return fail("الرابط لازم يكون https.", reason);
         if (reason === "pdf_url_invalid") return fail("الرابط مش صحيح.", reason);
+        if (error instanceof RenderError) return fail(renderFailureText(error.reason), `render_${error.reason}`);
         return fail("تعذّر تنفيذ العملية على الملف. تأكد إنه PDF سليم.", reason);
       }
     },
