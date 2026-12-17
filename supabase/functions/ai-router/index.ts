@@ -102,7 +102,6 @@ import { directAnswerMessages } from "./agent/direct_answer.ts";
 import { learnFromStagedTurn } from "./agent/turn_learning.ts";
 import { resolveRequestExecutionMode, type ExecutionMode } from "./execution_mode.ts";
 import { needsToolWork, shouldRefuseNoToolCompletion, toolWorkRequiredFor } from "../_shared/tool_need.ts";
-import { introducedClaims } from "../_shared/reviewer_revision_guard.ts";
 import { pastedBodyFrom } from "../_shared/pasted_body.ts";
 import { listUserVaultEntries, listUserVaultLabelAddresses } from "../_shared/user_vault.ts";
 import { SERVICE_SLOTS, resolveServiceKey, serviceKeyChain } from "../_shared/service_keys.ts";
@@ -6037,74 +6036,24 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
           }
           if (reviewed || agentCancellationObserved) break;
         }
-        // A retry is a request to revise, as it always was. A rejection that came with the reviewer's
-        // own sentence is the same request about a worse draft, and it is the case that most needs the
-        // rewrite: the reviewer named the defect and the evidence already holds the fix. It spends the
-        // turn's one revision on the first pass only, so a reviewer still cannot spend the turn.
-        if (
-          agentCancellationObserved || !reviewed ||
-          !shouldReviseAfterReview({ verdict: reviewVerdict, revisionUnspent: reviewAttempt === 0, feedback: reviewFeedbackForWriter })
-        ) break;
-        await updateWorkspace("retrying", { review_feedback: reviewFeedback });
-        await updateWorkspaceStep("agent-loop", "retrying", { review_feedback: reviewFeedback });
-        // One bounded revision using the summarizer pool; no new tools are run.
-        const revisionMessages: ChatMessage[] = [
-          { role: "system", content: "Revise the draft answer using the review feedback. Return only the final answer in the user's language. Do not invent facts or perform new actions." },
-          { role: "user", content: `Request:\n${latestUserMessage}\n\nDraft:\n${content}\n\nReviewer feedback:\n${reviewFeedbackForWriter}\n\nEvidence:\n${boundedReviewerEvidence(agentEvidence).text}` },
-        ];
-        let revised = false;
-        for (const pool of summarizerPools) {
-          for (const baseCandidate of pool.candidates) {
-            if (await checkAgentCancellation()) { agentCancellationObserved = true; break; }
-            const candidate: Candidate = { ...baseCandidate, requestMessages: providerMessagesForModel(revisionMessages, []), usageStepKey: "reviewer-revision", temperature: 0.1, maxTokens: Math.min(1800, Math.max(256, maxTokens)), inputTokens: 0, outputTokens: 0 };
-            const collectedStep = await collectStep(candidate, pool.timeoutMs, 8000);
-            const ready = collectedStep.ready;
-            const collected = collectedStep.collected;
-            if (!ready || !collected) continue;
-            summarizerInputTokens += ready.inputTokens > 0 ? ready.inputTokens : estimateTokens(revisionMessages.map((message) => message.content).join("\n"));
-            summarizerOutputTokens += ready.outputTokens > 0 ? ready.outputTokens : estimateTokens(collected.content);
-            if (await checkAgentCancellation()) { agentCancellationObserved = true; break; }
-            if (collected.content.trim().length < 1 || collected.content.trim().length > 6000) continue;
-            const revisedText = collected.content.trim();
-            // A reviewer may shorten, reorder and refuse, and it may not introduce a claim. On 16 Dec it
-            // rewrote an answer with no sourced price into a figure, an authority and a day that were in
-            // neither the draft nor a row. Such a revision is not used at all: the draft stands.
-            const invented = introducedClaims(revisedText, { draft: content, rows: evidenceRows().map((row) => `${row.text} ${row.date}`) });
-            if (invented.length > 0) {
-              await recordAnswerGate(
-                "reviewer_revision_refused_new_claim",
-                content,
-                revisedText,
-                `introduced=${invented.map((claim) => `${claim.kind}:${claim.value}`).join(",")}`,
-              );
-              continue;
-            }
-            await recordAnswerGate("reviewer_revision", content, revisedText, reviewFeedbackForWriter.slice(0, 300) || "reviewer asked for a revision");
-            content = revisedText;
-            summarizerCandidateUsed = ready;
-            revised = true;
-            break;
+        // No second writer. The reviewer still reads the draft and its verdict is still recorded;
+        // what is gone is the revision pass that rewrote the answer. Measured 17 Dec on v533: four
+        // model calls per turn, and the revision was a full second pass on top of the draft, so one
+        // answer was written twice and took twice as long to leave. A claim the draft should not
+        // make is a sentence, and stripUnrunActionClaim removes it above; the turn's own row still
+        // says no_tool_ran when the request needed work and no tool ran. One writer per reply.
+        if (freshnessOutcome === "retry_requested") {
+          // A freshness retry that could not run must not throw away a good answer: fall back to
+          // cutting the claim and keeping the dated clause.
+          const stripped = stripFreshWordingSentences(content);
+          if (stripped && stripped.trim().length > 0) {
+            content = stripped;
+            freshnessOutcome = "claim_sentence_cut";
+          } else {
+            freshnessOutcome = "claim_sentence_kept_no_alternative";
           }
-          if (revised || agentCancellationObserved) break;
         }
-        if (!revised) {
-          // A freshness retry that could not run must not throw away a good
-          // answer: fall back to cutting the claim and keeping the dated clause.
-          if (freshnessOutcome === "retry_requested") {
-            const stripped = stripFreshWordingSentences(content);
-            if (stripped && stripped.trim().length > 0) {
-              content = stripped;
-              freshnessOutcome = "claim_sentence_cut";
-              reviewVerdict = "approved";
-            } else {
-              freshnessOutcome = "claim_sentence_kept_no_alternative";
-              reviewVerdict = "approved";
-            }
-            break;
-          }
-          reviewVerdict = "rejected";
-          break;
-        }
+        break;
       }
       // A verdict nobody gave is not written down. The freshness gate can approve a draft without any
       // reviewer model, and this row used to be written on every path inside the block while
@@ -6145,11 +6094,11 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
       // ran. A note on every answer would train him to ignore it.
       reviewUnavailable = record.unreviewed;
       if (reviewVerdict === "rejected") {
-        // The reviewer refused the draft, and the revision it was offered did not fix it. The person
-        // reads the withheld sentence, not a sentence about service pressure: nothing was under
-        // pressure, the reviewer worked and named the defect. The draft goes to the cause row so the
-        // refusal can be judged afterwards.
-        withheldBy = "reviewer";
+        // The reviewer refused the draft, and with no second writer there is no revision to fix it.
+        // It is recorded as a row and the draft stands: replacing the answer with the withheld
+        // sentence was the other half of the same disease - a reader of the reply who is not the
+        // writer of it, deciding that the person gets no answer. The row carries the reviewer's own
+        // sentence, so a draft worth refusing can be judged afterwards.
         await recordTurnFailure({
           requestId: billingTaskId,
           step: "verify",
@@ -6158,7 +6107,6 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
           detail: `workspace=${workspaceId ?? "none"} ${reviewFeedback || ""}`.trim(),
           rawExcerpt: content,
         });
-        content = WITHHELD_TEXT;
       }
     }
     // A price answer's number and its link are one sentence. The block gives every line a URL and says

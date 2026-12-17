@@ -33,16 +33,14 @@ Deno.test("wiring: the figure guard runs before the reviewer, on every pass", as
   check(text.includes('withheldBy = "figure_guard"'), "a refused figure does not mark the turn withheld");
 });
 
-Deno.test("wiring: a rejection spends the revision instead of ending the turn", async () => {
+Deno.test("wiring: a rejection is a row, not a second writer", async () => {
   const text = await source();
-  const decide = text.indexOf("!shouldReviseAfterReview(");
-  const revise = text.indexOf('await updateWorkspace("retrying", { review_feedback: reviewFeedback });');
-  check(decide > 0, "the rejection path does not ask whether to revise");
-  check(revise > 0, "the revision is not run here any more");
-  check(decide < revise, "the revision is decided after it is run");
-  check(!text.includes('reviewVerdict === "rejected") break;'), "a rejection still breaks out before the revision");
-  // The reviewer's own sentence reaches the rewrite, not the shortened copy kept for the log.
-  check(text.includes("Reviewer feedback:\\n${reviewFeedbackForWriter}"), "the revision prompt does not carry the reviewer's own sentence");
+  // 17 Dec: the revision was a full second pass on the draft, so one reply was written twice and the
+  // turn took twice as long. It is gone; the reviewer still reads the draft and its verdict still
+  // lands in a row.
+  check(!text.includes("!shouldReviseAfterReview("), "the turn still asks for a revision");
+  check(!text.includes('await updateWorkspace("retrying", { review_feedback: reviewFeedback });'), "the revision still runs");
+  check(text.includes('if (reviewVerdict === "rejected") {'), "a rejected verdict is no longer recorded");
 });
 
 Deno.test("wiring: a withheld answer reports a reason and a failed status", async () => {
@@ -247,7 +245,7 @@ Deno.test("wiring: an attempt is counted when the call is made, and a skip reach
   // Scoped to the reviewer loop: the revision loop below it has the same empty-reply bail, and an
   // unscoped search finds that one and passes while the reviewer's counter is in the wrong place.
   const start = text.indexOf("for (const pool of skipModelReview ? [] : reviewerPools)");
-  const end = text.indexOf("// A retry is a request to revise", start);
+  const end = text.indexOf("// No second writer.", start);
   check(start > 0 && end > start, "the reviewer loop is not where it was, so this check is blind");
   const loop = text.slice(start, end);
   const increment = loop.indexOf("reviewCandidatesTried += 1;");
@@ -265,13 +263,16 @@ Deno.test("wiring: an attempt is counted when the call is made, and a skip reach
   );
 });
 
-Deno.test("wiring: a rejected verdict serves the withheld sentence, not a sentence about pressure", async () => {
+Deno.test("wiring: a rejected verdict is recorded and the draft is served", async () => {
   const text = await source();
-  const reject = text.indexOf('withheldBy = "reviewer";');
-  check(reject > 0, "the reviewer rejection no longer marks the turn withheld");
-  const serve = text.indexOf("content = WITHHELD_TEXT;", reject);
-  check(serve > reject, "the rejection path does not serve the withheld sentence");
-  check(!text.includes("تعذر اعتماد النتيجة بعد المراجعة المستقلة"), "the old pressure sentence is back on the rejection path");
+  const reject = text.indexOf('if (reviewVerdict === "rejected") {');
+  check(reject > 0, "a rejected verdict is no longer recorded");
+  const block = text.slice(reject, reject + 1200);
+  // With no second writer there is no revision to fix a rejected draft, and replacing the answer with
+  // the withheld sentence made a reader of the reply the one who decides the person gets no answer.
+  check(!block.includes("content = WITHHELD_TEXT"), "a rejected draft still replaces the answer");
+  check(!block.includes('withheldBy = "reviewer"'), "a rejected draft still withholds the reply");
+  check(block.includes("await recordTurnFailure({"), "a rejected draft leaves no row");
   sentenceIsArabic(WITHHELD_TEXT, "WITHHELD_TEXT");
 });
 
@@ -279,8 +280,8 @@ Deno.test("wiring: a rejected verdict serves the withheld sentence, not a senten
 Deno.test("wiring: the reviewer's evidence block is bounded and says when it was cut", async () => {
   const text = await source();
   const uses = text.split("${boundedReviewerEvidence(agentEvidence).text}").length - 1;
-  check(uses >= 2,
-    "the reviewer and the revision writer no longer read the evidence through boundedReviewerEvidence, so the 16 000 character cut is silent again");
+  check(uses >= 1,
+    "the reviewer no longer reads the evidence through boundedReviewerEvidence, so the 16 000 character cut is silent again");
   check(!text.includes("${JSON.stringify(agentEvidence).slice(0, 16000)}` }"),
     "a prompt is still handed a raw slice of the evidence with nothing saying it was cut");
 });

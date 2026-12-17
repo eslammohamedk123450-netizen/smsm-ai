@@ -1,0 +1,65 @@
+/**
+ * One writer per reply.
+ *
+ * The review block used to run a second writer: the reviewer read the draft, and a summarizer model
+ * rewrote the answer from its feedback (`reviewer_revision`, index.ts). Measured on v533: four model
+ * calls for one turn - the draft, the planner, the reviewer, and the revision - and the revision was a
+ * full second pass on top of the draft, so the turn took twice as long to produce one answer written
+ * twice. That is the two-builders disease on the text a person reads.
+ *
+ * What the revision was protecting is still here, and it is asserted here so the deletion cannot
+ * quietly take the protection with it:
+ *
+ *   1. a reply that claims work it did not do loses the sentence (`stripUnrunActionClaim`);
+ *   2. the turn still records that it needed work and no tool ran (`no_tool_ran`);
+ *   3. the reviewer still reads the draft and still writes its verdict row;
+ *   4. a rejection no longer replaces the answer with the withheld sentence - with no second writer
+ *      there is nothing to fix it, and a reader deciding the person gets no answer is the same
+ *      disease wearing the guard's coat.
+ */
+import { assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
+import { stripUnrunActionClaim } from "../_shared/action_claims.ts";
+
+const ROUTER = await Deno.readTextFile(new URL("./index.ts", import.meta.url));
+
+/** The review block: from the review loop to the row that records its verdict. */
+function reviewBlock(): string {
+  const at = ROUTER.indexOf("for (let reviewAttempt = 0; reviewAttempt < 2; reviewAttempt += 1) {");
+  if (at < 0) throw new Error("the review loop is gone");
+  const end = ROUTER.indexOf("const reviewerCandidatesAvailable", at);
+  if (end < 0) throw new Error("the review block has no end");
+  return ROUTER.slice(at, end);
+}
+
+Deno.test("the review makes one model call, not two", () => {
+  const block = reviewBlock();
+  const calls = block.split("collectStep(").length - 1;
+  assertEquals(calls, 1, `the review block makes ${calls} model calls; the reviewer's is one and a revision is a second writer`);
+  assertEquals(block.includes("revisionMessages"), false, "the revision messages are back");
+  assertEquals(block.includes("Revise the draft answer"), false, "a second writer is asked to rewrite the reply again");
+});
+
+Deno.test("the revision stage row is gone, so nothing can report a reply written twice", () => {
+  assertEquals(ROUTER.includes('recordAnswerGate("reviewer_revision"'), false, "the reviewer_revision stage row is back");
+  assertEquals(ROUTER.includes('recordAnswerGate("reviewer_revision_refused_new_claim"'), false, "the revision's claim gate is back");
+});
+
+Deno.test("a rejection is a row, not the withheld sentence", () => {
+  const at = ROUTER.indexOf('if (reviewVerdict === "rejected") {');
+  if (at < 0) throw new Error("the rejection row is gone");
+  const block = ROUTER.slice(at, at + 1200);
+  assertEquals(block.includes("content = WITHHELD_TEXT"), false, "a rejected draft still replaces the answer");
+  assertEquals(block.includes('withheldBy = "reviewer"'), false, "a rejected draft still withholds the reply");
+  assertEquals(block.includes("recordTurnFailure"), true, "a rejected draft is no longer recorded");
+});
+
+Deno.test("the turn still says no tool ran, and the claim is still removed", () => {
+  assertEquals(ROUTER.includes('agentFailureReason = agentFailureReason ?? "no_tool_ran"'), true, "the no_tool_ran row is gone");
+  // The claim guard still runs on both doors, and it is the same function.
+  const calls = ROUTER.split("stripUnrunActionClaim(content)").length - 1;
+  assertEquals(calls, 2, `stripUnrunActionClaim runs on ${calls} doors, expected 2`);
+  // And it is the guard that finds the claim, not a sentence served in its place: the reply is the
+  // draft minus the claiming sentence. The vocabulary that decides a claim is the guard's own, and
+  // its suite is the place that pins it; what is pinned here is that the doors still call it.
+  assertEquals(typeof stripUnrunActionClaim, "function");
+});
