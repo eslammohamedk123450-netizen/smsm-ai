@@ -404,6 +404,30 @@ export function isPrimaryPriceSource(url: string): boolean {
  * the model as a source, and it is the difference between "the price is not in my sources" and a
  * number with the page it came from.
  */
+/**
+ * The figures a turn's own search returned, with the page each came from.
+ *
+ * The guard that holds an answer's price sentences against its sources needs a list of {value, url}.
+ * That list used to come from this module's own search, which is a second search the model never read:
+ * on 17 Dec a correct answer carrying 53.59 from the turn's web.search was dropped because the block
+ * had offered two other numbers, and the row read `rewritten=0 dropped=1 offered=2`. One search per
+ * turn means the list has to be built from the pages the model actually saw.
+ */
+export function figuresFromSearchResults(
+  results: ReadonlyArray<Record<string, unknown>>,
+): Array<{ value: string; url: string }> {
+  const figures: Array<{ value: string; url: string }> = [];
+  for (const item of results) {
+    const url = typeof item?.url === "string" ? item.url.trim() : "";
+    if (!url) continue;
+    const title = typeof item?.title === "string" ? item.title : "";
+    const content = typeof item?.content === "string" ? item.content : "";
+    const value = priceIn(`${title} ${content}`);
+    if (value) figures.push({ value, url });
+  }
+  return figures;
+}
+
 export function priceIn(text: string): string | null {
   const ascii = String(text ?? "")
     .replace(/[٠-٩]/gu, (digit) => String("٠١٢٣٤٥٦٧٨٩".indexOf(digit)))

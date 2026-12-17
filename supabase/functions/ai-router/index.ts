@@ -35,7 +35,7 @@ import { buildGoalsLine, buildGoalsPrompt, buildPersonaPrompt } from "../_shared
 import { loadSkillCostGate } from "../_shared/skill_cost_gate.ts";
 import { buildDeliveryDirective } from "../_shared/file_and_link_intent.ts";
 import { answerVaultChatQuestion, vaultChatInstruction } from "../_shared/vault_chat_context.ts";
-import { buildEgyptGrounding, detectEgyptIntent, type EgyptGrounding } from "../_shared/egypt_grounding.ts";
+import { buildEgyptGrounding, detectEgyptIntent, figuresFromSearchResults, type EgyptGrounding } from "../_shared/egypt_grounding.ts";
 import { buildLearnedSkillsContext, extractExplicitSkillLearningRequest, makeSkillTitle, searchLearnedSkills, storeLearnedSkillCandidate } from "../_shared/learned_skills.ts";
 import { normalizeFeatureKey } from "../_shared/prompt_keys.ts";
 import { capabilityDeclaredByAnyModel, capabilityForMime, modelCapabilitiesForAttachments, supportsModelCapabilities, type ModelCapability } from "../_shared/model_capabilities.ts";
@@ -3295,7 +3295,13 @@ async function handleRequest(req: Request, turnClock: TurnClock = createTurnCloc
   // model's memory. Only a message that asks for one pays for it.
   const egyptIntent = internalBrainCall ? null : detectEgyptIntent(latestUserMessage);
   let egyptGrounding: EgyptGrounding | null = null;
-  if (egyptIntent) {
+  // One search per turn. On the agent path the loop's own web.search is the search the model reads, so
+  // a second price search here bought nothing the answer used and produced a figure list the guard then
+  // measured the answer against - two sources for one number, and the guard trusting the one the model
+  // never saw. Measured 17 Dec: `rewritten=0 dropped=1 offered=2` on a correct answer that carried 53.59
+  // from the search. Place and prayer grounding are facts with no tool behind them, so they still run.
+  const priceSearchedByTheLoop = egyptIntent?.kind === "price" && executionMode === "agent";
+  if (egyptIntent && !priceSearchedByTheLoop) {
     let tavilyKey = "";
     if (egyptIntent.kind === "price") {
       const { data: tavilySecret } = await supabase.rpc("suly_service_get_tavily_api_key");
@@ -4418,6 +4424,24 @@ async function handleRequest(req: Request, turnClock: TurnClock = createTurnCloc
           const content = typeof item.content === "string" ? item.content : "";
           if (title || content) rows.push({ text: `${title} ${content}` });
         }
+      }
+      return rows;
+    };
+    /**
+     * The raw result rows this turn's own searches returned, as the provider gave them.
+     *
+     * The figure guard needs the pages the model read, not a summary of them: the price has to be read
+     * off the same row whose url it will be cited with.
+     */
+    const searchResultsThisTurn = (): Array<Record<string, unknown>> => {
+      const rows: Array<Record<string, unknown>> = [];
+      for (const entry of agentEvidence) {
+        if (entry.tool !== "web.search") continue;
+        let parsed: unknown = null;
+        try { parsed = JSON.parse(entry.result); } catch { parsed = null; }
+        const data = asRecord(asRecord(parsed)?.data);
+        const results = Array.isArray(data?.results) ? data!.results as Array<Record<string, unknown>> : [];
+        for (const item of results) rows.push(item);
       }
       return rows;
     };
@@ -6146,11 +6170,18 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
     // rule is what already failed, so this is a check on the composed sentence. A price figure with no
     // link on its line takes the link of the source line its number came from; a price figure that
     // appears in no source line loses its sentence, because there is no page behind it to point at.
+    // A price question is a price question whether the grounding block ran or the loop searched for it.
+    const priceIntentThisTurn = egyptGrounding?.kind === "price" || egyptIntent?.kind === "price";
     if (
-      loopResult.status === "completed" && egyptGrounding?.kind === "price" && withheldBy === null &&
+      loopResult.status === "completed" && priceIntentThisTurn && withheldBy === null &&
       !agentCancellationObserved && !(await checkAgentCancellation())
     ) {
-      const linked = ensureFiguresCarryTheirLink(content, egyptGrounding.figures ?? []);
+      // The list is the pages this turn's own search returned. When the turn searched nothing there is
+      // no page behind any number, and an empty list is the honest input: the guard then drops the
+      // price sentences and the person gets the sentence that says so.
+      const searchedFigures = figuresFromSearchResults(searchResultsThisTurn());
+      const offeredFigures = searchedFigures.length > 0 ? searchedFigures : (egyptGrounding?.figures ?? []);
+      const linked = ensureFiguresCarryTheirLink(content, offeredFigures);
       if (linked.rewritten > 0 || linked.dropped > 0) {
         // A dropped figure leaves nothing sourced to stand on, so the person gets the honest sentence
         // and not a paragraph that talks around the missing price. Measured 16 Dec: the figure went,
@@ -6161,7 +6192,7 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
           "price_figure_link",
           content,
           after,
-          `rewritten=${linked.rewritten} dropped=${linked.dropped} offered=${(egyptGrounding.figures ?? []).length}`,
+          `rewritten=${linked.rewritten} dropped=${linked.dropped} offered=${offeredFigures.length} from=${searchedFigures.length > 0 ? "turn_search" : "egypt_block"}`,
         );
         content = after;
         figureGateServedHonestSentence = true;
