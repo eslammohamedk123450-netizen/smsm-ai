@@ -172,6 +172,54 @@ step "the gate file survives an independent read" "$deno_bin" test -A --node-mod
 # serial for 3110 passed, 0 failed, 1 ignored, identical counts both ways.
 step "every test under supabase/functions" "$deno_bin" test -A --parallel --node-modules-dir=auto supabase/functions/
 
+# 9. Every migration the database records has a file in the tree. A rollback restores code, not the
+# database: on 17 Dec the v518 rollback took 20261217120000_work_log_is_the_founders out of the tree
+# while the database kept it, so a rebuild from the repo would have recreated the leak it fixed. The
+# comparison lives in scripts/check-migration-tree.sh (the deploy lane's file). This step adds the
+# baseline: the versions already known to be recorded without a file are counted and printed, and only
+# a version missing beyond them is red. Without that, a guard against history stops every publish
+# until the history is repaired, which is how a guard gets skipped. An unreadable query is red, never
+# green: exit 2 from that script means it could not see the database, and "I could not look" is not
+# "nothing is missing".
+migration_tree() {
+  local out rc line version new=0 known=0 baseline="scripts/migration-tree-baseline.txt"
+  out="$(bash scripts/check-migration-tree.sh 2>&1)"; rc=$?
+  printf '%s\n' "$out" | tail -20
+  case "$rc" in
+    0) return 0;;
+    2) echo "  the database could not be read: red, not green"; return 1;;
+    1) ;;
+    *) echo "  check-migration-tree.sh exited $rc"; return 1;;
+  esac
+  [ -f "$baseline" ] || echo "  no $baseline on this tree: every recorded-without-file counts as new"
+  while IFS= read -r line; do
+    case "$line" in
+      *"MISSING "*) version="${line##*MISSING }";;
+      *) continue;;
+    esac
+    if [ -f "$baseline" ] && grep -qxF "$version" "$baseline"; then
+      known=$((known + 1))
+    else
+      new=$((new + 1))
+      echo "  NEW MISSING $version"
+    fi
+  done <<EOF
+$out
+EOF
+  if [ "$new" -gt 0 ]; then
+    echo "migration tree: $new new, $known already known - red"
+    return 1
+  fi
+  echo "baseline: $known known, new: 0"
+  # The step function prints a command's output only when it fails, and a green that does not show
+  # its baseline is a word. This is printed after the step, on the way out.
+  printf 'baseline: %s known, new: 0\n' "$known" > "$migration_summary"
+}
+migration_summary="$(mktemp)"
+step "every migration the database records has a file in the tree" migration_tree
+printf '   %s\n' "$(cat "$migration_summary" 2>/dev/null)"
+rm -f "$migration_summary"
+
 printf '\n== gate PASSED: all %s steps green on %s\n' "$steps_run" "$(git rev-parse --short "$sha")"
 if [ -n "$record" ]; then
   mkdir -p "$(dirname "$record")"
