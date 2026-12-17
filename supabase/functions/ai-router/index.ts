@@ -7594,6 +7594,13 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
       documentCount = 1;
       documentName = pendingDocument.name;
       documentTexts = [pendingDocument.text];
+    } else if (storedFileText) {
+      // The file the prompt already carries is the gate's source too: the same text, read in the same
+      // turn. Measured on v524: the document reached the model and the gate still saw no source, so it
+      // replaced a correct summary with the price sentence.
+      documentCount = 1;
+      documentName = storedFileText.name;
+      documentTexts = [storedFileText.text];
     } else if (/[0-9\u0660-\u0669]/.test(content) && conversationId) {
       const chatDocument = await newestDocumentForConversation(supabase, { userId: user.id, conversationId });
       if (chatDocument) {

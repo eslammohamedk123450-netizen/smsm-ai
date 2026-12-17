@@ -656,7 +656,7 @@ export function turnDocumentBlock(input: {
 export async function storedFileTextForTurn(
   client: any,
   input: { userId: string; message: string; documents: ReadonlyArray<ReferenceDocument>; maxChars?: number },
-): Promise<{ name: string; envelope: string } | null> {
+): Promise<{ name: string; envelope: string; text: string } | null> {
   const message = String(input.message ?? "");
   if (!message.trim() || input.documents.length === 0) return null;
   const named = input.documents.find((document) => {
@@ -674,5 +674,5 @@ export async function storedFileTextForTurn(
   const text = parts.map((part) => part.text).join("\n").trim();
   if (!text) return null;
   const max = typeof input.maxChars === "number" && input.maxChars > 0 ? input.maxChars : 12000;
-  return { name: target.name, envelope: documentEnvelope(target.name, text.slice(0, max), text.length) };
+  return { name: target.name, envelope: documentEnvelope(target.name, text.slice(0, max), text.length), text };
 }

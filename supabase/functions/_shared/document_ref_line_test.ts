@@ -101,3 +101,26 @@ Deno.test("a turn that asks about a stored file gets its text in the same turn",
   const notAboutAFile = await storedFileTextForTurn(client, { userId: "u1", message: "الدولار بكام النهاردة", documents });
   assertEquals(notAboutAFile, null, "a price question was given the stored file's text");
 });
+
+Deno.test("the gate's source is the same text the prompt carries", async () => {
+  // The v524 failure: the document reached the model and the gate saw no source, so a correct summary
+  // was replaced by the price sentence. The text the turn loads is the gate's source, by construction.
+  const { storedFileTextForTurn } = await import("./document_store.ts");
+  const rows = [{ id: "doc-1", name: "فاتورة-النور.pdf", created_at: "2026-12-17T09:31:15Z" }];
+  const parts = [{ position: 0, label: "1", body: "المبلغ الإجمالي: 51300 جنيه" }];
+  const client = {
+    from: (table: string) => {
+      const result = () => ({ data: table === "reference_document_parts" ? parts : rows, error: null });
+      const builder: any = {
+        select: () => builder, eq: () => builder, order: () => builder,
+        limit: () => Promise.resolve(result()),
+        maybeSingle: () => Promise.resolve({ data: rows[0], error: null }),
+        then: (resolve: any) => resolve(result()),
+      };
+      return builder;
+    },
+  };
+  const documents = await (await import("./document_store.ts")).recentStoredDocuments(client, { userId: "u1" });
+  const found = await storedFileTextForTurn(client, { userId: "u1", message: "لخص الملف", documents });
+  assertStringIncludes(found?.text ?? "", "51300");
+});
