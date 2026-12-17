@@ -170,3 +170,14 @@ Deno.test("a true sentence is not replaced by a false one", () => {
   assertEquals(stripEmptyPromise(unfinished, { jobRunning: false }).text, unfinished);
   assertEquals(stripEmptyPromise(unfinished, { jobRunning: false }).removed, false);
 });
+
+Deno.test("a claimed search that never ran is a claim, and an offer is not", () => {
+  // Measured on the door, 17 Dec: the reply said «بحثت» and listed sources with dates in March and
+  // April that it never fetched. web.search was on its surface; it chose not to call it.
+  for (const said of ["بحثت ولقيت المصادر دي", "دورت ولقيت سعر الدولار", "عملت بحث ولقيت 52.49"]) {
+    assertEquals(findUnrunActionClaim(said)?.phrase !== undefined, true, `a search claim was not caught: ${said}`);
+  }
+  for (const said of ["ابحث لي عن السعر", "هبعتلك النتيجة", "دور على السعر", "هبعتلك أول ما تخلص"]) {
+    assertEquals(findUnrunActionClaim(said), null, `an offer or a request was read as a claim: ${said}`);
+  }
+});

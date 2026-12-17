@@ -60,6 +60,13 @@ export const CLAIM_KINDS: ReadonlyArray<{ kind: ClaimKind; pattern: RegExp }> = 
   // A page that was read. The verb needs its object: «فتحت الصفحة» is a claim, «افتح الصفحة» is a
   // request, and «فتحت الباب» is neither.
   { kind: "read", pattern: /(?:فتحت\s+(?:الصفحة|اللينك|الرابط|الموقع|المقال)|بصيت\s+في\s+(?:الصفحة|الموقع|اللينك)|قريت\s+(?:الصفحة|المقال))(?:[\s،.:؛]|$)/u },
+  // A search that was claimed but never ran. Measured on the door, 17 Dec: the reply said «بحثت» and
+  // listed sources it never fetched, with dates in March and April. web.search was on its surface and
+  // it chose not to call it, so the sentence was a claim about an action nobody took. The verb needs a
+  // past-tense form of searching; «دور» as an imperative and «ببحث» as an offer are left alone.
+  { kind: "read", pattern: /(?:^|[\s،.:؛])(?:أنا\s+)?(?:بحثت|دورت|دوّرت|عملت\s+بحث|عملت\s+سيرش)(?=[\s،.:؛]|$)/u },
+  { kind: "read", pattern: /(?:تم\s+(?:ال)?(?:بحث|سيرش))(?=[\s،.:؛]|$)/u },
+  { kind: "read", pattern: /\b(?:I(?:'ve|\s+have)?\s+(?:searched|looked\s+it\s+up))\b/iu },
   // English, with an object so ordinary talk is not caught.
   { kind: "sent", pattern: /\b(?:I(?:'ve|\s+have)?\s+(?:sent|emailed))\b/iu },
   { kind: "created", pattern: /\b(?:I(?:'ve|\s+have)?\s+(?:booked|scheduled|connected|created))\b/iu },
