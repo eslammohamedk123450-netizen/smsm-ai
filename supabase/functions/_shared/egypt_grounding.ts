@@ -704,7 +704,10 @@ export async function buildEgyptGrounding(input: {
       kind: "price",
       // Only the primary numbers: a figure the answer states that is not here has no page behind it a
       // person would accept, and the sentence that carries it is dropped rather than shipped.
-      figures: primary.map((hit) => ({ value: hit.price, url: hit.url })),
+      // Trimmed at the source, like `figuresFromSearchResults` does: a url of spaces is not an address,
+      // and a consumer that trusts it prints «()». The figure still travels, with an empty url, so the
+      // number is known and kept - it just gets no link.
+      figures: primary.map((hit) => ({ value: hit.price, url: hit.url.trim() })),
       rejected: priced.filter((hit) => !isPrimaryPriceSource(hit.url)).map((hit) => ({ url: hit.url, kind: hit.kind })),
     };
   }

@@ -46,3 +46,36 @@ Deno.test("the same url twice is one line, and the row that carries a date wins"
   ]) ?? "";
   assert(ordered.includes("(2026-12-16)"), ordered);
 });
+
+Deno.test("only the rows the answer used are listed", () => {
+  // v552: five search results, one of them carried the price, and all five were printed - a page from
+  // 2024 under a question about today's price. The list contradicted an answer that was honest.
+  const rows = [
+    { url: "https://www.cbe.org.eg/rates", title: "البنك المركزي", published: "2026-12-17" },
+    { url: "https://example.com/2024/story", title: "قديم", published: "2024-01-01" },
+    { url: "https://example.com/a", title: "أ", published: "" },
+    { url: "https://example.com/b", title: "ب", published: "" },
+    { url: "https://example.com/c", title: "ج", published: "" },
+  ];
+  const answer = "سعر الدولار النهاردة 53.80 جنيه (https://www.cbe.org.eg/rates).";
+  const line = sourcesLine(rows, { answer });
+  assert(line !== null, "the used row is not on the line");
+  const items = line!.split("\n").filter((entry) => entry.startsWith("- "));
+  assertEquals(items.length, 1, `the line lists ${items.length} rows: ${line}`);
+  assert(line!.includes("cbe.org.eg"), line!);
+  assertEquals(line!.includes("2024"), false, line!);
+});
+
+Deno.test("an answer that cites nothing gets no sources line", () => {
+  const rows = [{ url: "https://example.com/x", title: "x", published: "2025-10-09" }];
+  assertEquals(sourcesLine(rows, { answer: "السعر مش ظاهر في المصادر اللي فتحتها." }), null);
+});
+
+Deno.test("without an answer, every row is still listed", () => {
+  const rows = [
+    { url: "https://example.com/x", title: "x", published: "" },
+    { url: "https://example.com/y", title: "y", published: "" },
+  ];
+  const line = sourcesLine(rows);
+  assertEquals(line!.split("\n").filter((entry) => entry.startsWith("- ")).length, 2);
+});

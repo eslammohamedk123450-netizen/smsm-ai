@@ -152,3 +152,48 @@ Deno.test("the turn's evidence is one list, and a stored document is evidence", 
   assertEquals(turnEvidenceRows({}).length, 0);
   assertEquals(turnEvidenceRows({ attachmentTexts: ["", " "], documentTexts: [] }).length, 0);
 });
+
+Deno.test("an empty link the model wrote is repaired with the real one, not left beside it", () => {
+  // Measured on v552: the reply carried «[53.80 جنيه]()». LINK needs an http url, so the sentence
+  // counted as one with no link, the guard added the real url after it, and the empty pair stayed on
+  // screen. The repair belongs to the same guard that adds the link.
+  const said = "الدولار النهاردة [53.80 جنيه]() في البنك الأهلي.";
+  const result = ensureFiguresCarryTheirLink(said, FIGURES_53);
+  assertEquals(result.rewritten, 1);
+  assertEquals(result.text.includes("https://www.cbe.org.eg/rates"), true, result.text);
+  assertEquals(result.text.includes("()"), false, `the empty pair survived: ${result.text}`);
+  assertEquals(result.text.includes("53.80 جنيه"), true, "the figure itself is kept");
+});
+
+Deno.test("a bare empty pair goes too, with or without spaces inside", () => {
+  for (const said of ["سعر الدولار 53.80 جنيه () النهاردة.", "سعر الدولار 53.80 جنيه (  ) النهاردة."]) {
+    const result = ensureFiguresCarryTheirLink(said, FIGURES_53);
+    assertEquals(result.rewritten, 1);
+    assertEquals(/\(\s*\)/u.test(result.text), false, `an empty pair survived: ${result.text}`);
+    assertEquals(result.text.includes("https://www.cbe.org.eg/rates"), true, result.text);
+  }
+});
+
+const FIGURES_53 = [{ value: "53.80", url: "https://www.cbe.org.eg/rates" }];
+
+Deno.test("a figure whose url is only spaces prints no empty frame", () => {
+  // The v552 specimen: the model's own draft had no parens at all, and the reply the person read had
+  // «()». A url of one space passed `length > 0`, reached `urls`, and `join` printed nothing.
+  const said = "سعر الدولار النهاردة 53.80 جنيه في البنك الأهلي.";
+  const result = ensureFiguresCarryTheirLink(said, [{ value: "53.80", url: "   " }]);
+  assertEquals(result.text.includes("()"), false, `an empty frame was printed: ${result.text}`);
+  assertEquals(result.text.includes("53.80 جنيه"), true, "the number was thrown away with the missing link");
+  assertEquals(result.rewritten, 0);
+  assertEquals(result.dropped, 0);
+});
+
+Deno.test("a figure with no usable url leaves the sentence exactly as it was", () => {
+  const said = "الدولار 53.80 جنيه النهاردة، والسعر ده من البنك الأهلي.";
+  const result = ensureFiguresCarryTheirLink(said, [{ value: "53.80", url: "" }]);
+  assertEquals(result.text, said);
+});
+
+Deno.test("a number that was never offered is still dropped", () => {
+  const result = ensureFiguresCarryTheirLink("سعر الدولار 99.99 جنيه النهاردة.", FIGURES_53);
+  assertEquals(result.dropped, 1);
+});

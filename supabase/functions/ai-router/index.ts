@@ -6650,7 +6650,9 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
     // The price block's rows are evidence too, and they are not in `agentEvidence` because the block is
     // built before the model is asked rather than by a tool call. Without them a price answer was the one
     // answer on this door with no sources line at all.
-    const sourceLines = sourcesLine([...searchRowsFrom(agentEvidence), ...(egyptGrounding?.rows ?? [])]);
+    // Only the rows this answer used: a list of every page the search returned puts a 2024 page under
+    // a question about today's price, and the answer reads as careless even when it was honest.
+    const sourceLines = sourcesLine([...searchRowsFrom(agentEvidence), ...(egyptGrounding?.rows ?? [])], { answer: content });
     if (sourceLines) content = `${content.trimEnd()}\n\n${sourceLines}`;
     // A marker written for a model is never read by a person. The draft instruction block starts with
     // one, and two of six drafts on 17 Dec began with it: a tag at the top of a message a person
