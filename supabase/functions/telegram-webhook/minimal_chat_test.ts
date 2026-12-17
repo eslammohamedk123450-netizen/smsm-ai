@@ -752,9 +752,10 @@ Deno.test("the persona stays inside its measured size, and a growth fails with t
     // Same law, the router's conjugation now that both prompts share one text: what returns or
     // costs waits for his word first.
     "بتستني كلمته الأول",
-    // The address rule, with the example that carries the masculine «إنت». It was in the original
-    // and the compression dropped the example, and within an hour she was writing «تحبي» and «شوفي».
-    "قولّي إنت",
+    // The address rule, with an example that actually marks the gender. It used to pin «قولّي إنت»,
+    // which reads the same for a man and a woman - so the pin guarded a shape that could not show him
+    // his gender, and the address leaked into the feminine on this path anyway. 17 Dec: «إنت جرّبت».
+    "إنت جرّبت",
     "إنتي ست، وبتتكلمي عن نفسك بالمؤنث",
     INTERNALS_RULE,
     // The two rules added on 15 Dec night, each from a live failure: a state she never read, and a
@@ -818,7 +819,10 @@ Deno.test("the persona never addresses him in the feminine", () => {
   }
   // And the rule that makes that true is present, with its example.
   assert(MINIMAL_CHAT_PERSONA.includes("خاطبيه بالمذكر"), "the address rule is gone");
-  assert(MINIMAL_CHAT_PERSONA.includes("قولّي إنت"), "the masculine example is gone");
+  // It pinned «قولّي إنت» until 17 Dec. That example is the same in the masculine and the feminine, so
+  // it never showed the model his gender: the pin held a string, not the behaviour. The example is
+  // «إنت جرّبت» now, which is his and not hers, and the test pins that.
+  assert(MINIMAL_CHAT_PERSONA.includes("إنت جرّبت"), "the masculine example is gone");
 });
 
 // --- the routing question ------------------------------------------------------------------------

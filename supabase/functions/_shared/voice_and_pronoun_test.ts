@@ -50,3 +50,19 @@ Deno.test("the completion law is back, and the list is not cut", async () => {
   // And the rule it was said to be covered by does not mention completion at all.
   assertEquals(/خلصت|خلص/u.test(STATE_CLAIM_RULE), false, "STATE_CLAIM_RULE now covers completion - this test's premise changed");
 });
+
+Deno.test("the address rule shows a form that is his, on every shape", async () => {
+  // A rule that says "address him in the masculine" with examples that read the same for both genders
+  // is a rule with no example. Measured on v529 on the plain-chat path: «إيه القطاعات اللي هتركزي
+  // عليها؟» - no rewrite in the tree can produce that word, so the prompt is what has to carry it.
+  const { ADDRESS_RULE } = await import("./state_claim_rule.ts");
+  const { SOLINA_CHARACTER } = await import("./persona.ts");
+  for (const [name, text] of [["ADDRESS_RULE", ADDRESS_RULE], ["SOLINA_CHARACTER", SOLINA_CHARACTER]] as const) {
+    assert(text.includes("إنت جرّبت"), `${name} has no masculine-marked address example`);
+    assert(text.includes("تحب"), `${name} lost «تحب»`);
+    assertEquals(text.includes("قولّي إنت"), false, `${name} is back to the neutral example «قولّي إنت»`);
+    assertEquals(text.includes("«معاك»"), false, `${name} is back to the neutral example «معاك»`);
+  }
+  // And the default is the masculine one, not a conditional: «إلا لو قال إنه ست».
+  assert(ADDRESS_RULE.includes("إلا لو قال إنه ست"), "the address rule lost its default-masculine clause");
+});
