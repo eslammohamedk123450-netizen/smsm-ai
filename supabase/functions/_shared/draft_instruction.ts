@@ -26,5 +26,8 @@ export function draftInstruction(): string {
     "أول سطر في ردك هو أول سطر في الرسالة: مفيش «تمام» ولا «هجهزهولك»، ومفيش ملخص بعدها.",
     "ولو ناقصة تفصيلة واحدة، اسألي سؤال واحد قصير، واكتبي في نفس الرد الرسالة اللي تقدر عليها بالناقص.",
     "وما تقوليش إنك بعتّيها ولا إنك هتبعتيها: إنت كتبتي النص، وهو اللي بيبعته.",
+    // The boundary the voice guard needs. Without it the reply had no way to say which words were the
+    // draft and which were the sentence around it, and a mechanical fix cannot be safe on a guess.
+    `وحطي الرسالة بين ${DRAFT_INSTRUCTION_MARKER} و[[/suly-draft]]، والماركر مش جزء من الرسالة.`,
   ].join("\n");
 }

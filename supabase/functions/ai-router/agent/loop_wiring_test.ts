@@ -367,6 +367,21 @@ Deno.test("wiring: a reply the guard turned into the fallback sentence still wri
   check((text.split("recordEmptyAnswer();").length - 1) === 2, "the closure is not called from both paths");
 });
 
+Deno.test("wiring: a draft in his voice is converted at the serve point, and the three counts exist", async () => {
+  // The guard is only real if the serve point calls it, and the rate is only real if the same release
+  // counts it. This is the test that goes red when either is unplugged.
+  const text = await source();
+  const guard = text.indexOf("content = guardChatAnswer(content);");
+  const call = text.indexOf("const hisDraft = draftInHisVoice(content);");
+  check(guard > 0, "the chat serve point moved");
+  check(call > guard, "the draft voice guard does not run at the serve point, or runs before the wording guard");
+  check(text.includes('recordAnswerGate("draft_block_marked"'), "a marked draft is not counted");
+  check(text.includes('recordAnswerGate("draft_marker_missing"'), "a draft with no marker is not counted");
+  check(text.includes('reason: "draft_voice_corrected"'), "a correction is not recorded as a turn row");
+  // And the reply served is the converted one.
+  check(text.includes("content = hisDraft.text;"), "the unconverted draft is what a person reads");
+});
+
 Deno.test("wiring: the chat route cuts a today claim that no row backs", async () => {
   const text = await source();
   const chatServe = text.indexOf("content = guardChatAnswer(content);");

@@ -26,6 +26,7 @@ import { REFERENCE_LOOKUP_TOOL, referenceAnswer, referenceBlockForTurn } from ".
 import { answerFromDocument, DOCUMENT_PART_TOOL, documentRefLine, readDocumentEnvelope, recentDocumentId, storeDocument } from "../_shared/document_store.ts";
 import { documentArrivedNotStored } from "../_shared/document_failure.ts";
 import { filterModelMentions } from "../_shared/identity_filter.ts";
+import { draftInHisVoice, feminineFirstPersonWithoutBlock } from "../_shared/draft_voice.ts";
 import { asksForSensitivePaste, sensitivePasteReply, stripEmptyPromise, stripMachineryTalk, stripUnrunActionClaim } from "../_shared/action_claims.ts";
 import { applyEgyptianPersona, describeEgyptianDrift, detectEgyptianDrift, guardChatAnswer, EMPTY_ANSWER_SENTENCE } from "../_shared/egyptian_persona.ts";
 import { buildPersonalContextBlocks } from "../_shared/user_identity.ts";
@@ -7537,6 +7538,33 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
       content = echo.text;
     }
     content = guardChatAnswer(content);
+    // A draft is his words, so it is his gender: «أنا محتاجة رأيك» inside a message he sends to his
+    // manager is her voice in his mouth. The block is marked by the model, so the boundary is known and
+    // only what is inside it changes. Measured on the door, 17 Dec.
+    const hisDraft = draftInHisVoice(content);
+    // The three numbers the owner asked for, in the same release as the guard: how many drafts carried
+    // the marker, how many the guard changed, and how many arrived with her first person and no block at
+    // all. A guard that fires on a third of drafts looks exactly like one that fires on all of them
+    // until someone counts, and then it is worse than no guard because it reads as solved.
+    if (hisDraft.marked) {
+      await recordAnswerGate("draft_block_marked", content, content, `changed=${hisDraft.changed.length}`);
+    }
+    if (hisDraft.changed.length > 0) {
+      content = hisDraft.text;
+      void recordTurnFailure({
+        requestId: billingTaskId,
+        step: "serve",
+        reason: "draft_voice_corrected",
+        modelIdentifier: winner.model.model_identifier,
+        detail: `shapes=${hisDraft.changed.length}`,
+      });
+    }
+    // The guard is only as good as the marker. A reply with her first person in it and no block is a
+    // turn the guard could not help: counted, never guessed at, so the owner can read the rate instead
+    // of taking an estimate. Nothing is changed here.
+    if (feminineFirstPersonWithoutBlock(content)) {
+      await recordAnswerGate("draft_marker_missing", content, content, "first_person_feminine=1 block=0");
+    }
     // «تحت أمرك.» came out of the guard as the fallback sentence, not as an empty string, so the empty
     // check at the serve point never saw it and the turn failed with no row in the log. A reply that was
     // one bare address is exactly the failure worth reading, so it writes the same row. Review, 16 Dec.

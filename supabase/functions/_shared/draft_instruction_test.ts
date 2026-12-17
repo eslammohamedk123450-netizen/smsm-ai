@@ -48,3 +48,11 @@ Deno.test("the prompt carries it on both paths, chat and agent", async () => {
   const branchAt = router.indexOf("if (basicChatOnly) {");
   assert(branchAt > at, "the instruction must be on the prompt both branches build from, not inside one of them");
 });
+
+Deno.test("the draft carries the boundary the voice guard needs, and the marker is not the message", () => {
+  // Without a boundary in the reply, a mechanical voice fix has to guess which words are the draft.
+  // The instruction asks for the marker; the serve path strips it and converts only what is inside.
+  const block = draftInstruction();
+  assert(block.includes("[[/suly-draft]]"), "the closing marker is not asked for");
+  assert(block.includes("الماركر مش جزء من الرسالة"), "the marker is not declared as machinery");
+});
