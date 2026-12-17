@@ -59,11 +59,26 @@ export type WebSearchResult = {
 const RETRY_DELAYS_MS = [500, 1500];
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
+/**
+ * The fetch a search reads with, required.
+ *
+ * These functions used to fall through to the global `fetch`. A test that forgot to inject read the
+ * live provider, and the verdict depended on the network rather than on the code: the same shape that
+ * made three tests pass on a laptop and fail on a runner. Nothing here may reach the network unless it
+ * was handed the way to.
+ */
+function requireFetch(fetchImpl: WebFetch | undefined): WebFetch {
+  if (typeof fetchImpl !== "function") {
+    throw new Error("a search needs an injected fetchImpl: the provider chain must never read over the live network");
+  }
+  return fetchImpl;
+}
+
 /** True for questions whose answer changes day to day, where stale pages are wrong answers. */
 type TavilyOptions = { news?: boolean; domains?: string[] | null };
 
-async function fetchTavilyOnce(apiKey: string | null, query: string, timeRange: string | null, options: TavilyOptions = {}, fetchImpl?: WebFetch): Promise<Omit<WebSearchResult, "attempts">> {
-  const response = await (fetchImpl ?? fetch)("https://api.tavily.com/search", {
+async function fetchTavilyOnce(apiKey: string | null, query: string, timeRange: string | null, options: TavilyOptions = {}, fetchImpl: WebFetch): Promise<Omit<WebSearchResult, "attempts">> {
+  const response = await requireFetch(fetchImpl)("https://api.tavily.com/search", {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
@@ -104,7 +119,7 @@ async function fetchTavilyOnce(apiKey: string | null, query: string, timeRange: 
   };
 }
 
-async function fetchTavily(apiKey: string | null, query: string, timeRange: string | null, options: TavilyOptions = {}, fetchImpl?: WebFetch): Promise<Omit<WebSearchResult, "attempts">> {
+async function fetchTavily(apiKey: string | null, query: string, timeRange: string | null, options: TavilyOptions = {}, fetchImpl: WebFetch): Promise<Omit<WebSearchResult, "attempts">> {
   const domains = options.domains && options.domains.length > 0 ? options.domains : null;
   // Narrow first, then widen in a fixed order. A news question keeps its day window even when the
   // narrowed call starves: an old page labelled as today's news is the failure this path exists to
@@ -180,8 +195,8 @@ function isoDate(pubDate: string): string | null {
  * It is news-shaped, so a non-news question can come back empty and the chain
  * then reports the honest no-source failure instead of inventing an answer.
  */
-async function fetchBingNews(query: string, windowDays: number | null = null, fetchImpl?: WebFetch): Promise<Omit<WebSearchResult, "attempts">> {
-  const response = await (fetchImpl ?? fetch)(`https://www.bing.com/news/search?q=${encodeURIComponent(query.trim().slice(0, 400))}&format=RSS&setlang=ar`, {
+async function fetchBingNews(query: string, windowDays: number | null = null, fetchImpl: WebFetch): Promise<Omit<WebSearchResult, "attempts">> {
+  const response = await requireFetch(fetchImpl)(`https://www.bing.com/news/search?q=${encodeURIComponent(query.trim().slice(0, 400))}&format=RSS&setlang=ar`, {
     headers: { "User-Agent": "Mozilla/5.0 (compatible; smsm-ai-agent/1.0)", "Accept": "application/rss+xml, application/xml" },
     redirect: "error",
     signal: AbortSignal.timeout(15000),
@@ -215,8 +230,8 @@ async function fetchBingNews(query: string, windowDays: number | null = null, fe
  * Exa: a semantic search account of the person's own. Its results carry highlights rather than a
  * snippet, so the row's content is the joined highlights.
  */
-async function fetchExa(key: string, query: string, options: { domains?: string[] | null } = {}, fetchImpl?: WebFetch): Promise<Omit<WebSearchResult, "attempts">> {
-  const response = await (fetchImpl ?? fetch)("https://api.exa.ai/search", {
+async function fetchExa(key: string, query: string, options: { domains?: string[] | null } = {}, fetchImpl: WebFetch): Promise<Omit<WebSearchResult, "attempts">> {
+  const response = await requireFetch(fetchImpl)("https://api.exa.ai/search", {
     method: "POST",
     headers: { "Content-Type": "application/json", "x-api-key": key },
     body: JSON.stringify({
@@ -260,7 +275,7 @@ export type ExtraSearchKeys = { exa?: () => Promise<string | null> };
  * as a browser to get past that wall is not something this product does. When no
  * provider answers, the chain says so and the router sends its honest refusal.
  */
-export async function runWebSearch(apiKey: string | null, query: string, timeRange: string | null = null, options: { news?: boolean; domains?: string[] | null; windowDays?: number | null } = {}, extraKeys: ExtraSearchKeys = {}, fetchImpl?: WebFetch): Promise<WebSearchResult> {
+export async function runWebSearch(apiKey: string | null, query: string, timeRange: string | null = null, options: { news?: boolean; domains?: string[] | null; windowDays?: number | null } = {}, extraKeys: ExtraSearchKeys = {}, fetchImpl: WebFetch): Promise<WebSearchResult> {
   const attempts: string[] = [];
   const providers: Array<{ name: string; run: () => Promise<Omit<WebSearchResult, "attempts">> }> = [
     { name: (apiKey ? "tavily" : "tavily_keyless") + (options.news ? "_news" : "") + (timeRange ? `_${timeRange}` : ""), run: () => fetchTavily(apiKey, query, timeRange, options, fetchImpl) },
@@ -308,12 +323,13 @@ export async function runWebSearchOn(
   query: string,
   timeRange: string | null = null,
   options: { news?: boolean; domains?: string[] | null; windowDays?: number | null } = {},
+  fetchImpl: WebFetch,
 ): Promise<JsonRecord> {
   const name = (service ?? "tavily").trim().toLowerCase();
   const attempts: string[] = [];
   const primary = name === "exa"
-    ? async () => (key ? await fetchExa(key, query, options) : Promise.reject(new Error("exa_key_missing")))
-    : async () => await fetchTavily(key, query, timeRange, options);
+    ? async () => (key ? await fetchExa(key, query, options, fetchImpl) : Promise.reject(new Error("exa_key_missing")))
+    : async () => await fetchTavily(key, query, timeRange, options, fetchImpl);
   try {
     const result = await primary();
     attempts.push(`${name}:ok`);
@@ -325,7 +341,7 @@ export async function runWebSearchOn(
     attempts.push(`${name}:${String(error instanceof Error ? error.message : error).slice(0, 80)}`);
   }
   try {
-    const feed = await fetchBingNews(query, options.windowDays ?? null);
+    const feed = await fetchBingNews(query, options.windowDays ?? null, fetchImpl);
     attempts.push("bing_news:ok");
     return { answer: feed.answer, results: feed.results, provider: feed.provider, attempts, window_days: options.windowDays ?? null };
   } catch (error) {
@@ -334,7 +350,7 @@ export async function runWebSearchOn(
   throw new Error("Web search unavailable on every provider.");
 }
 
-export async function runTavilySearch(apiKey: string | null, query: string, timeRange: string | null = null, options: { news?: boolean; domains?: string[] | null; windowDays?: number | null } = {}, extraKeys: ExtraSearchKeys = {}, fetchImpl?: WebFetch): Promise<JsonRecord> {
+export async function runTavilySearch(apiKey: string | null, query: string, timeRange: string | null = null, options: { news?: boolean; domains?: string[] | null; windowDays?: number | null } = {}, extraKeys: ExtraSearchKeys = {}, fetchImpl: WebFetch): Promise<JsonRecord> {
   const result = await runWebSearch(apiKey, query, timeRange, options, extraKeys, fetchImpl);
   if (!result.provider) throw new Error("Web search unavailable on every provider.");
   return { answer: result.answer, results: result.results, provider: result.provider, attempts: result.attempts, window_days: options.windowDays ?? null };

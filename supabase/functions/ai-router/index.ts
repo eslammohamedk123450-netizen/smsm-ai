@@ -5200,6 +5200,7 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
               domains: null,
               windowDays: windowDaysForRange(timeRange),
             },
+            fetch,
           );
           const searchRows = Array.isArray(searchResult.results) ? searchResult.results : [];
           // A page that converts a currency into itself is not evidence about that currency. The live
