@@ -242,6 +242,15 @@ const activeAiClaims = new WeakMap<Request, { supabase: any; requestId: string; 
 // The workspace a request owns, so the serve-level catch can close the row it started. The turn's
 // own terminal writes are all on the success path; without this, an unhandled failure or a client
 // cancellation leaves a row in `retrying` with no `completed_at` and nothing to settle it.
+/**
+ * The one line a reply gains when a figure in it is not backed by a row.
+ *
+ * The guard used to replace the whole reply with a refusal, so a price answer came back as "()" and a
+ * source list: no number, no sentence, nothing to judge. A number that is not confirmed is said out
+ * loud and the words stay, because an empty reply teaches nobody anything.
+ */
+const FIGURE_UNCONFIRMED_NOTE = "الرقم ده مش متأكد منه: مصدره مش مرفق، فخده كتقدير مش كرقم نهائي.";
+
 const activeWorkspaces = new WeakMap<Request, { supabase: any; workspaceId: string }>();
 
 type ChatRole = "system" | "user" | "assistant";
@@ -5990,7 +5999,10 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
             detail: `workspace=${workspaceId ?? "none"} figures=${figureCheck.figures.join(",") || "none"} supported=${figureCheck.supported.join(",") || "none"}`,
             rawExcerpt: content,
           });
-          content = WITHHELD_TEXT;
+          // The draft keeps its words and gains one line. Replacing it with a refusal deleted the
+          // answer the person could have judged: a number that is not confirmed is said, not erased.
+          // Owner's decision, 17 Dec. The leak guard below is the only one that may erase.
+          content = withUnconfirmedFigureNote(content, FIGURE_UNCONFIRMED_NOTE);
           break;
         }
         // The reviewer below judges shape and fidelity, and the evidence block it is handed can hold
@@ -6195,7 +6207,12 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
         // and not a paragraph that talks around the missing price. Measured 16 Dec: the figure went,
         // the paragraph stayed, and the turn then closed as "I understood but did not do it" - a
         // machine sentence about a turn where we did the work and refused an unsourced number.
-        const after = linked.dropped > 0 || linked.emptied ? PRICE_NO_LINKED_SOURCE_SENTENCE : linked.text;
+        // One line says the figure is not confirmed; the reply itself is untouched. The sentence that
+        // used to replace it is kept only for a turn whose body is empty for some other reason, which
+        // is now the only case it is true of.
+        const after = linked.dropped > 0 || linked.emptied
+          ? withUnconfirmedFigureNote(linked.text, FIGURE_UNCONFIRMED_NOTE)
+          : linked.text;
         await recordAnswerGate(
           "price_figure_link",
           content,
@@ -7728,8 +7745,11 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
         figureCheck.verdict.text,
         `figure=${figureCheck.verdict.figure} rows=${figureCheck.rows} attachments=${trustedAttachments.length}`,
       );
-      content = figureCheck.verdict.text;
+      // The honest sentence is added to the reply, not swapped in for it. The body stays, because a
+      // reply that only says why it could not answer is a reply the person cannot use or correct.
+      content = withUnconfirmedFigureNote(content, figureCheck.verdict.text);
     }
+    content = stripEmptyParens(content);
     if (!content.trim()) {
       content = EMPTY_ANSWER_SENTENCE;
       recordEmptyAnswer();
@@ -8029,7 +8049,7 @@ import { distinctDates, unsourcedDates } from "./agent/single_date.ts";
 import { stripInstructionEchoes } from "../_shared/instruction_echo.ts";
 import { documentRefSentences, newestDocumentForConversation, readDocumentParts, recentStoredDocuments, storedFileTextForTurn, turnDocumentBlock } from "../_shared/document_store.ts";
 import { dropSecondClock, ensureNotTodaysClause } from "./agent/single_date.ts";
-import { ensureFiguresCarryTheirLink, figuresMustHaveRows, figuresMustHaveRowsWithAttachments, PRICE_NO_LINKED_SOURCE_SENTENCE, turnEvidenceRows } from "../_shared/price_answer.ts";
+import { ensureFiguresCarryTheirLink, figuresMustHaveRows, figuresMustHaveRowsWithAttachments, PRICE_NO_LINKED_SOURCE_SENTENCE, stripEmptyParens, turnEvidenceRows, withUnconfirmedFigureNote } from "../_shared/price_answer.ts";
 import { isToolCallRejection, noToolsBody, shouldRetryEmptyAnswer, withNoToolsInstruction } from "./agent/provider_retry.ts";
 import { boundedReviewerEvidence, boundEvidenceResult, evidenceIssues, evidenceRecord, honestyNotes, SINGLE_READ_CHAR_LIMIT } from "./agent/evidence_state.ts";
 import { parseReviewerVerdict } from "./agent/review_verdict.ts";

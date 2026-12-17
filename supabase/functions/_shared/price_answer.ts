@@ -92,10 +92,50 @@ export function ensureFiguresCarryTheirLink(
       kept.push(part);
       continue;
     }
+    // The sentence keeps its words. Deleting a price claim because its row is missing is how a reply
+    // came back as "()" with a source list under it: the number was wrong to ship, and the answer that
+    // replaced it said nothing at all. The guard's job is to say the number is not confirmed, which the
+    // caller does with one line; it is not to edit the answer down to silence.
     dropped += 1;
+    kept.push(part);
   }
   const text = kept.join("").trim();
   return { text, rewritten, dropped, emptied: text.length === 0 };
+}
+
+/**
+ * The reply keeps its words and gains one line saying the figure is not confirmed.
+ *
+ * Owner's decision, 17 Dec: a guard may not empty the body. A price answer with a figure and no row
+ * behind it came back as "()" and a source list - the number was unsafe to ship and the replacement
+ * said nothing, which teaches the reader that the system is broken rather than that the number is
+ * soft. Only the leak guard erases, because a leak is our structure reaching a stranger, not a
+ * figure someone can check and correct.
+ */
+export function withUnconfirmedFigureNote(answer: string, note: string): string {
+  const body = String(answer ?? "").trim();
+  const line = String(note ?? "").trim();
+  if (!line) return body;
+  return body.length === 0 ? line : `${body}\n\n${line}`;
+}
+
+/**
+ * Empty parentheses are a hole in a sentence, not a citation.
+ *
+ * «()» is what a link slot looks like after the link was taken out of it, and in Arabic prose it reads
+ * as a typing fault. The frame is removed and the sentence around it is left alone.
+ */
+export function stripEmptyParens(answer: string): string {
+  return String(answer ?? "")
+    .replace(/\(\s*\)/gu, "")
+    .replace(/\(\s*[،,]?\s*\)/gu, "")
+    .replace(/[ \t]{2,}/gu, " ")
+    .replace(/[ \t]+\n/gu, "\n")
+    // Only the start of the reply: a removed frame at the front leaves one space, and trimming every
+    // line would eat the indentation a list depends on.
+    .replace(/^[ \t]+/u, "")
+    // A frame taken out mid-sentence leaves a space before the full stop it sat next to.
+    .replace(/[ \t]+([.،؛:!؟?])/gu, "$1");
 }
 
 export type FigureRowVerdict = {

@@ -22,15 +22,18 @@ Deno.test("a price figure with no link on its line takes the link of the source 
   assert(result.text.includes("45,000 جنيه"), "the sentence itself is not rewritten, only given its link");
 });
 
-Deno.test("a price figure that appears in no source line loses its sentence", () => {
+Deno.test("a price figure with no source line keeps its sentence and is counted", () => {
+  // Owner's decision, 17 Dec: the guard says the number is not confirmed; it does not delete the words.
+  // The old behaviour cut the sentence, and a reply whose every sentence was a price came back empty.
   const result = ensureFiguresCarryTheirLink(
     "الآيفون 17 برو سعره 52,000 جنيه في مصر.\nوبتلاقيه في كل الفروع.",
     FIGURES,
   );
   assertEquals(result.dropped, 1);
   assertEquals(result.rewritten, 0);
-  assert(!result.text.includes("52,000"), result.text);
+  assert(result.text.includes("52,000"), result.text);
   assert(result.text.includes("وبتلاقيه في كل الفروع"), result.text);
+  assertEquals(result.emptied, false);
 });
 
 Deno.test("a sentence that already carries a link is left exactly as it is", () => {
@@ -62,12 +65,32 @@ Deno.test("Arabic-Indic digits are the same figure, not a shape the check cannot
   assert(result.text.includes("https://www.youm7.com/story/1"), result.text);
 });
 
-Deno.test("when the block offered no price at all, no price sentence survives", () => {
-  const result = ensureFiguresCarryTheirLink("سعره حوالي 52,000 جنيه في مصر.", []);
+Deno.test("with no rows at all the reply survives and the warning is added", async () => {
+  const { withUnconfirmedFigureNote } = await import("./price_answer.ts");
+  const said = "سعره حوالي 52,000 جنيه في مصر.";
+  const result = ensureFiguresCarryTheirLink(said, []);
   assertEquals(result.dropped, 1);
-  assertEquals(result.emptied, true);
-  // The caller owes the person this line instead of silence.
-  assert(PRICE_NO_LINKED_SOURCE_SENTENCE.includes("مفيش"), PRICE_NO_LINKED_SOURCE_SENTENCE);
+  assertEquals(result.emptied, false);
+  const served = withUnconfirmedFigureNote(result.text, "الرقم ده مش متأكد منه.");
+  assert(served.startsWith(said), served);
+  assert(served.includes("مش متأكد"), served);
+  // The sentence that used to replace the whole reply is no longer what the person reads.
+  assert(!served.includes(PRICE_NO_LINKED_SOURCE_SENTENCE), served);
+});
+
+Deno.test("an empty body is the only case that serves the note alone", async () => {
+  const { withUnconfirmedFigureNote } = await import("./price_answer.ts");
+  assertEquals(withUnconfirmedFigureNote("   ", "ملاحظة"), "ملاحظة");
+  assertEquals(withUnconfirmedFigureNote("جسم", ""), "جسم");
+});
+
+Deno.test("empty parentheses are removed and the sentence around them stays", async () => {
+  const { stripEmptyParens } = await import("./price_answer.ts");
+  assertEquals(stripEmptyParens("() المصادر: مثال"), "المصادر: مثال");
+  assertEquals(stripEmptyParens("السعر 53.59 جنيه ()."), "السعر 53.59 جنيه.");
+  // A real link in brackets is not an empty frame and must not be touched.
+  const withLink = "السعر 53.59 (https://www.youm7.com/story/1)";
+  assertEquals(stripEmptyParens(withLink), withLink);
 });
 
 Deno.test("the answer's own shape survives: line breaks and sentence order are kept", () => {

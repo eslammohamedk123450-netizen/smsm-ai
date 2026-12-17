@@ -145,12 +145,17 @@ Deno.test("wiring: a withheld turn always leaves a durable reason, even when the
   check(shared.includes("TURN_FAILURE_UUID.test(ctx.conversationId) ? ctx.conversationId : null"), "an untyped conversation id can still fail the whole row");
 });
 
-Deno.test("wiring: a dropped figure serves the honest sentence and does not close the turn as operational", async () => {
+Deno.test("wiring: a dropped figure keeps the reply with one warning line, and does not close the turn as operational", async () => {
   const text = await source();
   // 16 Dec: the price gate dropped the figure, the paragraph around it stayed, and the turn closed
   // as agent_operational_outcome - a machine sentence on a turn that did the work and refused an
   // unsourced number.
-  check(text.includes("linked.dropped > 0 || linked.emptied ? PRICE_NO_LINKED_SOURCE_SENTENCE : linked.text"), "a dropped figure no longer serves the honest sentence");
+  // Owner's decision, 17 Dec: the guard adds one line, it does not replace the reply. That the body
+  // actually survives is measured by running ensureFiguresCarryTheirLink in _shared/price_answer_test.ts,
+  // where the mutation that puts the deletion back turns three tests red. What this file can see is the
+  // wiring: the branch that used to serve the sentence now serves the reply with the warning added.
+  check(text.includes("withUnconfirmedFigureNote(linked.text, FIGURE_UNCONFIRMED_NOTE)"), "a dropped figure no longer serves the reply with the warning added");
+  check(text.includes("? PRICE_NO_LINKED_SOURCE_SENTENCE : linked.text") === false, "the price gate replaces the reply with the sentence again");
   check(text.includes("figureGateServedHonestSentence = true;"), "the gate does not record that it served the honest sentence");
   check(text.includes("if (noToolCompletion && !figureGateServedHonestSentence) content = NO_TOOL_WORDS;") === false, "the no-tool guard replaces the answer again with its own sentence");
   check(text.includes("agentFailureReason = agentFailureReason ?? \"no_tool_ran\""), "the turn no longer records that it needed work and no tool ran");
