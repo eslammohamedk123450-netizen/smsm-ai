@@ -541,3 +541,37 @@ export const DOCUMENT_PART_TOOL = {
 
 /** Kept so a caller that only has a question and no handle gets one clear sentence. */
 export { DOCUMENT_PART_NOT_FOUND };
+
+/**
+ * The document a turn can lean on, even when it was stored without a conversation.
+ *
+ * Measured live at 10:38 on 17 Dec: the invoice for the turn was in reference_documents with its 211
+ * characters in reference_document_parts, and the row's conversation_id was NULL. The lookup filtered
+ * on the turn's conversation, found nothing, and the price gate deleted a correct summary - the second
+ * time that same invoice was lost. So the conversation is a preference, not a filter: the turn's own
+ * document first, then the newest document this account has.
+ */
+export async function newestDocumentForTurn(
+  client: any,
+  input: { userId: string; conversationId: string | null },
+): Promise<{ id: string; name: string } | null> {
+  if (!input.userId) return null;
+  try {
+    const { data, error } = await client
+      .from("reference_documents")
+      .select("id,name,conversation_id,created_at")
+      .eq("user_id", input.userId)
+      .order("created_at", { ascending: false })
+      .limit(5);
+    if (error || !Array.isArray(data) || data.length === 0) return null;
+    const rows = data as Array<{ id?: unknown; name?: unknown; conversation_id?: unknown }>;
+    const forThisConversation = input.conversationId
+      ? rows.find((row) => row.conversation_id === input.conversationId)
+      : undefined;
+    const chosen = forThisConversation ?? rows[0];
+    if (typeof chosen.id !== "string") return null;
+    return { id: chosen.id, name: String(chosen.name ?? "ملف") };
+  } catch {
+    return null;
+  }
+}

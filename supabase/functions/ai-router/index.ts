@@ -7522,8 +7522,10 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
     let documentCount = 0;
     let documentName: string | null = null;
     const evidenceLookupStartedAt = Date.now();
-    if (/[0-9\u0660-\u0669]/.test(content) && conversationId) {
-      const chatDocument = await newestDocumentForConversation(supabase, { userId: user.id, conversationId });
+    if (/[0-9\u0660-\u0669]/.test(content)) {
+      // A document stored without a conversation is still this account's evidence; the live invoice at
+      // 10:38 on 17 Dec had conversation_id NULL and was lost for exactly that reason.
+      const chatDocument = await newestDocumentForTurn(supabase, { userId: user.id, conversationId: conversationId ?? null });
       if (chatDocument) {
         documentCount = 1;
         documentName = chatDocument.name;
@@ -7817,7 +7819,7 @@ import { staleWorkspaceCutoff, strandedFinalResult, supersededFinalResult } from
 import { answerFreshnessDate, liveFactNewestEvidence, newestSubjectFigure } from "./agent/live_retry.ts";
 import { answerGateRow } from "./answer_gate_row.ts";
 import { distinctDates } from "./agent/single_date.ts";
-import { newestDocumentForConversation, readDocumentParts } from "../_shared/document_store.ts";
+import { newestDocumentForTurn, readDocumentParts } from "../_shared/document_store.ts";
 import { dropSecondClock, ensureNotTodaysClause } from "./agent/single_date.ts";
 import { ensureFiguresCarryTheirLink, figuresMustHaveRows, figuresMustHaveRowsWithAttachments, PRICE_NO_LINKED_SOURCE_SENTENCE, turnEvidenceRows } from "../_shared/price_answer.ts";
 import { isToolCallRejection, noToolsBody, shouldRetryEmptyAnswer, withNoToolsInstruction } from "./agent/provider_retry.ts";
