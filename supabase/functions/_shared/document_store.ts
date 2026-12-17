@@ -346,11 +346,22 @@ export function documentRefLine(
  * and the date, never the content, and only for the newest file (two at most). The text itself is
  * still fetched only when the turn asks for it.
  */
+/** A stored file as the reference line sees it: its name, its date, and - deliberately - its text. */
+export type ReferenceDocument = {
+  /** The row's id, so a turn can name the file it means. Never printed by the reference line. */
+  id?: string;
+  name: string;
+  createdAt: string | null;
+  /** Carried so the rule can be tested at this function: the line never emits any of it. */
+  text?: string | null;
+};
+
 export function documentRefSentences(
-  documents: ReadonlyArray<{ name: string; createdAt: string | null }>,
+  documents: ReadonlyArray<ReferenceDocument>,
   options: { limit?: number; timeZone?: string } = {},
 ): string | null {
   const limit = Math.max(1, Math.min(2, Math.trunc(options.limit ?? 1)));
+  // Only the name and the date are read; `document.text` is never touched below.
   const shown = documents.filter((document) => String(document.name ?? "").trim().length > 0).slice(0, limit);
   if (shown.length === 0) return null;
   const day = (iso: string | null): string => {
@@ -365,8 +376,10 @@ export function documentRefSentences(
   };
   const lines = shown.map((document) => {
     const date = day(document.createdAt);
+    // «اتخزن في» and not «بتاريخ»: next to a name that says فاتورة, a bare date reads as the
+    // invoice's own date. This is the date the file was kept, and the line has to say which fact it is.
     return date
-      ? `عندك ملف «${document.name}» متخزن بتاريخ ${date}.`
+      ? `عندك ملف «${document.name}» اتخزن في ${date}.`
       : `عندك ملف «${document.name}» متخزن.`;
   });
   return lines.join("\n");
@@ -630,4 +643,36 @@ export function turnDocumentBlock(input: {
     carried.length,
   );
   return [input.refLine ?? "", envelope, input.answer ?? ""].filter((part) => part.trim().length > 0).join("\n\n");
+}
+
+/**
+ * The text of the stored file this turn is about, when the turn is about one.
+ *
+ * The owner's rule, 17 Dec: the reference line is not enough - a turn that asks about a stored file
+ * gets its text in the same turn, not on the next one and not when the model decides to ask for a part.
+ * The turn "refers to a file" when it names the file, carries its solina-doc id, or asks about a file
+ * at all; a turn about the world is left alone.
+ */
+export async function storedFileTextForTurn(
+  client: any,
+  input: { userId: string; message: string; documents: ReadonlyArray<ReferenceDocument>; maxChars?: number },
+): Promise<{ name: string; envelope: string } | null> {
+  const message = String(input.message ?? "");
+  if (!message.trim() || input.documents.length === 0) return null;
+  const named = input.documents.find((document) => {
+    const name = String(document.name ?? "").trim();
+    const stem = name.replace(/\.[^.]+$/u, "").trim();
+    if (document.id && recentDocumentId(message) === document.id) return true;
+    if (name.length >= 3 && message.includes(name)) return true;
+    return stem.length >= 3 && message.includes(stem);
+  });
+  const asksAboutAFile = named !== undefined || /(?:ملف|مستند|فاتورة|ورقة|pdf|docx?)/iu.test(message);
+  if (!asksAboutAFile) return null;
+  const target = named ?? input.documents[0];
+  if (!target.id) return null;
+  const parts = await readDocumentParts(client, { userId: input.userId, documentId: target.id });
+  const text = parts.map((part) => part.text).join("\n").trim();
+  if (!text) return null;
+  const max = typeof input.maxChars === "number" && input.maxChars > 0 ? input.maxChars : 12000;
+  return { name: target.name, envelope: documentEnvelope(target.name, text.slice(0, max), text.length) };
 }

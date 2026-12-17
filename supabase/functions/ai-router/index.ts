@@ -1763,12 +1763,22 @@ async function handleRequest(req: Request, turnClock: TurnClock = createTurnCloc
   // not told. The owner's decision, 17 Dec: one line with the name and the date, nothing of the
   // content, newest only - so «لخص الملف» on an account that holds it stops being answered with «مفيش
   // تطبيق ملفات». The text itself still comes only when the turn asks for it.
-  const storedDocumentsBlock = await recentStoredDocuments(supabase, { userId: user.id, limit: 2 })
-    .then((documents) => documentRefSentences(documents))
-    .catch(() => null);
+  const storedDocuments = await recentStoredDocuments(supabase, { userId: user.id, limit: 2 }).catch(() => []);
+  const storedDocumentsBlock = documentRefSentences(storedDocuments);
+  // The reference is not enough: a turn that asks about a stored file gets its text in the same turn.
+  // Measured on v523: the reply named the file and still said «محتواه مش شغال عندي دلوقتي» because the
+  // parts were never fetched. The text rides with the same envelope the channel uses, cut and stated.
+  const storedFileText = await storedFileTextForTurn(supabase, {
+    userId: user.id,
+    message: messages.findLast((message) => message.role === "user")?.content ?? "",
+    documents: storedDocuments,
+  }).catch(() => null);
+  const storedFileBlock = storedFileText
+    ? `${storedFileText.envelope}\n\nلو حد سأل عن قدرتك: إنت بتقرا الملفات اللي بتوصل في اللفة، والملف ده متخزن على حسابه ومقروء عندك دلوقتي. مفيش نفي عام إنك مش بتقرا ملفات.`
+    : null;
   let systemPrompt = prunedPrompt
-    ? buildPrunedSystemPrompt([referenceBlock, documentBlock, storedDocumentsBlock])
-    : [identityContext.systemPrompt, personaPromptBlock, referenceBlock, storedDocumentsBlock, documentBlock].filter(Boolean).join("\n\n");
+    ? buildPrunedSystemPrompt([referenceBlock, documentBlock, storedDocumentsBlock, storedFileBlock])
+    : [identityContext.systemPrompt, personaPromptBlock, referenceBlock, storedDocumentsBlock, storedFileBlock, documentBlock].filter(Boolean).join("\n\n");
   // A message he asked for is the answer, on every door and in both modes: the draft instruction is
   // part of the prompt rather than a rule in the persona layer, because it is about the shape of the
   // deliverable and not about who she is.
@@ -7891,7 +7901,7 @@ import { answerFreshnessDate, liveFactNewestEvidence, newestSubjectFigure } from
 import { answerGateRow } from "./answer_gate_row.ts";
 import { distinctDates } from "./agent/single_date.ts";
 import { stripInstructionEchoes } from "../_shared/instruction_echo.ts";
-import { documentRefSentences, newestDocumentForConversation, readDocumentParts, recentStoredDocuments, turnDocumentBlock } from "../_shared/document_store.ts";
+import { documentRefSentences, newestDocumentForConversation, readDocumentParts, recentStoredDocuments, storedFileTextForTurn, turnDocumentBlock } from "../_shared/document_store.ts";
 import { dropSecondClock, ensureNotTodaysClause } from "./agent/single_date.ts";
 import { ensureFiguresCarryTheirLink, figuresMustHaveRows, figuresMustHaveRowsWithAttachments, PRICE_NO_LINKED_SOURCE_SENTENCE, turnEvidenceRows } from "../_shared/price_answer.ts";
 import { isToolCallRejection, noToolsBody, shouldRetryEmptyAnswer, withNoToolsInstruction } from "./agent/provider_retry.ts";
