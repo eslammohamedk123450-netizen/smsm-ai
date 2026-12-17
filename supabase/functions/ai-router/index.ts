@@ -1865,13 +1865,49 @@ async function handleRequest(req: Request, turnClock: TurnClock = createTurnCloc
     try {
       // The row says the gate fired, why, and how much text it saw. It never carries the text: a gate
       // that refused to serve a credential must not store it instead. See answer_gate_row.ts.
+      const row = await answerGateRow(gate, before, after, reason, billingTaskId ?? null);
+      // The row used to say how much text a gate saw and never what it was, so a reply that came out
+      // cut could not be traced to the gate that cut it. The owner asked for the text at each stage
+      // (17 Dec). A guard that withheld a leak still stores none of it: the withheld gates keep their
+      // shape and their digest only.
+      const withholdText = gate === "content_guard" || gate === "figure_guard";
+      const traced = withholdText ? row.args : JSON.stringify({
+        ...(typeof row.args === "string" ? JSON.parse(row.args) : row.args ?? {}),
+        before_head: before.slice(0, 240),
+        after_head: after.slice(0, 240),
+      });
       await supabase.from("tool_execution_logs").insert({
-        ...await answerGateRow(gate, before, after, reason, billingTaskId ?? null),
+        ...row,
+        args: traced,
         user_id: user.id,
         created_at: new Date().toISOString(),
       });
     } catch (error) {
       console.error("Could not record answer gate:", gate, error instanceof Error ? error.message : error);
+    }
+  };
+  // One row per stage where the answer changed without a gate row: the text on both sides, so a reply
+  // that reaches the person starting mid-sentence can be traced to the step that cut it. Written only
+  // when the text actually changed.
+  const recordAnswerStage = async (stage: string, before: string, after: string) => {
+    if (before === after) return;
+    try {
+      await supabase.from("tool_execution_logs").insert({
+        tool_name: `answer_stage:${stage}`,
+        args: JSON.stringify({
+          request_id: billingTaskId ?? null,
+          before_chars: before.length,
+          after_chars: after.length,
+          before_head: before.slice(0, 240),
+          after_head: after.slice(0, 240),
+        }),
+        result: JSON.stringify({ changed: true }),
+        status: "applied",
+        user_id: user.id,
+        created_at: new Date().toISOString(),
+      });
+    } catch (error) {
+      console.error("Could not record answer stage:", stage, error instanceof Error ? error.message : error);
     }
   };
   const startedAt = Date.now();
@@ -7377,7 +7413,9 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
     // The words may claim a file only when one was produced this turn. No route builds a file from
     // the reply's own text any more: a document is built by the model calling document.word or
     // document.pdf, and that file arrives here in the turn's own results.
+    const rawModelText = rawContent;
     let content = guardFileClaims(rawContent, [], latestUserMessage).text;
+    await recordAnswerStage("file_claims", rawModelText, content);
     // A canned refusal is not an answer. It is settled before it is stored, billed or shown, so the
     // model's own sentence never becomes the reply.
     const refusal = await guardRefusalTurn({
@@ -7577,6 +7615,8 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
     }
     const plainWork = basicChatOnly ? readWorkBlock(content) : null;
     if (plainWork) content = plainWork.text;
+    // The whole chain, before it becomes the reply: the model's text and the text that is stored.
+    await recordAnswerStage("final_vs_model", rawModelText, content);
     const messageId = await persistAssistant(supabase, conversationId, user.id, billingTaskId, winner, content);
     await persistLearning(winner, content);
     await recordAttempt(winner, "success", Date.now() - winner.startedAtMs);
