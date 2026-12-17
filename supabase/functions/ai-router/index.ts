@@ -6024,6 +6024,29 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
               continue;
             }
             reviewVerdict = parsed.verdict;
+            // Every verdict leaves a row, not only a rejection. Until now an approval wrote nothing,
+            // so "no reviewer row" meant either "the reviewer never ran" or "it ran and approved" -
+            // two very different facts that the data could not tell apart (measured 17 Dec: the last
+            // reviewer row was 13:44, and nothing after it either way). A guard that decides has to
+            // leave a trace of the decision, or every measurement after it is blind.
+            try {
+              await supabase.from("tool_execution_logs").insert({
+                tool_name: "answer_stage:reviewer_verdict",
+                args: JSON.stringify({
+                  request_id: billingTaskId ?? null,
+                  model: ready.model.model_identifier,
+                  verdict: parsed.verdict,
+                  feedback_chars: reviewFeedback.length,
+                }),
+                result: JSON.stringify({ verdict: parsed.verdict }),
+                status: "recorded",
+                latency_ms: Date.now() - ready.startedAtMs,
+                user_id: user.id,
+                created_at: new Date().toISOString(),
+              });
+            } catch (error) {
+              console.error("Could not record reviewer verdict:", error instanceof Error ? error.message : error);
+            }
             reviewFeedback = parsed.feedback ? safeOperationalSummary(parsed.feedback, 500) : "";
             // The rewrite gets the reviewer's sentence as it was written. The stored copy is cut for
             // the log; cutting the copy the writer reads is what turned "the rate is 54.05, not 1"
