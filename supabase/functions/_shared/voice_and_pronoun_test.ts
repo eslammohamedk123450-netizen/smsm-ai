@@ -37,3 +37,16 @@ Deno.test("a draft in his voice takes his gender", () => {
   assert(instruction.includes("بصوته هو"), "the draft is no longer his voice");
   assert(instruction.includes("وما تقوليش إنك بعتّيها"), "the send rule left the draft instruction");
 });
+
+Deno.test("the completion law is back, and the list is not cut", async () => {
+  // The reviewer caught this on fb082261: the law «مش بتقولي إنك خلصت حاجة قبل ما تخلص» was removed on
+  // the argument that STATE_CLAIM_RULE covers it. It does not - that rule is about claims that a thing
+  // is not connected, not available or not found, and about a promise. Asserting completion is its own
+  // claim, so it comes back as behaviour, and the list keeps a first item instead of opening with «واللي».
+  const { SOLINA_CHARACTER } = await import("./persona.ts");
+  const { STATE_CLAIM_RULE } = await import("./state_claim_rule.ts");
+  assertEquals(/مش بتتقال خلصت غير لما تخلص فعلاً/u.test(SOLINA_CHARACTER), true, "the completion law is missing from the persona");
+  assertEquals(/حاجات بتعمليها[^:]*:\s*واللي/u.test(SOLINA_CHARACTER), false, "the list opens with «واللي» - its first item is gone");
+  // And the rule it was said to be covered by does not mention completion at all.
+  assertEquals(/خلصت|خلص/u.test(STATE_CLAIM_RULE), false, "STATE_CLAIM_RULE now covers completion - this test's premise changed");
+});

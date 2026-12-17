@@ -727,7 +727,11 @@ Deno.test("the persona stays inside its measured size, and a growth fails with t
   // Moved on 16 Dec from 2607 to 2606: the address rule gained the formal-address prohibition
   // («يا فندم»، «حضراتك»، «سيدي»، «تحت أمرك» - he asked for a friend, not an assistant) and lost the
   // clause that restated what the shared ADDRESS_RULE already says.
-  const limit = 2606;
+  // Moved on 17 Dec from 2606 to 2617: the completion law came back after the reviewer showed that
+  // STATE_CLAIM_RULE does not cover it, and it restored the first item of the three-item list. The
+  // growth is the law itself; the words around it were compressed by the same amount they could be
+  // without breaking a phrase another test pins. Deliberate, in a commit that says why.
+  const limit = 2617;
   assert(
     chars <= limit,
     `the persona grew to ${chars} characters, over its ${limit} limit. Every message pays for it: compress, do not add.`,
