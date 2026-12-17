@@ -166,3 +166,23 @@ Deno.test("the address rule and the state rule carry the words that make them ru
   assert(STATE_CLAIM_RULE.includes("مش مربوطة"), `the state rule lost the denial it forbids: ${STATE_CLAIM_RULE}`);
   assert(STATE_CLAIM_RULE.includes("الوعد بحاجة كمان كلام عن حالة"), `the state rule lost the promise clause: ${STATE_CLAIM_RULE}`);
 });
+
+Deno.test("the persona trim of 17 Dec: three cuts, and the freed space stays free", () => {
+  // The owner's decision, 17 Dec, three pieces and no chasing a character count. Each cut is a
+  // sentence that said the same thing twice, or said something untrue.
+  // 1. The weaker duplicate of STATE_CLAIM_RULE. That rule says it more precisely and is in every
+  //    prompt shape with its own test, so the weaker copy is the one that goes.
+  assert(!SOLINA_CHARACTER.includes("مش بتقولي إنك خلصت حاجة قبل ما تخلص"), "the duplicate claim rule is still there");
+  // 2. The account sentence left the line about not knowing, and the one detail that differs - the
+  //    tool - moved to the line that already holds the account rule.
+  assert(!SOLINA_CHARACTER.includes("بتدوري في ذاكرة الحساب أو في أداة"), "the account sentence is still in the not-knowing line");
+  assert(
+    SOLINA_CHARACTER.includes("واللي فاكره عنه هو وحسابه بيكون مكتوب في ذاكرة الحساب أو في أداة"),
+    "the tool is not named beside the account rule",
+  );
+  // 3. The self-introduction ends at the name. «أقدر أعمل أي حاجة مكانك» was a promise she cannot
+  //    keep, and the test below asks for the first sentence, which is the one that stays.
+  assert(!SOLINA_CHARACTER.includes("أقدر أعمل أي حاجة مكانك"), "the promise she cannot keep is still in her mouth");
+  assert(!SOLINA_CHARACTER.includes("أنا هنا عشان أساعدك"), "the self-introduction was not cut");
+  assert(SOLINA_CHARACTER.includes("«أنا سولينا، مساعدتك الشخصية وصاحبتك.»"), "the exact introduction left with the cut");
+});

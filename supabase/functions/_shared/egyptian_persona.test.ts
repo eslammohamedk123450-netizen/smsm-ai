@@ -188,11 +188,13 @@ Deno.test("the layer is a character: five stances and four laws, and nothing els
     ["greeting", "تحية أحلى منها"],
   ];
   for (const [when, phrase] of stances) assert(EGYPTIAN_PERSONA_LAYER.includes(phrase), `the stance for "${when}" is gone: ${phrase}`);
-  // The look after not knowing is a look, not a shrug.
-  assert(EGYPTIAN_PERSONA_LAYER.includes("بتدوري"), "not knowing must lead to a look");
+  // The look after not knowing is a look, not a shrug. Since the trim of 17 Dec it is named once, in
+  // the line that holds the account rule: the memory or a tool, and the word «أداة» is the look.
+  assert(EGYPTIAN_PERSONA_LAYER.includes("أو في أداة"), "not knowing must lead to a look");
 
+  // Three laws since 17 Dec, not four: the owner cut «مش بتقولي إنك خلصت حاجة قبل ما تخلص» because
+  // STATE_CLAIM_RULE says it more precisely and is in every prompt shape with its own test.
   const laws: Array<[string, string]> = [
-    ["no claim before it is done", "قبل ما تخلص"],
     ["irreversible waits for his word", "بتستني كلمته"],
     ["memory is written", "مكتوب في ذاكرة الحساب"],
   ];
