@@ -74,6 +74,15 @@ jobs:
           git checkout --detach "${{ steps.release.outputs.target }}"
           echo "Building $(git rev-parse HEAD) $(git log -1 --format=%s)"
 
+      # gate.sh runs deno, and a runner has no deno until this step puts one there. This step used to
+      # sit above the three inline test steps; when they were replaced by the gate it was deleted with
+      # them, and the first publish through the new workflow died on "gate: deno not found" before a
+      # single check ran. A step the gate needs is part of the gate.
+      - name: Set up Deno
+        uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+
       # One gate, not a second copy of it. The six steps that used to sit here inline ran 6 of the 8
       # in scripts/gate.sh, and the two they left out were the two that would have caught tonight's
       # incidents: "the change contains the live tip" and "every rollback file is a closed statement".
