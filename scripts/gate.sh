@@ -179,31 +179,40 @@ step "the gate file survives an independent read" "$deno_bin" test -A --node-mod
 # serial for 3110 passed, 0 failed, 1 ignored, identical counts both ways.
 step "every test under supabase/functions" "$deno_bin" test -A --parallel --node-modules-dir=auto supabase/functions/
 
-# 9. Every migration the database records has a file in the tree. A rollback restores code, not the
+# 9. Every migration the snapshot records has a file in the tree. A rollback restores code, not the
 # database: on 17 Dec the v518 rollback took 20261217120000_work_log_is_the_founders out of the tree
-# while the database kept it, so a rebuild from the repo would have recreated the leak it fixed. The
-# comparison lives in scripts/check-migration-tree.sh (the deploy lane's file). This step adds the
-# baseline: the versions already known to be recorded without a file are counted and printed, and only
-# a version missing beyond them is red. Without that, a guard against history stops every publish
-# until the history is repaired, which is how a guard gets skipped. An unreadable query is red, never
-# green: exit 2 from that script means it could not see the database, and "I could not look" is not
-# "nothing is missing".
+# while the database kept it, so a rebuild from the repo would have recreated the leak it fixed.
+#
+# This reads a committed snapshot (scripts/schema-migrations.txt), not the database: a step that needs
+# a token stops every publish the moment the token is missing or wrong, and the guard that cannot run
+# is the guard that gets deleted. The snapshot is refreshed in the same release that applies a
+# migration, so it is part of the work, like a changelog. Refresh it with a token, once, by hand:
+#   curl -sS -X POST "https://api.supabase.com/v1/projects/$REF/database/query" \
+#     -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+#     -d '{"query":"SELECT version FROM supabase_migrations.schema_migrations ORDER BY version"}' \
+#     | grep -o '"version":"[0-9A-Za-z_]*"' | cut -d'"' -f4 | sort -u > scripts/schema-migrations.txt
+#
+# scripts/migration-tree-baseline.txt carries the versions already known to be recorded without a
+# file. They are counted and printed, not failed: a guard against history stops every publish until
+# the history is repaired, which is how a guard gets skipped. Only a version missing beyond them is
+# red. An absent or empty snapshot is red, never green: "I could not see the list" is not "nothing is
+# missing", and that is the in=0/out=0 lesson in one line.
 migration_tree() {
-  local out rc line version new=0 known=0 baseline="scripts/migration-tree-baseline.txt"
-  out="$(bash scripts/check-migration-tree.sh 2>&1)"; rc=$?
-  printf '%s\n' "$out" | tail -20
-  case "$rc" in
-    0) return 0;;
-    2) echo "  the database could not be read: red, not green"; return 1;;
-    1) ;;
-    *) echo "  check-migration-tree.sh exited $rc"; return 1;;
-  esac
+  local snapshot="scripts/schema-migrations.txt" baseline="scripts/migration-tree-baseline.txt"
+  local recorded tree_versions missing line version new=0 known=0
+  if [ ! -s "$snapshot" ]; then
+    echo "  no $snapshot on this tree (or it is empty): red, not green - the recorded versions are not in this commit"
+    return 1
+  fi
+  recorded="$(sed -n 's/^[[:space:]]*\([0-9]\{14\}\).*/\1/p' "$snapshot" | sort -u)"
+  tree_versions="$(ls supabase/migrations/*.sql 2>/dev/null | sed 's#.*/##' | sed -n 's/^\([0-9]\{14\}\).*/\1/p' | sort -u)"
+  printf 'recorded in the snapshot: %s   migration files in the tree: %s\n' \
+    "$(printf '%s\n' "$recorded" | grep -c .)" "$(printf '%s\n' "$tree_versions" | grep -c .)"
+  missing="$(comm -23 <(printf '%s\n' "$recorded" | sed '/^$/d') <(printf '%s\n' "$tree_versions" | sed '/^$/d'))"
   [ -f "$baseline" ] || echo "  no $baseline on this tree: every recorded-without-file counts as new"
   while IFS= read -r line; do
-    case "$line" in
-      *"MISSING "*) version="${line##*MISSING }";;
-      *) continue;;
-    esac
+    [ -n "$line" ] || continue
+    version="$line"
     if [ -f "$baseline" ] && grep -qxF "$version" "$baseline"; then
       known=$((known + 1))
     else
@@ -211,7 +220,7 @@ migration_tree() {
       echo "  NEW MISSING $version"
     fi
   done <<EOF
-$out
+$missing
 EOF
   if [ "$new" -gt 0 ]; then
     echo "migration tree: $new new, $known already known - red"
@@ -220,12 +229,13 @@ EOF
   echo "baseline: $known known, new: 0"
   # The step function prints a command's output only when it fails, and a green that does not show
   # its baseline is a word. This is printed after the step, on the way out.
-  printf 'baseline: %s known, new: 0\n' "$known" > "$migration_summary"
+  printf 'baseline: %s known, new: 0 (snapshot: %s recorded, tree: %s files)\n' \
+    "$known" "$(printf '%s\n' "$recorded" | grep -c .)" "$(printf '%s\n' "$tree_versions" | grep -c .)" > "$migration_summary"
 }
 migration_summary="$(mktemp)"
-step "every migration the database records has a file in the tree" migration_tree
+step "every migration the snapshot records has a file in the tree" migration_tree
 printf '   %s\n' "$(cat "$migration_summary" 2>/dev/null)"
-rm -f "$migration_summary"
+
 
 printf '\n== gate PASSED: all %s steps green on %s\n' "$steps_run" "$(git rev-parse --short "$sha")"
 printf '== the steps, in order:\n'
