@@ -1595,10 +1595,18 @@ async function handleRequest(req: Request, turnClock: TurnClock = createTurnCloc
   // would downgrade every brain worker to prose.
   // A handed-off work turn is the one thing that runs the agent path while plain chat is on: it is not
   // a plain turn, it is the work the plain turn could not do.
-  const executionMode: ExecutionMode = chatWorkCall ? "agent" : plainChat && !internalBrainCall ? "chat" : resolveRequestExecutionMode({
-    requestedMode: body.execution_mode === "chat" || body.execution_mode === "agent" || body.execution_mode === "auto"
-      ? body.execution_mode
-      : undefined,
+  // A caller who says "auto" is asking the router to decide, and plain chat is a decision: it takes the
+  // turn away from the tool loop before the router has read the request at all. On 17 Dec every door turn
+  // said auto and was answered on chat, so the model never saw a tool - not because it declined one, but
+  // because none was on its surface. The fast path stays for a caller who asks for chat; it no longer
+  // overrides an explicit auto.
+  const requestedExecutionMode = body.execution_mode === "chat" || body.execution_mode === "agent" || body.execution_mode === "auto"
+    ? body.execution_mode
+    : undefined;
+  const executionMode: ExecutionMode = chatWorkCall ? "agent"
+    : plainChat && !internalBrainCall && requestedExecutionMode !== "auto" ? "chat"
+    : resolveRequestExecutionMode({
+    requestedMode: requestedExecutionMode,
     intent: mind.intent,
     hasConnectorRequest: Boolean(detectedConnectorRequest || detectedCalendarRequest || detectedMultiReadToolkits),
     hasAttachments: trustedAttachments.length > 0,
