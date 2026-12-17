@@ -444,3 +444,13 @@ Deno.test("a turn with no work in it is answered exactly as before", async () =>
   assertEquals(result.nudges, 0);
   assertEquals(result.workGuard, undefined);
 });
+
+Deno.test("the flag cache is per fetch, so one stub cannot answer for the next", async () => {
+  // It was one slot for the module, and that is what made three tests fail on a row in
+  // `suly_direct_loop` instead of on the code. Two stubs, two answers, no reset in between.
+  resetLoopFlagCache();
+  const on = await directLoopEnabledForUserFromStore(PROOF, flagRow({ enabled: true, users: [PROOF] }), noEnv);
+  const off = await directLoopEnabledForUserFromStore(PROOF, flagRow({ enabled: false }), noEnv);
+  assertEquals(on, true, "the first read did not see its own stub");
+  assertEquals(off, false, "the second read saw the first stub's answer: the cache is shared again");
+});

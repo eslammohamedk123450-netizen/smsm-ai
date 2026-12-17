@@ -64,6 +64,16 @@ import {
  * against his five messages. Do not edit it here: it is his text, and a change belongs
  * with him, not with a deploy.
  */
+/**
+ * One reference, not a new wrapper per call.
+ *
+ * The loop-flag cache is keyed by the fetch a read goes through, so that a test stub and production
+ * cannot see each other's answer. A fresh arrow per call would key a fresh entry per turn and the
+ * cache would do nothing: production pays one table read per message. `deps.fetchImpl` is passed by
+ * the entry point in production; this is the fallback, and it is the same object every time.
+ */
+const LIVE_FETCH = (url: string, init?: RequestInit) => fetch(url, init);
+
 export const MINIMAL_CHAT_PERSONA = `${SOLINA_CHARACTER}
 
 ${STATE_CLAIM_RULE}\n\n${INTERNALS_RULE}\n\n${RECORD_RECITE_RULE}\n\n${ADDRESS_RULE}`;
@@ -1081,7 +1091,7 @@ export async function askMinimalChat(
   const rest: RestContext = {
     base: deps.config.supabaseUrl,
     service: deps.config.serviceRoleKey,
-    fetchImpl: deps.fetchImpl ?? ((url: string, init?: RequestInit) => fetch(url, init)),
+    fetchImpl: deps.fetchImpl ?? LIVE_FETCH,
   };
   const startedAt = Date.now();
   const row = await beginTurnRow(rest, input);

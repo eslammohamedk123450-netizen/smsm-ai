@@ -125,18 +125,31 @@ export interface LoopFlag {
  * database read, and it means a deploy that cannot reach the table falls back to the behaviour the
  * function was shipped with rather than guessing.
  */
-let loopFlagCache: Promise<LoopFlag | null> | null = null;
+// Keyed by the fetch the read goes through, not one slot for the module.
+//
+// It was one slot, and that is what made the gate depend on a live table: `minimal_chat_test.ts` calls
+// the chat turn without resetting it, the first read fell through to the real `fetch`, and every test
+// after it in the same module read the same row out of the database. Three tests failed on a value in
+// `suly_direct_loop` rather than on the code, and passed on a machine without the network. A cache is
+// per client, and the client is the fetch: production passes one for the life of the instance, a test
+// passes its own stub, and neither can see the other's answer.
+let loopFlagCache = new WeakMap<object, Promise<LoopFlag | null>>();
 
 export function resetLoopFlagCache(): void {
-  loopFlagCache = null;
+  loopFlagCache = new WeakMap<object, Promise<LoopFlag | null>>();
 }
+
+const NO_FETCH = "loadLoopFlag needs an injected fetchImpl: the loop flag must never be read over the live network";
 
 export async function loadLoopFlag(options: {
   supabaseUrl: string;
   serviceRoleKey: string;
   fetchImpl?: (url: string, init?: RequestInit) => Promise<Response>;
 }): Promise<LoopFlag | null> {
-  const fetchImpl = options.fetchImpl ?? ((url: string, init?: RequestInit) => fetch(url, init));
+  // Checked before the try, not inside it: the catch below turns a failed read into "off", so a
+  // missing fetch would have become a silent null and the loop would have looked disabled in tests.
+  const fetchImpl = options.fetchImpl;
+  if (typeof fetchImpl !== "function") throw new Error(NO_FETCH);
   try {
     const response = await fetchImpl(
       `${options.supabaseUrl}/rest/v1/suly_direct_loop?select=enabled,users&limit=1`,
@@ -175,8 +188,14 @@ export async function directLoopEnabledForUserFromStore(
 ): Promise<boolean> {
   const fromEnv = String(env("S0LY_DIRECT_LOOP") ?? "").trim();
   if (fromEnv.length > 0) return directLoopEnabledForUser(userId, env);
-  if (!loopFlagCache) loopFlagCache = loadLoopFlag(options);
-  const flag = await loopFlagCache;
+  const fetchImpl = options.fetchImpl;
+  if (typeof fetchImpl !== "function") throw new Error(NO_FETCH);
+  let pending = loopFlagCache.get(fetchImpl);
+  if (!pending) {
+    pending = loadLoopFlag({ ...options, fetchImpl });
+    loopFlagCache.set(fetchImpl, pending);
+  }
+  const flag = await pending;
   if (!flag || !flag.enabled) return false;
   if (flag.users.length === 0) return true;
   const id = String(userId ?? "").trim();
