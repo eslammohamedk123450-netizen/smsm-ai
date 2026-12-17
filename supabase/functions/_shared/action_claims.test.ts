@@ -182,6 +182,10 @@ Deno.test("a reminder promise needs a row, or it is not made", () => {
   // What he reads instead does not promise anything, so the next turn cannot be read as one either.
   assertEquals(findReminderPromise(NO_REMINDER_ROW_SENTENCE), null);
   assert(!NO_REMINDER_ROW_SENTENCE.includes("هفكرك"), NO_REMINDER_ROW_SENTENCE);
+  // The owner's words, 17 Dec: no promise in a different dress, and no masculine form for a woman
+  // talking about herself. «مقدرتش» carries no gender; «مش قادر» does, and it was the first version.
+  assert(!NO_REMINDER_ROW_SENTENCE.includes("أظبطه"), "the sentence promises again in another dress");
+  assert(!/(?:^|[\s،.:؛!؟])قادر(?!ة)/u.test(NO_REMINDER_ROW_SENTENCE), "the sentence is a man talking about himself");
 
   // With the row behind it, the same sentence stands.
   assertEquals(stripUnbackedReminderPromise(promised, true).text, promised);

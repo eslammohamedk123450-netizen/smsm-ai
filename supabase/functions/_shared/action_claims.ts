@@ -297,9 +297,15 @@ export function findReminderPromise(text: string): string | null {
   return null;
 }
 
-/** What the person reads when no reminder was written: the truth, and the way back to it. */
+/**
+ * What the person reads when no reminder was written: the truth, and the way back to it.
+ *
+ * The owner's words, 17 Dec. «مقدرتش» does not carry a gender, where «مش قادر» is a man talking about
+ * himself and she is not one; and «ابعتلي تاني» is an invitation, not a promise in a different dress -
+ * «وأنا أظبطه معاك» was a promise, which is the thing this guard exists to stop.
+ */
 export const NO_REMINDER_ROW_SENTENCE =
-  "مش قادر أظبطلك تذكير دلوقتي. ابعتلي تاني بعد شوية وأنا أظبطه معاك.";
+  "معلش، مقدرتش أظبط التذكير دلوقتي. ابعتلي تاني بعد شوية.";
 
 /**
  * The reply with an unbacked reminder promise taken out.
