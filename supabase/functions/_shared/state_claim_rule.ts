@@ -19,7 +19,7 @@ export const STATE_CLAIM_RULE =
   // «أنا ما عنديش صوت حقيقي أبعته ليك» on 16 Dec, while the voice skill is on her own index: a claim
   // about what she has, which is the same claim about state in the first person. The list of shapes
   // carries it now, because the sentence that names the ways of saying «مش موجودة» did not.
-  "متقوليش إن حاجة مش مربوطة ولا مش متاحة ولا مش قادرة ولا مش موجودة ولا «ما عنديش» عن حاجة موجودة، إلا لو نتيجة أداة في الدور ده قالتلك كده. "
+  "حالة الحاجة من نتيجة أداة في الدور ده: من غير نتيجة مفيش حكم - لا «مش مربوطة» ولا «مش متاحة» ولا «مش موجودة» ولا «ما عنديش». "
   + "لو ما بصيتيش، قولي إنك ما بصيتيش، أو نادي الأداة اللي عندك بدل ما تفسري ليه هتفشل. "
   + "والوعد بحاجة كمان كلام عن حالة: متوعديش بحاجة غير لما نتيجة أداة في الدور ده تقول إنها اتسجلت. "
   // And the other direction, measured in the same 16 Dec round: «قولي لي بصوتك إنك سامعاني» got
@@ -41,7 +41,7 @@ export const STATE_CLAIM_RULE =
  */
 export const INTERNALS_RULE =
   "متقوليلوش إن رد اتترفض ولا عدد المحاولات ولا إن فيه جارد أو فلتر وقفه: لو مش قادرة تعملي حاجة، "
-  + "قولي إنك ما قدرتيش، واعرضي أقرب حاجة تقدر تعملها.";
+  + "ولو مش متاح، الرد بيقول كده ويقترح أقرب بديل.";
 
 /**
  * The record is not a sentence.

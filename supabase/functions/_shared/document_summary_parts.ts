@@ -26,6 +26,7 @@
 // sentence for a file that could not be opened, and the coverage line that says what was read.
 
 import { NO_DOCUMENT_SENTENCE } from "./document_summary_job.ts";
+import { stripCopiedInstruction } from "./instruction_copy.ts";
 
 /** Twenty units is the smallest worth a model call. */
 export const MIN_UNITS_PER_PART = 20;
@@ -143,7 +144,7 @@ export interface UnitSource {
   read(from: number, to: number): Promise<{ text: string } | null>;
 }
 
-const PART_SYSTEM = `انت بتلخص كتابًا عربيًا جزءًا جزءًا، وبترد على صاحبه. هيوصلك جزء من الكتاب بمكانه في الملف. اكتب ملخص الجزء ده: أهم اللي فيه، في حدود ٢٠٠ كلمة، بجمل قصيرة، من غير مقدمات ولا كلام عن نفسك. اكتب بالعامية المصرية زي ما بتتكلمي معاه، مش بالفصحى. الملخص بيتكلم عن الكتاب مش عن رأيك فيه، والملف وصل واتقرا فمفيش سبب تقول فيه إنك مش قادرة تفتحه.`;
+const PART_SYSTEM = `انت بتلخص كتابًا عربيًا جزءًا جزءًا، وبترد على صاحبه. هيوصلك جزء من الكتاب بمكانه في الملف. اكتب ملخص الجزء ده: أهم اللي فيه، في حدود ٢٠٠ كلمة، بجمل قصيرة، من غير مقدمات ولا كلام عن نفسك. اكتب بالعامية المصرية زي ما بتتكلمي معاه، مش بالفصحى. الملخص بيتكلم عن الكتاب مش عن رأيك فيه: الملف عندك ومتاح ليك، ومتقوليش عكسه.`;
 
 const MERGE_SYSTEM = `هيوصلك ملخصات أجزاء كتاب واحد بالترتيب، وكل ملخص جنبه مكانه في الملف. اكتب منهم ملخص واحد: أهم اللي في الكتاب، في حدود ٤٠٠ كلمة، بجمل قصيرة، بترتيب الكتاب نفسه، من غير مقدمات ولا كلام عن نفسك، ومن غير ما تذكر إن فيه أجزاء أو أرقام صفحات. اكتب بالعامية المصرية زي ما بتتكلمي معاه. ولو حاجة مش موجودة في الملخصات متقوليش إنك قريتها.`;
 
@@ -383,7 +384,12 @@ export async function mergePartSummaries(
           ],
           { maxTokens: options.maxTokens ?? MERGE_MAX_TOKENS },
         );
-        next.push(answer.trim() || group.join("\n\n"));
+        // A tier answer that repeats the instruction it was given is not a summary of the book.
+        const cleaned = stripCopiedInstruction(answer.trim(), [MERGE_SYSTEM]);
+        if (cleaned.copied.length > 0) {
+          console.warn(JSON.stringify({ fn: "document_summary", event: "instruction_copied", where: "merge", lines: cleaned.copied.length }));
+        }
+        next.push(cleaned.text || group.join("\n\n"));
       } catch {
         // A tier that did not answer keeps its parts, in order: the book is never lost to one call.
         next.push(group.join("\n\n"));
@@ -762,7 +768,13 @@ async function readOnePart(
       log({ event: "part_failed", part: part.partIndex, attempt: attempt + 1, kind, reason });
       return;
     }
-    const summary = answer.trim().slice(0, PART_SUMMARY_CHARS);
+    // The measured leak: the reply ended with the rule itself («متقوليش إنك مش قادرة ... واعرضي ...»).
+    // A line of it that appears verbatim in the prompt is the prompt, not the book.
+    const cleaned = stripCopiedInstruction(answer.trim(), [PART_SYSTEM]);
+    if (cleaned.copied.length > 0) {
+      console.warn(JSON.stringify({ fn: "document_summary", event: "instruction_copied", where: "part", lines: cleaned.copied.length }));
+    }
+    const summary = cleaned.text.slice(0, PART_SUMMARY_CHARS);
     await finishPart(deps.client, {
       partId: part.id,
       workerId: deps.workerId,
