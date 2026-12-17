@@ -1595,16 +1595,17 @@ async function handleRequest(req: Request, turnClock: TurnClock = createTurnCloc
   // would downgrade every brain worker to prose.
   // A handed-off work turn is the one thing that runs the agent path while plain chat is on: it is not
   // a plain turn, it is the work the plain turn could not do.
-  // A caller who says "auto" is asking the router to decide, and plain chat is a decision: it takes the
-  // turn away from the tool loop before the router has read the request at all. On 17 Dec every door turn
-  // said auto and was answered on chat, so the model never saw a tool - not because it declined one, but
-  // because none was on its surface. The fast path stays for a caller who asks for chat; it no longer
-  // overrides an explicit auto.
+  // A caller who says "auto" is asking the router to decide, and so is a caller who says nothing at all:
+  // plain chat is a decision, and it was taking the turn away from the tool loop before the router had
+  // read the request. On 17 Dec the door sent no execution_mode at all, every turn was answered on chat,
+  // and the model never saw a tool - not because it declined one, but because none was on its surface.
+  // The fast path now serves only a caller who asks for chat, which is what a surface wanting a quick
+  // reply sends. Absence is treated like auto: the router decides.
   const requestedExecutionMode = body.execution_mode === "chat" || body.execution_mode === "agent" || body.execution_mode === "auto"
     ? body.execution_mode
     : undefined;
   const executionMode: ExecutionMode = chatWorkCall ? "agent"
-    : plainChat && !internalBrainCall && requestedExecutionMode !== "auto" ? "chat"
+    : plainChat && !internalBrainCall && requestedExecutionMode === "chat" ? "chat"
     : resolveRequestExecutionMode({
     requestedMode: requestedExecutionMode,
     intent: mind.intent,
