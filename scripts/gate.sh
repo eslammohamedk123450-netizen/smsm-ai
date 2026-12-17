@@ -134,6 +134,26 @@ else
   branch_ref="${LIVE_TIP_REF:-origin/release/v1}"
 fi
 step "the branch is based on the live tip" parent_check
+
+# Every commit the branch carried has to be on the tree. On 17 Dec a three-commit branch was rebased
+# with two of them and the gate stayed green: the missing commit carried the change and the test that
+# proved it, and a rebase that drops a commit looks exactly like one that worked. Commits are compared
+# by subject, because a rebase rewrites the sha and keeps the message. LANE_CARRY_FROM names the tip
+# before a force-push when the branch ref has already moved; without it the step compares the branch
+# as the remote has it now, and says so when that is the commit under test.
+lane_carry() {
+  if [ "$mode" = "worktree" ]; then
+    echo "a working-tree gate is not a commit gate: the branch's commits are not compared"
+    return 0
+  fi
+  local from="${LANE_CARRY_FROM:-$branch_ref}" base
+  if ! base="$(git -C "$repo_root" merge-base "$from" "$sha" 2>/dev/null)" || [ -z "$base" ]; then
+    echo "lane_carry: RED - $from and the commit under test share no commit"
+    return 1
+  fi
+  sh "$repo_root/scripts/lane_carry.sh" --base "$base" --from "$from" --onto "$sha" --repo "$repo_root"
+}
+step "the tree carries every commit the branch carried" lane_carry
 # A rollback file in supabase/migrations would execute as a migration on the next push.
 step "no rollback file in migrations" rollback_check
 # A rollback that cannot run is worse than one that is missing: it reads as an escape hatch and is
