@@ -146,7 +146,7 @@ export function figuresMustHaveRows(answer: string, rows: readonly string[]): Fi
  * through, and the words have to tell the reader which of the two happened.
  */
 export const PRICE_IN_UNREADABLE_FILE_SENTENCE =
-  "الرقم ده جوه الملف اللي عندي، ومش قادر أقرا الملف.";
+  "الرقم ده جوه الملف اللي عندي، ومقدرتش أقرا الملف.";
 
 /**
  * The same sentence, naming the file when its name is known.
@@ -158,7 +158,7 @@ export const PRICE_IN_UNREADABLE_FILE_SENTENCE =
 export function unreadableFileSentence(fileName?: string | null): string {
   const name = String(fileName ?? "").trim();
   if (!name) return PRICE_IN_UNREADABLE_FILE_SENTENCE;
-  return `الرقم ده جوه الملف «${name}»، ومش قادر أقرا الملف.`;
+  return `الرقم ده جوه الملف «${name}»، ومقدرتش أقرا الملف.`;
 }
 
 export function figuresMustHaveRowsWithAttachments(

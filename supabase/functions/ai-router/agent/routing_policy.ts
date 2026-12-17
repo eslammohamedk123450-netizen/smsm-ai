@@ -558,7 +558,7 @@ export function resolveActionBoundary(facts: ActionFacts): BoundaryDecision {
   if (!facts.fieldsComplete) {
     return {
       boundary: "ask",
-      messageAr: "محتاج حاجة واحدة ناقصة قبل ما أنفذ، ومش هخمن فيها: قولي القيمة بالظبط وأنا أكمّل.",
+      messageAr: "محتاجة حاجة واحدة ناقصة قبل ما أنفذ، ومش هخمن فيها: قولي القيمة بالظبط وأنا أكمّل.",
     };
   }
   if (facts.spendsMoney) {
