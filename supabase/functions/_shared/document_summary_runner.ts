@@ -41,6 +41,8 @@ export interface QueuedSummaryDeps {
   supabaseUrl: string;
   serviceRoleKey: string;
   botToken: string | null;
+  /** Required: this path downloads the file and reads the lane. */
+  fetchImpl: typeof fetch;
   /** The identity that will hold the parts it claims. */
   workerId: string;
   job: QueuedSummaryJob;
@@ -78,7 +80,9 @@ export async function unitSourceFor(input: {
   fileId: string | null;
   botToken: string | null;
   client: any;
-  fetchImpl?: typeof fetch;
+  /** Required: the runner downloads the file and reads the lane, and neither may fall back to the
+   * global fetch. */
+  fetchImpl: typeof fetch;
   log?: (event: Record<string, unknown>) => void;
 }): Promise<UnitSource | null> {
   if (input.fileId && input.botToken) {
@@ -135,6 +139,7 @@ export async function runQueuedDocumentSummary(deps: QueuedSummaryDeps): Promise
     fileId,
     botToken: deps.botToken,
     client: deps.client,
+    fetchImpl: deps.fetchImpl,
     log,
   });
 
@@ -166,6 +171,7 @@ export async function runQueuedDocumentSummary(deps: QueuedSummaryDeps): Promise
         supabaseUrl: deps.supabaseUrl,
         serviceRoleKey: deps.serviceRoleKey,
         lane: "document",
+        fetchImpl: deps.fetchImpl,
         log: (event) => console.log(JSON.stringify({ fn: "agent-task-worker", job_id: deps.job.id, ...event })),
       }),
       source,
