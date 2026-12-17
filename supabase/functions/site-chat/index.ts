@@ -12,6 +12,7 @@
  */
 
 import { askMinimalChat, MINIMAL_CHAT_FAILURE_SENTENCE, MINIMAL_CHAT_MODEL } from "../telegram-webhook/minimal_chat.ts";
+import { SITE_NO_CONVERSATION_SENTENCE, turnHasNoConversation } from "./turn_guard.ts";
 import type { AgentInput } from "../telegram-webhook/agent.ts";
 import type { ChatMessageRow } from "../telegram-webhook/store.ts";
 
@@ -81,7 +82,14 @@ Deno.serve(async (request) => {
   const message = body.messages?.filter((m) => m.role === "user").at(-1)?.content ?? "";
   if (!message.trim()) return json({ error: "no message" }, 422);
 
-  const conversationId = body.conversation_id ?? null;
+  // A turn with no conversation is not a turn a person had: the page creates the account's
+  // conversation before it sends, so anything arriving without one skipped that step. It is
+  // refused here, before the direct answer and before the proxy, so no request reaches a model
+  // unattributed and none is recorded without the conversation that makes it countable.
+  if (turnHasNoConversation(body)) {
+    return json({ error: SITE_NO_CONVERSATION_SENTENCE }, 400);
+  }
+  const conversationId = body.conversation_id as string;
   const input: AgentInput = {
     userId,
     userEmail: null,
