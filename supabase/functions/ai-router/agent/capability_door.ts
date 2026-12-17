@@ -23,6 +23,7 @@
 //      (`requiresApproval` on `effect === "write"`), and the loop stops at the card before any
 //      executor is reached. A door call is a read: it changes nothing and runs nothing.
 
+import { foldArabicCliticSpelling } from "../../_shared/arabic_normalize.ts";
 import type { AgentTool } from "./orchestrator.ts";
 import { FAMILY_SUMMARY, doorFamilyNames, familySkillTools, floorFamilies } from "./skill_tools.ts";
 
@@ -90,6 +91,29 @@ const FAMILY_ALIASES: Record<string, string> = {
   "المونتاج": "montage",
   "المساهمات": "contributions",
 };
+
+/** Explicit noun mentions for schema ranking only. Never use the door's inferred families here. */
+export function explicitlyMentionedFamilies(text: string): string[] {
+  const stripArticle = (word: string) => word.replace(/^ال(?=.{3})/u, "");
+  const tokens = (value: string) => foldArabicCliticSpelling(value.toLowerCase())
+    .split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+  const words = tokens(text);
+  const haystack = ` ${words.map(stripArticle).join(" ")} `;
+  const standalone = new Set(words.flatMap((word) => [stripArticle(word),
+    ...(word.startsWith("و") ? [stripArticle(word.slice(1))] : []),
+  ]));
+  const aliases = {
+    ...Object.fromEntries(doorFamilyNames().map((family) => [family, family])),
+    ...FAMILY_ALIASES,
+    جيميل: "gmail", email: "gmail", inbox: "gmail", mailbox: "gmail",
+    تقويم: "calendar", ريبو: "github",
+  };
+  return [...new Set(Object.entries(aliases).flatMap(([noun, family]) => {
+    const alias = tokens(noun).map(stripArticle);
+    const named = alias.length === 1 ? standalone.has(alias[0]) : haystack.includes(` ${alias.join(" ")} `);
+    return named ? [family] : [];
+  }))];
+}
 
 /** One line per family, in his words: the same lines the chat prompt shows. */
 export function doorIndex(): string {

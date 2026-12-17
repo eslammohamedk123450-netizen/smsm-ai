@@ -21,6 +21,9 @@
 // from 65.9% to 95%), so anything that varies per step belongs in the conversation, never
 // in this string.
 
+import { arabicCliticBase, foldArabicCliticSpelling } from "../../_shared/arabic_normalize.ts";
+import { explicitlyMentionedFamilies } from "./capability_door.ts";
+import { familySkillIds } from "./skill_tools.ts";
 import type { AgentTool } from "./orchestrator.ts";
 
 /** The rules that keep a step from going wrong, each one already paid for once. */
@@ -216,18 +219,41 @@ export function matchedTools<T extends { name: string; description: string; avai
     String(request ?? "").toLowerCase().split(/[^\p{L}\p{N}]+/u).filter((word) => word.length > 2),
   );
   if (words.size === 0) return [];
-  return usable
-    .map((tool) => {
-      const haystack = `${tool.name} ${tool.description}`.toLowerCase();
-      let score = 0;
-      for (const word of words) if (haystack.includes(word)) score += 1;
-      for (const part of tool.name.toLowerCase().split(/[^\p{L}\p{N}]+/u)) {
-        if (part.length > 2 && words.has(part)) score += 2;
-      }
-      return { tool, score };
-    })
-    .filter((entry) => entry.score > 0)
-    .sort((a, b) => b.score - a.score)
-    .slice(0, limit)
-    .map((entry) => entry.tool);
+  const bases = [...new Set([...words].flatMap((word) => {
+    const base = arabicCliticBase(word);
+    return base && base !== word ? [base] : [];
+  }))];
+  const explicitFamilies = bases.length ? explicitlyMentionedFamilies(request) : [];
+  // Multi-family requests need a separate verb-to-object binding. Keep their original ranks.
+  const family = explicitFamilies.length === 1 ? explicitFamilies[0] : null;
+  const familyIds = family ? new Set(familySkillIds(family)) : null;
+  const scored = usable.map((tool) => {
+    const haystack = `${tool.name} ${tool.description}`.toLowerCase();
+    let score = 0;
+    for (const word of words) if (haystack.includes(word)) score += 1;
+    for (const part of tool.name.toLowerCase().split(/[^\p{L}\p{N}]+/u)) {
+      if (part.length > 2 && words.has(part)) score += 2;
+    }
+    return { tool, score };
+  }).filter((entry) => entry.score > 0).sort((a, b) => b.score - a.score);
+  if (family) {
+    const groups = new Map<number, { index: number; verbs: number }[]>();
+    for (const [index, { tool, score }] of scored.entries()) {
+      if (!tool.name.startsWith(`${family}.`) && !familyIds?.has(tool.name)) continue;
+      const descriptionWords = new Set(foldArabicCliticSpelling(tool.description.toLowerCase()).split(/[^\p{L}\p{N}]+/u));
+      const verbs = bases.filter((base) => descriptionWords.has(base)).length;
+      const group = groups.get(score) ?? [];
+      group.push({ index, verbs });
+      groups.set(score, group);
+    }
+    // Refill only slots already held by this family at this score. A cross-family comparison
+    // cannot change, and a tool with no literal match never gains a schema from the verb alone.
+    const ordered = [...scored];
+    for (const slots of groups.values()) {
+      const ranked = [...slots].sort((a, b) => b.verbs - a.verbs);
+      slots.forEach((slot, i) => { ordered[slot.index] = scored[ranked[i].index]; });
+    }
+    return ordered.slice(0, limit).map((entry) => entry.tool);
+  }
+  return scored.slice(0, limit).map((entry) => entry.tool);
 }

@@ -19,6 +19,8 @@ import {
   requiredFieldNote,
   TOOL_DECISION_EXAMPLE,
 } from "./planner_prompt.ts";
+import { MAIL_SKILLS } from "../skills/families/mail.ts";
+import { GMAIL_SKILL_SPECS } from "../skills/gmail/family.ts";
 import type { AgentTool } from "./orchestrator.ts";
 
 const WRITE: AgentTool = {
@@ -102,4 +104,42 @@ Deno.test("a correction written for the planner travels where the planner reads"
   assertEquals(dropped[0].role, "user");
   assertEquals(foldPlannerNotes("note", []), "note");
   assertEquals(foldPlannerNotes("note", ["", "  "]), "note");
+});
+
+Deno.test("attached Egyptian pronouns put the compose schema ahead of ten Gmail ties", () => {
+  const ids = ["gmail.label_message", "gmail.mark_read", "gmail.mark_unread", "gmail.unread",
+    "gmail.with_attachments", "gmail.read_message", "gmail.forward_and_delegate", "mail.watch",
+    "gmail.search", "gmail.read_thread", "gmail.create_draft"];
+  const liveOrder = ids.map((name) => {
+    const description = [...GMAIL_SKILL_SPECS, ...MAIL_SKILLS].find((skill) => skill.id === name)?.description;
+    assert(description, `missing fixture for ${name}`);
+    return { name, description };
+  });
+  for (const verb of ["ابعتلهم", "ابعتلها", "ابعتهولي", "ابعتوا", "ابعتي", "ابعتهم"]) {
+    const matched = matchedTools(`${verb} إيميل`, liveOrder, 10);
+    assertEquals(matched[0]?.name, "gmail.create_draft", verb);
+    assertEquals(matched.length, 10);
+  }
+});
+
+Deno.test("a clitic base can only reorder ties within one explicitly named family", () => {
+  const draft = { name: "gmail.create_draft", description: "ابعت إيميل" };
+  const read = { name: "gmail.read_message", description: "اقرا إيميل" };
+  const substring = { name: "gmail.substring", description: "متابعتش إيميل" };
+  const noLiteral = { name: "gmail.verb_only", description: "ابعت" };
+  const other = { name: "company.order", description: "ابعت إيميل" };
+  const tools = [other, substring, read, draft, noLiteral];
+  assertEquals(matchedTools("ابعتلهم إيميل", tools), [other, draft, substring, read]);
+  assertEquals(matchedTools("ابعتلهم", tools), []);
+  assertEquals(matchedTools("ابعتلهم إيميل وتقويم", tools), [other, substring, read, draft]);
+  assertEquals(matchedTools("ابعتلهم موعد في التقويم", tools), []);
+  assertEquals(matchedTools("lookup", [{ name: "tool.lookup", description: "lookup" }]),
+    [{ name: "tool.lookup", description: "lookup" }]);
+});
+
+Deno.test("an explicit calendar noun can break a tie within calendar without promoting mail", () => {
+  const show = { name: "calendar.list_events", description: "اعرض موعد في التقويم" };
+  const create = { name: "calendar.create_event", description: "اكتب موعد في التقويم" };
+  const draft = { name: "gmail.create_draft", description: "اكتب موعد في التقويم" };
+  assertEquals(matchedTools("اكتبلها موعد في التقويم", [show, draft, create]), [create, draft, show]);
 });
