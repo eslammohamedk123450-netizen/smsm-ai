@@ -40,9 +40,12 @@ export async function laneModels(options: {
   supabaseUrl: string;
   serviceRoleKey: string;
   lane: string;
-  fetchImpl?: (url: string, init?: RequestInit) => Promise<Response>;
+  fetchImpl: (url: string, init?: RequestInit) => Promise<Response>;
 }): Promise<LaneModel[]> {
-  const fetchImpl = options.fetchImpl ?? fetch;
+  const fetchImpl = options.fetchImpl;
+  if (typeof fetchImpl !== "function") {
+    throw new Error("laneModels needs an injected fetchImpl: a lane read must never go over the live network");
+  }
   const headers = headersFor(options.serviceRoleKey);
   const laneResponse = await fetchImpl(`${options.supabaseUrl}/rest/v1/rpc/suly_lane_models`, {
     method: "POST",
@@ -83,7 +86,7 @@ export async function laneComplete(options: {
   supabaseUrl: string;
   serviceRoleKey: string;
   lane: string;
-  fetchImpl?: (url: string, init?: RequestInit) => Promise<Response>;
+  fetchImpl: (url: string, init?: RequestInit) => Promise<Response>;
   log?: (event: Record<string, unknown>) => void;
 }): Promise<LaneComplete> {
   const log = options.log ?? ((event: Record<string, unknown>) => console.log(JSON.stringify({ fn: "model_lanes", ...event })));

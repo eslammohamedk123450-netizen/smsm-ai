@@ -381,9 +381,12 @@ export async function telegramFileIdForConversation(
 export async function downloadTelegramFile(options: {
   botToken: string;
   fileId: string;
-  fetchImpl?: typeof fetch;
+  fetchImpl: typeof fetch;
 }): Promise<Uint8Array | null> {
-  const fetchImpl = options.fetchImpl ?? fetch;
+  const fetchImpl = options.fetchImpl;
+  if (typeof fetchImpl !== "function") {
+    throw new Error("downloadTelegramFile needs an injected fetchImpl: it must never read over the live network");
+  }
   const base = `https://api.telegram.org/bot${options.botToken}`;
   try {
     const info = await fetchImpl(`${base}/getFile`, {
@@ -423,9 +426,12 @@ export async function providerComplete(options: {
   serviceRoleKey: string;
   providerId: number;
   model: string;
-  fetchImpl?: typeof fetch;
+  fetchImpl: typeof fetch;
 }): Promise<(messages: { role: "system" | "user"; content: string }[], call: { maxTokens: number }) => Promise<string>> {
-  const fetchImpl = options.fetchImpl ?? fetch;
+  const fetchImpl = options.fetchImpl;
+  if (typeof fetchImpl !== "function") {
+    throw new Error("providerComplete needs an injected fetchImpl: it must never read over the live network");
+  }
   const headers = {
     apikey: options.serviceRoleKey,
     Authorization: `Bearer ${options.serviceRoleKey}`,
