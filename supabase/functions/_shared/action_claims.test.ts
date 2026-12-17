@@ -28,7 +28,11 @@ Deno.test("a request, and ordinary talk, are not claims", () => {
 Deno.test("the replacement never claims anything ran", () => {
   const reply = unrunActionReply();
   assertEquals(findUnrunActionClaim(reply), null);
-  assertEquals(reply.includes("ما نفّذتهاش"), true);
+  // It must not describe the guard itself. The rule for every guard on this path is that the person
+  // reads an answer, never an explanation of the mechanism - and «مش هقولك إني عملت حاجة» names the
+  // mechanism. What it says instead is about the thing: it has not been done, and here is what can be.
+  assertEquals(reply.includes("مش هقولك"), false);
+  assertEquals(reply.includes("ما اتعملتش"), true);
 });
 
 Deno.test("asking him to paste secrets or his mail is caught", () => {

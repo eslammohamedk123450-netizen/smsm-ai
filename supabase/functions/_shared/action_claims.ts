@@ -148,7 +148,11 @@ export function stripUnrunActionClaim(text: string): { text: string; phrase: str
 
 /** What the person reads instead: no claim, the truth, and what is possible. */
 export function unrunActionReply(): string {
-  return "مش هقولك إني عملت حاجة وأنا ما نفّذتهاش. الحاجة دي محتاجة خطوة مش متاحة هنا دلوقتي، فمفيش حاجة اتعملت فعلاً. لو تحب، قول لي التفاصيل وأنا أجهّزها لك بشكل تقدر تنفّذه بنفسك.";
+  // The sentence is about the thing, not about the guard. «مش هقولك إني عملت حاجة وأنا ما نفّذتهاش»
+  // reads as machinery apologising for itself, and the rule for every guard on this path is that the
+  // person reads an answer, never an explanation of the mechanism. Measured 17 Dec on the search
+  // claim: the reply that replaced it named the guard's own behaviour instead of the subject.
+  return "الحاجة دي لسه ما اتعملتش. لو تحب، قول لي التفاصيل وأنا أجهّزها لك بشكل تقدر تنفّذه بنفسك.";
 }
 
 /**
