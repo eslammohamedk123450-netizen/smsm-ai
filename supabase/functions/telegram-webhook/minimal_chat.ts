@@ -950,10 +950,13 @@ async function noteDecline(
         attempt_no: 1,
         duration_ms: Math.max(0, Math.round(performance.now() - startedAt)),
         attempt_status: "declined",
+        // The branch that closed the door, and only that: error_code already carries it
+        // (not_eligible / no_key / classifier_tool / provider_failed / loop_failed). The message used
+        // to ride along in `error_reason`, a column this table does not have - so PostgREST rejected
+        // the whole insert and every refusal on this path was written nowhere at all. Zero rows with
+        // route='direct_path' in the entire table was the proof. A row that names its branch beats a
+        // row that carries the sentence and never lands.
         error_code: branch,
-        // What the turn actually said, so "what was she told" is answerable from the row instead of
-        // inferred from a message length. A file turn shows its marker, not its contents.
-        error_reason: String((input as { message?: string }).message ?? "").slice(0, 300) || null,
         created_at: new Date().toISOString(),
       }),
     });
