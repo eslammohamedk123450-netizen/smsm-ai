@@ -56,10 +56,17 @@ fi
 
 failures=0
 steps_run=0
+# The count the gate tells on itself. It comes from this file's own step lines, so a green cannot
+# claim ten and run six: every step prints its index as it starts, and the record carries the names.
+steps_expected="$(grep -cE '^step ' "$0" 2>/dev/null || true)"
+[ -n "$steps_expected" ] || steps_expected="?"
+step_names=""
 step() {
   local name="$1"; shift
   steps_run=$((steps_run + 1))
-  printf '== %s ... ' "$name"
+  step_names="${step_names}${name}
+"
+  printf '== [%s/%s] %s ... ' "$steps_run" "$steps_expected" "$name"
   local out
   local started=$SECONDS
   if out="$(cd "$tree" && "$@" 2>&1)"; then
@@ -221,6 +228,8 @@ printf '   %s\n' "$(cat "$migration_summary" 2>/dev/null)"
 rm -f "$migration_summary"
 
 printf '\n== gate PASSED: all %s steps green on %s\n' "$steps_run" "$(git rev-parse --short "$sha")"
+printf '== the steps, in order:\n'
+printf '%s' "$step_names" | nl -ba -w2 -s'. ' | sed 's/^/   /' 
 if [ -n "$record" ]; then
   mkdir -p "$(dirname "$record")"
   # The record carries the blob of the gate that produced it, so a record made by a different gate (an
@@ -229,5 +238,8 @@ if [ -n "$record" ]; then
   # refuses, which is the point.
   gate_blob="$(git -C "$tree" hash-object scripts/gate.sh)"
   printf 'GATE PASSED %s tree=%s gate=%s %s steps=%s\n' "$(git rev-parse "$sha")" "$(git rev-parse "$sha^{tree}")" "$gate_blob" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$steps_run" > "$record"
+  # The names on a second line: the count alone says ten steps ran, not which ten. A wrapper that
+  # reads this file matches on the first line, so this line is evidence and not a format change.
+  printf 'STEPS %s: %s\n' "$steps_run" "$(printf '%s' "$step_names" | tr '\n' '|' | sed 's/|$//')" >> "$record"
   printf '== record written: %s\n' "$record"
 fi
