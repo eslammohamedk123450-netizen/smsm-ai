@@ -57,7 +57,9 @@ export interface RedeemInput {
 interface CodeLinkingOptions {
   url: string;
   serviceRoleKey: string;
-  fetchImpl?: FetchLike;
+  /** Required: a path that falls through to the global fetch is a path whose test verdict
+   * depends on the network. */
+  fetchImpl: FetchLike;
   now?: () => number;
 }
 
@@ -70,7 +72,10 @@ interface AttemptRow {
 export function createCodeLinking(options: CodeLinkingOptions) {
   const base = `${options.url.replace(/\/+$/, "")}/rest/v1`;
   const key = options.serviceRoleKey;
-  const fetchImpl = options.fetchImpl ?? ((input, init) => fetch(input, init));
+  const fetchImpl = options.fetchImpl;
+  if (typeof options.fetchImpl !== "function") {
+    throw new Error("code_link needs an injected fetchImpl: this path must never read over the live network");
+  }
   const now = options.now ?? (() => Date.now());
   const headers = (extra: Record<string, string> = {}) => ({
     apikey: key,
