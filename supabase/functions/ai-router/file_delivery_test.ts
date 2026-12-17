@@ -126,3 +126,17 @@ Deno.test("his own file, denied files and ordinary answers are untouched", () =>
     assertEquals(out.text, text, text);
   }
 });
+
+Deno.test("a reply that would be left as the tail of a removed sentence is replaced whole", () => {
+  const cut = guardFileClaims("لقد قمت بإنشاء ملف Word فعلي بعنوان الملخص.\nأو لو حاطّه في Drive أو Gmail، قولّي وأنا أحاول أوصله.", [], "خد الملف ده ولخصه");
+  assert(cut.changed, "the guard did not act on a file claim");
+  assert(!cut.text.trimStart().startsWith("أو"), `the reply still starts mid-sentence: ${cut.text}`);
+  assert(cut.reason === "claim_without_file_whole_reply", `wrong reason: ${cut.reason}`);
+  assert(cut.text.trim().length > 0, "the reply became empty");
+});
+
+Deno.test("a reply whose remainder is a real answer keeps it and gets the note", () => {
+  const kept = guardFileClaims("لقد قمت بإنشاء ملف Word فعلي بعنوان الملخص.\nالمبلغ الإجمالي 51,300 جنيه وآخر ميعاد للسداد 20 ديسمبر 2026.", [], "خد الملف ده ولخصه");
+  assert(kept.text.includes("51,300"), "the answer was thrown away with the claim");
+  assert(kept.reason === "claim_without_file", `wrong reason: ${kept.reason}`);
+});

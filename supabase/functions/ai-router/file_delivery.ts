@@ -33,7 +33,7 @@ export interface FileGuardResult {
   /** What to append to a reply that has already been streamed. Empty when nothing is added. */
   suffix: string;
   changed: boolean;
-  reason: "clean" | "file_attached" | "claim_without_file";
+  reason: "clean" | "file_attached" | "claim_without_file" | "claim_without_file_whole_reply";
 }
 
 const ARABIC = /[\u0600-\u06FF]/u;
@@ -212,6 +212,16 @@ export function fileLinkLine(file: RealFile, arabic: boolean): string {
     : `Your file is ready. Download it here:\n[${file.name}](${file.url})`;
 }
 
+/** Does this text start a sentence, or is it the tail of one that was removed? */
+function startsAnAnswer(text: string): boolean {
+  const head = text.trim();
+  if (!head) return false;
+  // A continuation opens with a connective and expects the sentence before it to exist.
+  if (/^(?:أو|او|و|لكن|لكنّ|ثم|كمان|كذلك|بل|إلا|الا|or|and|but|also)\s/iu.test(head)) return false;
+  if (/^(?:[،,]|-|\)|\])/u.test(head)) return false;
+  return true;
+}
+
 function isRealUrl(url: string): boolean {
   return /^https?:\/\/\S+$/iu.test(url);
 }
@@ -261,6 +271,14 @@ export function guardFileClaims(text: string, files: RealFile[], userText = ""):
   });
   cleaned = lines.join("\n").replace(/\n{3,}/g, "\n\n").trimEnd();
   const suffix = `\n\n${noFileNote(arabic)}`;
+  // What is left has to be an answer of its own. Measured 17 Dec: the claim was the opening sentence,
+  // and the person was served the tail of it - «أو لو حاطّه في Drive أو Gmail، قولّي وأنا أحاول
+  // أوصله.» - a reply that starts mid-thought. A sentence is either removed whole or the whole reply
+  // is replaced; nothing is cut in the middle and nothing is left dangling.
+  if (cleaned.trim() && !startsAnAnswer(cleaned)) {
+    const whole = noFileNote(arabic);
+    return { text: whole, suffix: "", changed: true, reason: "claim_without_file_whole_reply" };
+  }
   return { text: `${cleaned}${suffix}`.trimStart(), suffix, changed: true, reason: "claim_without_file" };
 }
 
