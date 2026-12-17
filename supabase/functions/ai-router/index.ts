@@ -1342,23 +1342,7 @@ async function handleRequest(req: Request, turnClock: TurnClock = createTurnCloc
       const nextContent = `${messages[lastUserIndex].content}${documentText}`;
       if (nextContent.length > 16000) return jsonResponse({ error: "النص المستخرج من الملف مع رسالتك يتجاوز حد السياق. أرسل مستندًا أقصر أو اختصر الطلب." }, 413);
       messages[lastUserIndex].content = nextContent;
-    }
-    // A file already kept for this account, on a turn that asks about it, goes in as the same envelope
-    // the Telegram path builds. Without this the chat route had no document context at all: the gate
-    // read the table and the model never saw the text, so she asked for a file she was holding.
-    if (!documentText) {
-      const storedFile = await storedFileEnvelopeForTurn(supabase, {
-        userId: user.id,
-        conversationId,
-        message: messages.findLast((message) => message.role === "user")?.content ?? "",
-      }).catch(() => null);
-      if (storedFile) {
-        const lastUserIndex = messages.findLastIndex((message) => message.role === "user");
-        const nextContent = `${messages[lastUserIndex].content}\n\n${storedFile.envelope}`;
-        if (nextContent.length <= 16000) messages[lastUserIndex].content = nextContent;
-      }
-    }
-  }
+    }  }
   const rawModelId = Number(body.model_id);
   const modelId = Number.isSafeInteger(rawModelId) && rawModelId > 0 ? rawModelId : 0;
   const hasExplicitModel = modelId > 0;
@@ -1735,14 +1719,26 @@ async function handleRequest(req: Request, turnClock: TurnClock = createTurnCloc
         text: pendingDocument.text,
         source: surface,
         messageId: typeof body.user_message_id === "string" ? body.user_message_id : null,
+        // The file belongs to the turn it arrived in. Without this the row was written with no
+        // conversation and no later turn in this conversation could find it.
+        conversationId,
       });
       if (stored) {
-        documentBlock = documentRefLine(stored.id, stored.name, stored.labels, stored.parts);
+        // The file that arrived with this turn is this turn's source: its text goes to the model in the
+        // channel's envelope, not just a line saying the file exists. Measured 17 Dec: with only the
+        // reference line the reply asked him to send a file he had just sent.
+        let partAnswer: string | null = null;
         // The same turn may already ask something about it - «خد الملف ده، إيه سؤال خمسة؟».
         if (pendingDocument.stripped.trim()) {
           const answer = await answerFromDocument(supabase, { userId: user.id, documentId: stored.id, question: pendingDocument.stripped });
-          if (answer.found) documentBlock = `${documentBlock}\n\n${answer.text}`;
+          if (answer.found) partAnswer = answer.text;
         }
+        documentBlock = turnDocumentBlock({
+          name: stored.name,
+          text: pendingDocument.text,
+          refLine: documentRefLine(stored.id, stored.name, stored.labels, stored.parts),
+          answer: partAnswer,
+        });
       } else {
         // The file arrived and could not be written down. Saying so is the difference between "I
         // could not read your file" and the model inventing that he never sent one. The cause stays
@@ -7537,8 +7533,14 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
     let documentCount = 0;
     let documentName: string | null = null;
     const evidenceLookupStartedAt = Date.now();
-    if (/[0-9\u0660-\u0669]/.test(content) && conversationId) {
-      const chatDocument = await newestStoredDocument(supabase, { userId: user.id, conversationId });
+    // The gate reads what the model read: the file that arrived with this turn when there is one,
+    // otherwise the newest file kept in this conversation. Never a file from another conversation.
+    if (pendingDocument) {
+      documentCount = 1;
+      documentName = pendingDocument.name;
+      documentTexts = [pendingDocument.text];
+    } else if (/[0-9\u0660-\u0669]/.test(content) && conversationId) {
+      const chatDocument = await newestDocumentForConversation(supabase, { userId: user.id, conversationId });
       if (chatDocument) {
         documentCount = 1;
         documentName = chatDocument.name;
@@ -7832,7 +7834,7 @@ import { staleWorkspaceCutoff, strandedFinalResult, supersededFinalResult } from
 import { answerFreshnessDate, liveFactNewestEvidence, newestSubjectFigure } from "./agent/live_retry.ts";
 import { answerGateRow } from "./answer_gate_row.ts";
 import { distinctDates } from "./agent/single_date.ts";
-import { newestStoredDocument, readDocumentParts, storedFileEnvelopeForTurn } from "../_shared/document_store.ts";
+import { newestDocumentForConversation, readDocumentParts, turnDocumentBlock } from "../_shared/document_store.ts";
 import { dropSecondClock, ensureNotTodaysClause } from "./agent/single_date.ts";
 import { ensureFiguresCarryTheirLink, figuresMustHaveRows, figuresMustHaveRowsWithAttachments, PRICE_NO_LINKED_SOURCE_SENTENCE, turnEvidenceRows } from "../_shared/price_answer.ts";
 import { isToolCallRejection, noToolsBody, shouldRetryEmptyAnswer, withNoToolsInstruction } from "./agent/provider_retry.ts";
