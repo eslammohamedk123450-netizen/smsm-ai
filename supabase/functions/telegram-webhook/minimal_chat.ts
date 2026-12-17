@@ -346,12 +346,34 @@ export function isDirectPathEligible(input: AgentInput): boolean {
  * that may need a tool to the conversational one is the mistake that makes a promise nothing
  * keeps. A four-token call costs a fraction of a second, and it is the only routing decision left.
  */
+/** What the classifier decided, and what it cost: the row the slow reply is finally read against. */
+export interface TurnClassifierReading {
+  verdict: "TOOL" | "CHAT";
+  /** The model's own word, or `http_500` / `threw: …` when there was no word to read. */
+  raw: string;
+  ms: number;
+  model: string;
+  chars: number;
+}
+
 export async function turnNeedsTools(
   fetchImpl: FetchLike,
   endpoint: string,
   key: string,
   message: string,
+  // Every call reports itself, including the ones that fail: a verdict nobody can read is the reason
+  // "the reply is slow" could not be split into its parts. Reporting never changes the verdict, and a
+  // report that throws is swallowed - a reading may never cost the turn.
+  onReading?: (reading: TurnClassifierReading) => void,
 ): Promise<boolean> {
+  const startedAt = Date.now();
+  const report = (verdict: "TOOL" | "CHAT", raw: string) => {
+    try {
+      onReading?.({ verdict, raw: raw.slice(0, 40), ms: Date.now() - startedAt, model: MINIMAL_CHAT_MODEL, chars: message.length });
+    } catch {
+      // a reading never costs the turn
+    }
+  };
   try {
     const response = await fetchImpl(endpoint, {
       method: "POST",
@@ -367,15 +389,55 @@ export async function turnNeedsTools(
         stream: false,
       }),
     });
-    if (!response.ok) return true;
+    if (!response.ok) {
+      report("TOOL", `http_${response.status}`);
+      return true;
+    }
     const payload = (await response.json()) as { choices?: { message?: { content?: unknown } }[] };
     const text = String(payload.choices?.[0]?.message?.content ?? "").trim().toLowerCase();
-    if (text.startsWith("chat")) return false;
-    if (text.startsWith("tool")) return true;
+    if (text.startsWith("chat")) {
+      report("CHAT", text);
+      return false;
+    }
+    if (text.startsWith("tool")) {
+      report("TOOL", text);
+      return true;
+    }
+    report("TOOL", text || "empty");
     return true;
-  } catch {
+  } catch (error) {
+    report("TOOL", `threw: ${String((error as Error)?.message ?? error)}`);
     return true;
   }
+}
+
+/**
+ * The classifier's own row, written once per turn.
+ *
+ * `tool_execution_logs` is where this project already keeps what a step cost, so the verdict, its
+ * time, the model that gave it and the length of what it read land beside the answer gates and the
+ * model attempts instead of in a log nobody can query. Nothing about the turn changes: same call,
+ * same verdict, one row more.
+ */
+async function recordTurnClassifier(
+  rest: RestContext,
+  input: AgentInput,
+  reading: TurnClassifierReading,
+): Promise<void> {
+  const failed = reading.raw.startsWith("http_") || reading.raw.startsWith("threw:") || reading.raw === "empty";
+  await rest.fetchImpl(`${rest.base}/rest/v1/tool_execution_logs`, {
+    method: "POST",
+    headers: restHeaders(rest.service, "return=minimal"),
+    body: JSON.stringify({
+      tool_name: "turn_classifier",
+      args: JSON.stringify({ chars: reading.chars, model: reading.model }),
+      result: JSON.stringify({ verdict: reading.verdict, raw: reading.raw }),
+      status: failed ? "error" : "success",
+      latency_ms: reading.ms,
+      user_id: input.userId,
+      created_at: new Date().toISOString(),
+    }),
+  });
 }
 
 /**
@@ -1260,10 +1322,13 @@ async function askMinimalChatTurn(
     sourceRef: input.conversationId ?? "turn",
     surface: options.surface ?? null,
   });
+  let classifierReading: TurnClassifierReading | null = null;
   const [needsTools, memoryBlock, stamped] = await Promise.all([
     input.media || offerAccepted
       ? Promise.resolve(false)
-      : turnNeedsTools(fetchImpl, resolved.endpoint, resolved.key, input.message),
+      : turnNeedsTools(fetchImpl, resolved.endpoint, resolved.key, input.message, (reading) => {
+        classifierReading = reading;
+      }),
     memoryBlockForTurn(store, {
       userId: input.userId,
       message: input.message,
@@ -1272,6 +1337,16 @@ async function askMinimalChatTurn(
     }),
     stampPromise,
   ]);
+  // The classifier's row, written once the verdict is in: the same call, the same verdict, one row
+  // more. A write that fails is not allowed to cost the reply.
+  if (classifierReading) {
+    const reading = classifierReading as TurnClassifierReading;
+    await recordTurnClassifier(
+      { base: deps.config.supabaseUrl, service: deps.config.serviceRoleKey, fetchImpl },
+      input,
+      reading,
+    ).catch(() => {});
+  }
   // A failed insert has one thing to say, and it is not in the memory block the read produced.
   const saveFailed = stamped.attempted && !stamped.saved;
   const memoryBlockForReply = saveFailed

@@ -5,6 +5,7 @@ import {
   isDirectPathEligible,
   historyDigestFor,
   turnNeedsTools,
+  type TurnClassifierReading,
   MINIMAL_CHAT_MODEL,
   MINIMAL_CHAT_PERSONA,
   MINIMAL_CHAT_FAILURE_SENTENCE,
@@ -250,6 +251,9 @@ function theTurn(reply: Reply): Routes {
     "/rest/v1/rpc/record_ai_model_attempt": accepted(),
     "/rest/v1/ai_model_attempt_logs": accepted(201),
     "/rest/v1/suly_message_model_log": accepted(201),
+    // The classifier's own row: written once per turn, beside the attempt rows. Declared here so the
+    // route table stays the one list of every call a turn makes.
+    "/rest/v1/tool_execution_logs": accepted(201),
     [MODEL_URL]: modelRoute(reply),
   };
 }
@@ -503,6 +507,54 @@ Deno.test("a test conversation opens the handoff with an empty list, a real one 
   const plainTurn = await askMinimalChat(deps(said(WORK_REPLY)), input({ message: MAILBOX_QUESTION }), { workDoor: plainDoor });
   assert(plainTurn.kind === "answered");
   assertEquals(plainOrders.length, 0, "an ordinary conversation got the handoff without being on the list");
+});
+
+// The classifier reports itself on every call, failures included. Without the reading, "the reply is
+// slow" cannot be split into the classifier and the answer - which is the number this row exists for.
+Deno.test("the classifier reports its verdict, its time and what it read", async () => {
+  const readings: TurnClassifierReading[] = [];
+  const answer = (content: string) => async () =>
+    new Response(JSON.stringify({ choices: [{ message: { content } }] }), { status: 200, headers: { "Content-Type": "application/json" } });
+
+  const chat = await turnNeedsTools(answer("chat") as never, "https://x/v1", "k", "ازيك", (r) => readings.push(r));
+  assertEquals(chat, false);
+  assertEquals(readings[0].verdict, "CHAT");
+  assertEquals(readings[0].chars, 4);
+  assert(readings[0].ms >= 0, "the reading carried no time");
+
+  const tool = await turnNeedsTools(answer("TOOL") as never, "https://x/v1", "k", "الدولار بكام النهاردة", (r) => readings.push(r));
+  assertEquals(tool, true);
+  assertEquals(readings[1].verdict, "TOOL");
+
+  const refused = await turnNeedsTools((async () => new Response("no", { status: 500 })) as never, "https://x/v1", "k", "الطقس بكرة", (r) => readings.push(r));
+  assertEquals(refused, true);
+  assertEquals(readings[2].verdict, "TOOL");
+  assertEquals(readings[2].raw, "http_500");
+
+  const threw = await turnNeedsTools((async () => { throw new Error("socket"); }) as never, "https://x/v1", "k", "مين رئيس مصر", (r) => readings.push(r));
+  assertEquals(threw, true);
+  assertEquals(readings[3].verdict, "TOOL");
+  assert(readings[3].raw.startsWith("threw:"), "a thrown call was not reported as thrown");
+
+  const noisy = await turnNeedsTools(answer("chat") as never, "https://x/v1", "k", "ازيك", () => { throw new Error("logger"); });
+  assertEquals(noisy, false);
+});
+
+// The row itself: one per turn, carrying the verdict, the time and the model, written by the turn and
+// not by the test.
+Deno.test("a turn writes one classifier row with its verdict and its time", async () => {
+  const calls: string[] = [];
+  const answer = await askMinimalChat(deps(said("مسا النور يا حبي، نورت."), {}, calls), input());
+  assert(answer.kind === "answered");
+  const row = calls.filter((entry) => entry.startsWith(`${SUPABASE}/rest/v1/tool_execution_logs`));
+  assertEquals(row.length, 1, "a turn wrote no classifier row, or wrote more than one");
+  const body = JSON.parse(row[0].slice(row[0].indexOf("{")));
+  assertEquals(body.tool_name, "turn_classifier");
+  assertEquals(body.user_id, "u1");
+  assertEquals(body.status, "success");
+  assert(typeof body.latency_ms === "number", "the row carried no time");
+  assertEquals(JSON.parse(body.result).verdict, "CHAT");
+  assertEquals(JSON.parse(body.args).chars, "مسا الفل يا حبي".length);
 });
 
 Deno.test("a queue that is down costs him nothing he already read", async () => {
