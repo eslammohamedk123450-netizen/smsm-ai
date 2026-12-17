@@ -23,8 +23,47 @@ const ISO_DATE = /\b\d{4}-\d{2}-\d{2}\b/g;
 const SOURCE = /\b(?:https?:\/\/[^\s)\]"'<>]+|www\.[^\s)\]"'<>]+)\b/g;
 const BARE_DOMAIN = /\b[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:com|net|org|eg|io|ai|co|info|gov|edu)\b/gi;
 
+/**
+ * The same number written in words and in digits is the same number.
+ *
+ * Measured 16 Dec 23:44Z: the stored reply said «وبعد عشر دقايق هذكرك», the reviewer's revision wrote
+ * it as «10 دقايق», and the guard refused the revision for introducing figure:10 - a number that was
+ * already in the reply it was revising. The turn then failed review for not mentioning the delay the
+ * draft had just been refused for restating. Both sides are read through this before any claim is
+ * compared, so a number already present in words counts as present.
+ */
+const NUMBER_WORDS: ReadonlyArray<[RegExp, string]> = [
+  [/(?:^|\s)(?:عشر|عشرة|١٠|10)(?=\s|$)/gu, " 10 "],
+  [/(?:^|\s)(?:تسعة|تسع|٩|9)(?=\s|$)/gu, " 9 "],
+  [/(?:^|\s)(?:ثمانية|تمانية|٨|8)(?=\s|$)/gu, " 8 "],
+  [/(?:^|\s)(?:سبعة|سبع|٧|7)(?=\s|$)/gu, " 7 "],
+  [/(?:^|\s)(?:ستة|ست|٦|6)(?=\s|$)/gu, " 6 "],
+  [/(?:^|\s)(?:خمسة|خمس|٥|5)(?=\s|$)/gu, " 5 "],
+  [/(?:^|\s)(?:أربعة|اربعة|أربع|٤|4)(?=\s|$)/gu, " 4 "],
+  [/(?:^|\s)(?:ثلاثة|تلاتة|٣|3)(?=\s|$)/gu, " 3 "],
+  [/(?:^|\s)(?:اتنين|اثنين|دقيقتين|٢|2)(?=\s|$)/gu, " 2 "],
+  [/(?:^|\s)(?:واحد|١|1)(?=\s|$)/gu, " 1 "],
+  [/(?:^|\s)(?:ten)(?=\s|$)/giu, " 10 "],
+  [/(?:^|\s)(?:nine)(?=\s|$)/giu, " 9 "],
+  [/(?:^|\s)(?:eight)(?=\s|$)/giu, " 8 "],
+  [/(?:^|\s)(?:seven)(?=\s|$)/giu, " 7 "],
+  [/(?:^|\s)(?:six)(?=\s|$)/giu, " 6 "],
+  [/(?:^|\s)(?:five)(?=\s|$)/giu, " 5 "],
+  [/(?:^|\s)(?:four)(?=\s|$)/giu, " 4 "],
+  [/(?:^|\s)(?:three)(?=\s|$)/giu, " 3 "],
+  [/(?:^|\s)(?:two)(?=\s|$)/giu, " 2 "],
+  [/(?:^|\s)(?:one)(?=\s|$)/giu, " 1 "],
+];
+
+/** Arabic-Indic digits read as the digits they are, and a number written in words reads as its digit. */
+function normaliseNumbers(text: string): string {
+  const ascii = String(text ?? "").replace(/[\u0660-\u0669]/gu, (digit) => String(digit.charCodeAt(0) - 0x0660));
+  return NUMBER_WORDS.reduce((text, [pattern, digit]) => text.replace(pattern, digit), ascii);
+}
+
 /** Every figure, date and source in one text, normalised so «48.50» and «48,50» compare equal. */
-function claimsIn(text: string): Map<string, IntroducedClaim> {
+function claimsIn(raw: string): Map<string, IntroducedClaim> {
+  const text = normaliseNumbers(raw);
   const found = new Map<string, IntroducedClaim>();
   const add = (kind: IntroducedClaim["kind"], value: string) => {
     const key = `${kind}:${value.trim().toLowerCase().replace(",", ".")}`;

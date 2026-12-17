@@ -29,3 +29,24 @@ Deno.test("a new date, a new source, or a figure in another notation are all ref
   // 54,01 is the same figure as 54.01, so it is not new.
   assertEquals(introducedClaims("السعر 54,01", { draft, rows }).length, 0);
 });
+
+Deno.test("a number the draft wrote in words is not new when the revision writes it in digits", () => {
+  // The turn of 16 Dec 23:44Z: the reply said «وبعد عشر دقايق هذكرك» and the revision «10 دقايق» was
+  // refused as figure:10, then the turn failed review for not mentioning the ten-minute delay.
+  const draft = "تمام، هفكرك تشرب مياه. وبعد عشر دقايق هذكرك.";
+  const revised = "تمام، هفكرك تشرب مياه. وبعد 10 دقايق هذكرك.";
+  const introduced = introducedClaims(revised, { draft, rows: [] });
+  assertEquals(introduced, [], `a number already in the draft was called new: ${JSON.stringify(introduced)}`);
+});
+
+Deno.test("a figure that is genuinely new is still refused", () => {
+  const draft = "هذكرك بعد عشر دقايق.";
+  const revised = "هذكرك بعد 10 دقايق، وسعر الدولار 48.50 جنيه.";
+  const introduced = introducedClaims(revised, { draft, rows: [] });
+  assertEquals(introduced.map((claim) => `${claim.kind}:${claim.value}`), ["figure:48.50"]);
+});
+
+Deno.test("Arabic-Indic digits compare equal to the same number in ASCII", () => {
+  const introduced = introducedClaims("بعد ١٠ دقايق", { draft: "بعد 10 دقايق", rows: [] });
+  assertEquals(introduced, []);
+});
