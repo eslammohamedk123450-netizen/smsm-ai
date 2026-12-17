@@ -141,6 +141,43 @@ Deno.test("a file the person sent backs the figure in the answer", async () => {
   assertEquals(noFile.unreadableFile, false);
 });
 
+Deno.test("a figure the person gave is a given, not a claim", async () => {
+  const { figuresMustHaveRowsWithAttachments, PRICE_NO_LINKED_SOURCE_SENTENCE } = await import("./price_answer.ts");
+  // 17 Dec, a live turn on a test account. He wrote the mechanic's figure himself - «الميكانيكي قاللي
+  // الطرمبة باظت وتكلفتها ٤٠٠٠ جنيه» - and the reply he got was the honest sentence: the gate refused a
+  // number he had just handed it, and answered a question he did not ask.
+  const hisWords =
+    "الميكانيكي عم صابر قاللي الطرمبة باظت وتكلفتها ٤٠٠٠ جنيه، والفواتير بتيجي يوم ١٢ ديسمبر، وأنا مش عارف أعمل إيه";
+  const answer =
+    "٤٠٠٠ جنيه مرة واحدة كتير. عم صابر قال إن الفاتورة بتيجي يوم ١٢ ديسمبر، فلو كده استنى لآخر الشهر قبل ما تصلحها.";
+  const his = figuresMustHaveRowsWithAttachments(answer, [], 0, null, hisWords);
+  assertEquals(his.verdict.replaced, false, "his own figure was treated as a claim");
+  // The whole answer comes back, so the date and the name he gave survive beside his figure.
+  assertEquals(his.verdict.text, answer);
+  assert(his.verdict.text.includes("١٢ ديسمبر"), "the date he gave was cut");
+  assert(his.verdict.text.includes("عم صابر"), "the name he gave was cut");
+
+  // His words are not a licence for a different number: a figure he never gave is still cut.
+  const invented = "الطرمبة بتتكلف 9000 جنيه في السوق.";
+  assertEquals(figuresMustHaveRowsWithAttachments(invented, [], 0, null, hisWords).verdict.replaced, true);
+
+  // A price from an ad he sent, pasted in his own message, is his word too.
+  const adPasted = "الإعلان بيقول 3200 جنيه شامل التركيب.";
+  const hisAd = "شوف الإعلان ده: «طرمبة أصلية 3200 جنيه شامل التركيب»";
+  assertEquals(figuresMustHaveRowsWithAttachments(adPasted, [], 0, null, hisAd).verdict.replaced, false);
+
+  // With nothing from him, the gate does exactly what it did before: the same answer is refused.
+  assertEquals(
+    figuresMustHaveRowsWithAttachments(answer, [], 0, null, "").verdict.text,
+    PRICE_NO_LINKED_SOURCE_SENTENCE,
+  );
+
+  // And an unreadable file is still an unreadable file, even with his words in hand.
+  const unreadable = figuresMustHaveRowsWithAttachments(invented, [], 1, "فاتورة.pdf", hisWords);
+  assertEquals(unreadable.unreadableFile, true);
+  assertEquals(unreadable.verdict.replaced, true);
+});
+
 Deno.test("the turn's evidence is one list, and a stored document is evidence", async () => {
   const { turnEvidenceRows } = await import("./price_answer.ts");
   const rows = turnEvidenceRows({

@@ -144,6 +144,16 @@ export function figuresMustHaveRows(answer: string, rows: readonly string[]): Fi
  * when it would delete, the sentence names the real cause - the file could not be read - instead of
  * blaming the source. Owner's decision, 17 Dec: no true answer cut, and no number without a source
  * through, and the words have to tell the reader which of the two happened.
+ *
+ * And his own words are a source. On 17 Dec a live turn on a test account was «الميكانيكي قاللي
+ * الطرمبة باظت وتكلفتها ٤٠٠٠ جنيه وأنا مش عارف أعمل إيه», and the reply was «مفيش رقم سعر أقدر أنقله من
+ * مصدر» - this gate refusing a figure he had just given it, and answering a question he did not ask.
+ * A number in his message is not a claim that needs a source behind it: it is the input. What needs a
+ * row is a number she states on her own account. So his words are a source here, beside the file.
+ *
+ * They are passed beside the file rows rather than inside them on purpose: the unreadable-file test
+ * asks whether a file arrived with no text, and his words can never be that file. Folding them into
+ * the same list would quietly turn every unreadable file into a readable one.
  */
 export const PRICE_IN_UNREADABLE_FILE_SENTENCE =
   "الرقم ده جوه الملف اللي عندي، ومش قادر أقرا الملف.";
@@ -166,10 +176,12 @@ export function figuresMustHaveRowsWithAttachments(
   attachmentTexts: readonly string[],
   attachmentCount: number,
   fileName?: string | null,
+  hisWords?: string | null,
 ): { verdict: FigureRowVerdict; unreadableFile: boolean; rows: number } {
   const rows = attachmentTexts.map((text) => String(text ?? "")).filter((text) => text.trim().length > 0);
   const unreadableFile = attachmentCount > 0 && rows.length === 0;
-  const verdict = figuresMustHaveRows(answer, rows);
+  const his = String(hisWords ?? "").trim();
+  const verdict = figuresMustHaveRows(answer, his ? [...rows, his] : rows);
   if (unreadableFile && verdict.replaced) {
     return { verdict: { ...verdict, text: unreadableFileSentence(fileName) }, unreadableFile: true, rows: 0 };
   }

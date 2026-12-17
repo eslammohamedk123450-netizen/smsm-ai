@@ -7594,6 +7594,9 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
       evidenceRows,
       trustedAttachments.length + documentCount,
       trustedAttachments[0]?.filename ?? documentName,
+      // His own words are a given, not a claim: a figure he typed is the input to the answer, and a gate
+      // that refuses it answers a question he did not ask. Review, 17 Dec.
+      hisWordsForGuards,
     );
     // The two document queries are the only cost this added to a reply that carries a number. Timed so
     // a slow lookup shows up as a number instead of a feeling. Review, 17 Dec.

@@ -367,6 +367,24 @@ Deno.test("wiring: a reply the guard turned into the fallback sentence still wri
   check((text.split("recordEmptyAnswer();").length - 1) === 2, "the closure is not called from both paths");
 });
 
+Deno.test("wiring: the price gate is handed his own words, so his figure is not a claim", async () => {
+  // 17 Dec: he wrote «تكلفتها ٤٠٠٠ جنيه» and the reply was «مفيش رقم سعر أقدر أنقله من مصدر». The gate
+  // is right to refuse a figure she invents; it must not refuse the one he typed. That means the call
+  // site hands it what he wrote, and his words are collected before the call.
+  const text = await source();
+  const built = text.indexOf("hisWordsForGuards = [latestUserMessage");
+  const gate = text.indexOf("const figureCheck = figuresMustHaveRowsWithAttachments(");
+  check(built > 0, "his words are no longer collected on this route");
+  check(gate > built, "the price gate runs before his words are collected, so it reads an empty string");
+  const call = text.slice(gate, gate + 900);
+  check(call.includes("hisWordsForGuards"), "the gate is not handed what he wrote, so his own figure is cut");
+  // The unit test that proves the behaviour is worth nothing if this call site stops feeding it.
+  check(
+    text.includes("His own words are a given, not a claim"),
+    "the call site lost the reason it passes his words",
+  );
+});
+
 Deno.test("wiring: the chat route cuts a today claim that no row backs", async () => {
   const text = await source();
   const chatServe = text.indexOf("content = guardChatAnswer(content);");
