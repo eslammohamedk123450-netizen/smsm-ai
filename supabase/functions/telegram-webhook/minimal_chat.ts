@@ -64,15 +64,7 @@ import {
  * against his five messages. Do not edit it here: it is his text, and a change belongs
  * with him, not with a deploy.
  */
-/**
- * One reference, not a new wrapper per call.
- *
- * The loop-flag cache is keyed by the fetch a read goes through, so that a test stub and production
- * cannot see each other's answer. A fresh arrow per call would key a fresh entry per turn and the
- * cache would do nothing: production pays one table read per message. `deps.fetchImpl` is passed by
- * the entry point in production; this is the fallback, and it is the same object every time.
- */
-const LIVE_FETCH = (url: string, init?: RequestInit) => fetch(url, init);
+
 
 export const MINIMAL_CHAT_PERSONA = `${SOLINA_CHARACTER}
 
@@ -1091,7 +1083,7 @@ export async function askMinimalChat(
   const rest: RestContext = {
     base: deps.config.supabaseUrl,
     service: deps.config.serviceRoleKey,
-    fetchImpl: deps.fetchImpl ?? LIVE_FETCH,
+    fetchImpl: deps.fetchImpl,
   };
   const startedAt = Date.now();
   const row = await beginTurnRow(rest, input);
@@ -1151,7 +1143,13 @@ async function askMinimalChatTurn(
   } = {},
 ): Promise<MinimalChatOutcome> {
   const startedAt = performance.now();
-  const fetchImpl = deps.fetchImpl ?? ((url: string, init?: RequestInit) => fetch(url, init));
+  // AgentDeps carries a required fetch now, so there is nothing to fall back to and nothing to share:
+  // the constant that used to be the fallback would have made every caller without one share a single
+  // loop-flag cache slot again.
+  if (typeof deps.fetchImpl !== "function") {
+    throw new Error("askMinimalChatTurn needs an injected fetchImpl: a turn must never read over the live network");
+  }
+  const fetchImpl = deps.fetchImpl;
   if (!isDirectPathEligible(input)) {
     await noteDecline(deps, fetchImpl, input, "not_eligible", startedAt);
     return { kind: "not_applicable" };
