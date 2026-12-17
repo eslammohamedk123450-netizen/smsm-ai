@@ -26,6 +26,22 @@
 /** Diacritics, tatweel and the superscript alef: written, not meant. */
 const DECORATION = /[\u064B-\u0652\u0670\u0640]/g;
 
+/** Fold only spelling variations, without removing articles or endings. */
+export function foldArabicCliticSpelling(text: string): string {
+  return text.replace(DECORATION, "").replace(/[أإآٱ]/gu, "ا");
+}
+
+/**
+ * A possible verb base before an attached object or recipient pronoun. This is not a
+ * dictionary stem: the caller must find the whole base in its own vocabulary. A four-letter
+ * minimum keeps short nouns and particles from becoming unrelated roots. Match longer
+ * recipient endings first so «ابعتلهم» does not stop at «ابعتل».
+ */
+export function arabicCliticBase(word: string): string | null {
+  const letters = foldArabicCliticSpelling(word);
+  return /^([ء-ي]{4,}?)(?:(?:هو?|ها|هم)?ل(?:هم|هن|ها|نا|كم|ه|ك|ي)|هم|هن|ها|كم|وا|ي)$/u.exec(letters)?.[1] ?? null;
+}
+
 export type NormalizeFailure = "not_arabic" | "too_short";
 
 export interface NormalizedToken {
