@@ -154,7 +154,8 @@ Deno.test("wiring: a dropped figure serves the honest sentence and does not clos
   // unsourced number.
   check(text.includes("linked.dropped > 0 || linked.emptied ? PRICE_NO_LINKED_SOURCE_SENTENCE : linked.text"), "a dropped figure no longer serves the honest sentence");
   check(text.includes("figureGateServedHonestSentence = true;"), "the gate does not record that it served the honest sentence");
-  check(text.includes("if (noToolCompletion && !figureGateServedHonestSentence) content = NO_TOOL_WORDS;"), "the no-tool guard overwrites the honest sentence with the operational one");
+  check(text.includes("if (noToolCompletion && !figureGateServedHonestSentence) content = NO_TOOL_WORDS;") === false, "the no-tool guard replaces the answer again with its own sentence");
+  check(text.includes("agentFailureReason = agentFailureReason ?? \"no_tool_ran\""), "the turn no longer records that it needed work and no tool ran");
   check(text.includes("const servedRefusal = Boolean(operationalReply && !figureGateServedHonestSentence) || noToolCompletion;"), "the door still closes the honest turn as an operational outcome");
 });
 

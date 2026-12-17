@@ -26,6 +26,7 @@ import { REFERENCE_LOOKUP_TOOL, referenceAnswer, referenceBlockForTurn } from ".
 import { answerFromDocument, DOCUMENT_PART_TOOL, documentRefLine, readDocumentEnvelope, recentDocumentId, storeDocument } from "../_shared/document_store.ts";
 import { documentArrivedNotStored } from "../_shared/document_failure.ts";
 import { filterModelMentions } from "../_shared/identity_filter.ts";
+import { stripModelMarkers } from "../_shared/served_answer.ts";
 import { asksForSensitivePaste, sensitivePasteReply, stripEmptyPromise, stripMachineryTalk, stripUnrunActionClaim } from "../_shared/action_claims.ts";
 import { applyEgyptianPersona, describeEgyptianDrift, detectEgyptianDrift, guardChatAnswer, EMPTY_ANSWER_SENTENCE } from "../_shared/egyptian_persona.ts";
 import { buildPersonalContextBlocks } from "../_shared/user_identity.ts";
@@ -100,7 +101,7 @@ import { agentReplyFor, agentReplyIsFailure } from "./agent/agent_reply.ts";
 import { directAnswerMessages } from "./agent/direct_answer.ts";
 import { learnFromStagedTurn } from "./agent/turn_learning.ts";
 import { resolveRequestExecutionMode, type ExecutionMode } from "./execution_mode.ts";
-import { NO_TOOL_WORDS, needsToolWork, shouldRefuseNoToolCompletion, toolWorkRequiredFor } from "../_shared/tool_need.ts";
+import { needsToolWork, shouldRefuseNoToolCompletion, toolWorkRequiredFor } from "../_shared/tool_need.ts";
 import { introducedClaims } from "../_shared/reviewer_revision_guard.ts";
 import { pastedBodyFrom } from "../_shared/pasted_body.ts";
 import { listUserVaultEntries, listUserVaultLabelAddresses } from "../_shared/user_vault.ts";
@@ -5761,7 +5762,11 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
       writtenDeliverable,
     });
     if (noToolCompletion) {
-      content = NO_TOOL_WORDS;
+      // The answer stands. This used to replace it with «فهمت طلبك، بس لسه ما نفّذتوش» - an apology
+      // about our own work, served as the reply. The claim it was guarding against is a sentence, and
+      // the sentence-level guard above (stripUnrunActionClaim) already removes it; what is left is a
+      // real answer. Measured 17 Dec: the apology replaced a dollar answer that carried source links
+      // and a picture turn, on the same door. The row still says the turn needed work and no tool ran.
       // Honest words, not a failure of the service: this one keeps its own sentence and writes no
       // pressure row.
       failureCause = null;
@@ -6408,9 +6413,8 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
       readOk: pageRead.ok,
       arabic: isArabic(latestUserMessage),
     });
-    // The summarizer and the reviewer both rewrite `content`; a refusal must survive them, so it is
-    // re-applied last, right before the reply is stored and streamed.
-    if (noToolCompletion && !figureGateServedHonestSentence) content = NO_TOOL_WORDS;
+    // The summarizer and the reviewer both rewrite `content`. The no-tool guard used to replace the
+    // reply here with its own sentence when no tool had run; the reply is the answer and it stays.
     // A search that ran is evidence. If the text still tells the person a live search is impossible,
     // the answer is built from the rows instead: the step row shows the search ran, so that sentence
     // would be a false statement about our own work.
@@ -6629,6 +6633,12 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
     // answer on this door with no sources line at all.
     const sourceLines = sourcesLine([...searchRowsFrom(agentEvidence), ...(egyptGrounding?.rows ?? [])]);
     if (sourceLines) content = `${content.trimEnd()}\n\n${sourceLines}`;
+    // A marker written for a model is never read by a person. The draft instruction block starts with
+    // one, and two of six drafts on 17 Dec began with it: a tag at the top of a message a person
+    // forwards to his manager. The streamed door already passes through the serving step that removes
+    // it (sse_answer.ts -> finalizeReply -> serveAnswer); this door stores `content` itself, so the
+    // same removal runs here, on the text that is stored and returned.
+    content = stripModelMarkers(content);
     const messageId = await persistAssistantText(supabase, conversationId, user.id, billingTaskId, selected?.model.id ?? null, content, {
       // The store has its own last gate, and it runs on the same evidence the answer was built from.
       // Without it this gate cut every line that named a provider his vault holds and stored the
@@ -7682,6 +7692,9 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
     }
     const plainWork = basicChatOnly ? readWorkBlock(content) : null;
     if (plainWork) content = plainWork.text;
+    // The same removal the agent door does, for the same reason: this door stores `content` itself and
+    // never passes through the serving step that drops a marker written for a model.
+    content = stripModelMarkers(content);
     // The whole chain, before it becomes the reply: the model's text and the text that is stored.
     await recordAnswerStage("final_vs_model", rawModelText, content);
     const messageId = await persistAssistant(supabase, conversationId, user.id, billingTaskId, winner, content);

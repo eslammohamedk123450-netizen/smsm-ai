@@ -48,6 +48,26 @@ export function carriesSentinel(text: string): boolean {
 }
 
 /**
+ * The text with the markers that were written for a model taken out, and nothing else touched.
+ *
+ * A marker is a word for a model, never for a person: on 17 Dec two of six drafts began with
+ * «[[suly-draft:v1]]», an internal tag from the instruction block, and a person who forwards that
+ * draft to his manager forwards the tag. `serveAnswerDetailed` drops the whole unit that carries one,
+ * which is right for a line that is nothing but machinery. A path that is not the serving step - the
+ * router's JSON door - needs the same rule without the rest of it, so the marker comes out of the
+ * line and the words around it stay.
+ */
+export function stripModelMarkers(text: string): string {
+  const source = String(text ?? "");
+  if (!carriesSentinel(source)) return source;
+  return source
+    .replace(/\[\[suly-[^\]\n]*\]\]/giu, "")
+    .replace(/^[ \t]+/gmu, "")
+    .replace(/\n{3,}/gu, "\n\n")
+    .trim();
+}
+
+/**
  * What a person reads when the answer they were sent held nothing but our machinery or our markers.
  *
  * Not «حصلت مشكلة»: on a turn where the search simply found nothing, nothing failed. Saying that is
