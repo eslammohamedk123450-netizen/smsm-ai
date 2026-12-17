@@ -61,6 +61,39 @@ async function historyFor(conversationId: string): Promise<ChatMessageRow[]> {
   return rows.reverse();
 }
 
+/**
+ * A turn that dies after validation leaves a row.
+ *
+ * The site answered 500 with an empty database behind it: no request event, no message, nothing in the
+ * model log, so nothing could say the turn had happened. That is the silent death the Telegram door was
+ * cured of, from the other door. A row that says why beats no row, and a failure to write the row must
+ * never become the failure the person sees.
+ */
+async function recordSiteTurnFailure(input: {
+  userId: string;
+  conversationId: string | null;
+  requestId: string | null;
+  reason: string;
+  detail: string;
+}): Promise<void> {
+  try {
+    await fetch(`${url}/rest/v1/suly_turn_failures`, {
+      method: "POST",
+      headers: serviceHeaders,
+      body: JSON.stringify({
+        user_id: input.userId,
+        conversation_id: input.conversationId,
+        request_id: input.requestId,
+        step: "site_chat",
+        reason: input.reason,
+        detail: input.detail.slice(0, 500),
+      }),
+    });
+  } catch {
+    // The row is the diagnosis, not the answer: never let its failure replace the turn's.
+  }
+}
+
 Deno.serve(async (request) => {
   if (request.method === "OPTIONS") return new Response("ok", { headers: CORS });
   if (request.method !== "POST") return json({ error: "Method not allowed; use POST." }, 405);
@@ -114,56 +147,72 @@ Deno.serve(async (request) => {
       linkRequestWindowMinutes: 10,
     },
     session: { forUser: () => Promise.reject(new Error("not used")) },
+    // The direct path requires an injected fetch and throws without one. This object is cast `as never`,
+    // so the compiler never asked for it and nothing else would have: on 17 Dec every site turn answered
+    // a bare 500 in two seconds because the turn threw before it could write a single row.
+    fetchImpl: fetch,
   } as never;
 
-  const outcome = await askMinimalChat(deps, input, {
-    // Which surface this turn came from: the memory it reads and writes is labelled with it.
-    surface: "site",
-    // His own message, written before the turn. The site used to store only her replies, so a
-    // reload lost his half of the conversation and the history she read was one-sided.
-    beforeAnswer: async (turn) => {
-      if (!turn.conversationId) return null;
-      const response = await fetch(`${url}/rest/v1/suly_messages`, {
-        method: "POST",
-        headers: { ...serviceHeaders, Prefer: "return=representation" },
-        body: JSON.stringify({
-          conversation_id: turn.conversationId,
-          user_id: userId,
-          role: "user",
-          content: turn.message,
-          tokens_used: Math.ceil(turn.message.length / 4),
-        }),
-      });
-      if (!response.ok) return null;
-      const rows = (await response.json()) as { id?: string }[];
-      return rows[0]?.id ? String(rows[0].id) : null;
-    },
-  });
-  if (outcome.kind === "answered" && outcome.answer.ok) {
-    return json({
-      response: { choices: [{ message: { content: outcome.answer.text } }] },
-      model_identifier: MINIMAL_CHAT_MODEL,
-      minimal: true,
+  try {
+    const outcome = await askMinimalChat(deps, input, {
+      // Which surface this turn came from: the memory it reads and writes is labelled with it.
+      surface: "site",
+      // His own message, written before the turn. The site used to store only her replies, so a
+      // reload lost his half of the conversation and the history she read was one-sided.
+      beforeAnswer: async (turn) => {
+        if (!turn.conversationId) return null;
+        const response = await fetch(`${url}/rest/v1/suly_messages`, {
+          method: "POST",
+          headers: { ...serviceHeaders, Prefer: "return=representation" },
+          body: JSON.stringify({
+            conversation_id: turn.conversationId,
+            user_id: userId,
+            role: "user",
+            content: turn.message,
+            tokens_used: Math.ceil(turn.message.length / 4),
+          }),
+        });
+        if (!response.ok) return null;
+        const rows = (await response.json()) as { id?: string }[];
+        return rows[0]?.id ? String(rows[0].id) : null;
+      },
     });
-  }
-  if (outcome.kind === "failed") {
-    // The same sentence the Telegram door gives: one honest line, not a quiet handover.
-    return json({ response: { choices: [{ message: { content: MINIMAL_CHAT_FAILURE_SENTENCE } }] }, minimal: true });
-  }
+    if (outcome.kind === "answered" && outcome.answer.ok) {
+      return json({
+        response: { choices: [{ message: { content: outcome.answer.text } }] },
+        model_identifier: MINIMAL_CHAT_MODEL,
+        minimal: true,
+      });
+    }
+    if (outcome.kind === "failed") {
+      // The same sentence the Telegram door gives: one honest line, not a quiet handover.
+      return json({ response: { choices: [{ message: { content: MINIMAL_CHAT_FAILURE_SENTENCE } }] }, minimal: true });
+    }
 
-  // Not a plain chat turn: the site keeps the router, with the person's own token.
-  const proxied = await fetch(`${url}/functions/v1/ai-router`, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: `Bearer ${token}`,
-      apikey: anon,
-      "x-solina-surface": "site",
-    },
-    body: JSON.stringify(body),
-  });
-  return new Response(await proxied.text(), {
-    status: proxied.status,
-    headers: { "Content-Type": "application/json", ...CORS },
-  });
+    // Not a plain chat turn: the site keeps the router, with the person's own token.
+    const proxied = await fetch(`${url}/functions/v1/ai-router`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${token}`,
+        apikey: anon,
+        "x-solina-surface": "site",
+      },
+      body: JSON.stringify(body),
+    });
+    return new Response(await proxied.text(), {
+      status: proxied.status,
+      headers: { "Content-Type": "application/json", ...CORS },
+    });
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : String(error);
+    await recordSiteTurnFailure({
+      userId,
+      conversationId: conversationId ?? null,
+      requestId: input.userMessageId,
+      reason: "unhandled_exception",
+      detail,
+    });
+    return json({ error: MINIMAL_CHAT_FAILURE_SENTENCE, code: "site_turn_failed" }, 503);
+  }
 });
