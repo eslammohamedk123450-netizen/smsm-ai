@@ -146,18 +146,32 @@ export function figuresMustHaveRows(answer: string, rows: readonly string[]): Fi
  * through, and the words have to tell the reader which of the two happened.
  */
 export const PRICE_IN_UNREADABLE_FILE_SENTENCE =
-  "الرقم ده جوه الملف اللي بعته، ومش قادر أقرا الملف.";
+  "الرقم ده جوه الملف اللي عندي، ومش قادر أقرا الملف.";
+
+/**
+ * The same sentence, naming the file when its name is known.
+ *
+ * «الملف اللي بعته» claimed something the row does not establish: the file may be a document stored in
+ * an earlier turn. The name is what tells the reader which file, so it is used whenever there is one,
+ * and «اللي عندي» is the honest fallback. Review, 17 Dec.
+ */
+export function unreadableFileSentence(fileName?: string | null): string {
+  const name = String(fileName ?? "").trim();
+  if (!name) return PRICE_IN_UNREADABLE_FILE_SENTENCE;
+  return `الرقم ده جوه الملف «${name}»، ومش قادر أقرا الملف.`;
+}
 
 export function figuresMustHaveRowsWithAttachments(
   answer: string,
   attachmentTexts: readonly string[],
   attachmentCount: number,
+  fileName?: string | null,
 ): { verdict: FigureRowVerdict; unreadableFile: boolean; rows: number } {
   const rows = attachmentTexts.map((text) => String(text ?? "")).filter((text) => text.trim().length > 0);
   const unreadableFile = attachmentCount > 0 && rows.length === 0;
   const verdict = figuresMustHaveRows(answer, rows);
   if (unreadableFile && verdict.replaced) {
-    return { verdict: { ...verdict, text: PRICE_IN_UNREADABLE_FILE_SENTENCE }, unreadableFile: true, rows: 0 };
+    return { verdict: { ...verdict, text: unreadableFileSentence(fileName) }, unreadableFile: true, rows: 0 };
   }
   return { verdict, unreadableFile, rows: rows.length };
 }

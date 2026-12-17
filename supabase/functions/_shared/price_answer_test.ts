@@ -126,6 +126,12 @@ Deno.test("a file the person sent backs the figure in the answer", async () => {
   const noText = figuresMustHaveRowsWithAttachments(summary, [], 1);
   assertEquals(noText.verdict.replaced, true);
   assertEquals(noText.verdict.text, PRICE_IN_UNREADABLE_FILE_SENTENCE);
+  assert(!noText.verdict.text.includes("بعته"), `the sentence claims he sent it just now: ${noText.verdict.text}`);
+  // When the name is known it is used, because the name is what says which file.
+  const named = figuresMustHaveRowsWithAttachments(summary, [], 1, "فاتورة ديسمبر.pdf");
+  assertEquals(named.verdict.text, "الرقم ده جوه الملف «فاتورة ديسمبر.pdf»، ومش قادر أقرا الملف.");
+  const stored = figuresMustHaveRowsWithAttachments(summary, [], 1, null);
+  assertEquals(stored.verdict.text, PRICE_IN_UNREADABLE_FILE_SENTENCE);
   assertEquals(noText.unreadableFile, true);
   assert(noText.verdict.text.includes("جوه الملف"), `the sentence does not name the file: ${noText.verdict.text}`);
   assert(!noText.verdict.text.includes("من مصدر"), `the sentence blames the source instead: ${noText.verdict.text}`);

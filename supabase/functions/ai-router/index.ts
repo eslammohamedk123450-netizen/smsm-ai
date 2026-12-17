@@ -7520,10 +7520,13 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
     // no digit at all - a figure that is not there cannot be unsourced.
     let documentTexts: string[] = [];
     let documentCount = 0;
+    let documentName: string | null = null;
+    const evidenceLookupStartedAt = Date.now();
     if (/[0-9\u0660-\u0669]/.test(content) && conversationId) {
       const chatDocument = await newestDocumentForConversation(supabase, { userId: user.id, conversationId });
       if (chatDocument) {
         documentCount = 1;
+        documentName = chatDocument.name;
         documentTexts = (await readDocumentParts(supabase, { userId: user.id, documentId: chatDocument.id })).map((part) => part.text);
       }
     }
@@ -7535,7 +7538,11 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
       content,
       evidenceRows,
       trustedAttachments.length + documentCount,
+      trustedAttachments[0]?.filename ?? documentName,
     );
+    // The two document queries are the only cost this added to a reply that carries a number. Timed so
+    // a slow lookup shows up as a number instead of a feeling. Review, 17 Dec.
+    const evidenceLookupMs = Date.now() - evidenceLookupStartedAt;
     if (figureCheck.verdict.replaced) {
       // A file that produced no text is named as the cause in the sentence and in the row; the gate
       // itself still runs, so a number with no source behind it never passes on this route.
@@ -7573,6 +7580,7 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
       provider_finish_reason: winner.finishReason ?? null,
       refusal: refusal.outcome,
       persona: describeEgyptianDrift(detectEgyptianDrift(content)),
+      evidence_lookup_ms: evidenceLookupMs,
       model_calls: modelInvocationCount,
       first_chunk_ms: Date.now() - startedAt,
       total_ms: Date.now() - startedAt,
