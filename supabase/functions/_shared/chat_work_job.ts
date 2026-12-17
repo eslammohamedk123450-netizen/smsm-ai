@@ -38,7 +38,9 @@ export interface ChatWorkJobDeps {
     errorCode?: string;
     errorMessage?: string;
   }) => Promise<boolean>;
-  fetchImpl?: typeof fetch;
+  /** Required: the job posts to the router and sends through Telegram, and neither may fall back to
+   * the global fetch. */
+  fetchImpl: typeof fetch;
   log?: (event: Record<string, unknown>) => void;
 }
 
@@ -78,6 +80,9 @@ function deliveryResult(outcome: { delivered: boolean; reason?: string; detail?:
 
 /** Runs the work and answers it. Never throws: a job that dies without words is the defect. */
 export async function runChatWorkJob(deps: ChatWorkJobDeps, job: ChatWorkJobRow): Promise<ChatWorkRun> {
+  if (typeof deps.fetchImpl !== "function") {
+    throw new Error("runChatWorkJob needs an injected fetchImpl: the job must never read over the live network");
+  }
   const log = deps.log ?? ((event: Record<string, unknown>) => console.log(JSON.stringify({ fn: "chat_work_job", ...event })));
   const { conversationId, objective } = payloadOf(job);
   const requestId = await chatWorkRequestId(job.id);
@@ -107,7 +112,7 @@ export async function runChatWorkJob(deps: ChatWorkJobDeps, job: ChatWorkJobRow)
   try {
     const session = await deps.sessionForUser(job.user_id);
     if (!session?.accessToken) throw new Error("no_session");
-    const response = await (deps.fetchImpl ?? fetch)(`${deps.supabaseUrl}/functions/v1/ai-router`, {
+    const response = await deps.fetchImpl(`${deps.supabaseUrl}/functions/v1/ai-router`, {
       method: "POST",
       headers: {
         Authorization: `Bearer ${session.accessToken}`,

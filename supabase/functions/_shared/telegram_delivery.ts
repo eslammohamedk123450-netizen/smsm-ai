@@ -33,7 +33,9 @@ export interface DeliverReportResult {
 export interface DeliverReportDeps {
   supabase: TelegramDeliveryClient;
   botToken: string | null;
-  fetchImpl?: (input: string, init?: RequestInit) => Promise<Response>;
+  /** Required: a delivery that falls through to the global fetch is a delivery whose test verdict
+   * depends on the network. */
+  fetchImpl: (input: string, init?: RequestInit) => Promise<Response>;
   apiBase?: string;
 }
 
@@ -70,6 +72,11 @@ async function sendToLinkedChat(
   userId: string,
   message: string,
 ): Promise<DeliverReportResult> {
+  // Before any lookup: a caller that never said how to send is a caller with a bug, and it must not
+  // find out after a database read or by reaching the live network.
+  if (typeof deps.fetchImpl !== "function") {
+    throw new Error("sendToLinkedChat needs an injected fetchImpl: a delivery must never read over the live network");
+  }
   if (!deps.botToken) return { delivered: false, reason: "not_configured" };
 
   let link: { data?: unknown } = {};
@@ -97,7 +104,7 @@ async function sendToLinkedChat(
   const chatId = (chatRow as { telegram_chat_id?: unknown } | undefined)?.telegram_chat_id;
   if (chatId === undefined || chatId === null) return { delivered: false, reason: "no_chat" };
 
-  const fetchImpl = deps.fetchImpl ?? ((url: string, init?: RequestInit) => fetch(url, init));
+  const fetchImpl = deps.fetchImpl;
   const base = (deps.apiBase ?? DEFAULT_API_BASE).replace(/\/+$/, "");
   try {
     const response = await fetchImpl(`${base}/bot${deps.botToken}/sendMessage`, {

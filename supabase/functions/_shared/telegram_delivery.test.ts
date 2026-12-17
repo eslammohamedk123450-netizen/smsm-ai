@@ -1,4 +1,4 @@
-import { assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
+import { assert, assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
 import { buildTaskMessage, deliverTaskReport, type TelegramDeliveryClient } from "./telegram_delivery.ts";
 
 const userId = "123e4567-e89b-42d3-a456-426614174000";
@@ -62,7 +62,7 @@ Deno.test("an unlinked account is reported as unlinked instead of failing the ru
 
 Deno.test("a missing bot token is a normal state, not an error", async () => {
   const result = await deliverTaskReport(
-    { supabase: fakeClient({}), botToken: null },
+    { supabase: fakeClient({}), botToken: null, fetchImpl: () => Promise.reject(new Error("no")) },
     { userId, taskTitle: "t", text: "x" },
   );
   assertEquals(result, { delivered: false, reason: "not_configured" });
@@ -81,4 +81,20 @@ Deno.test("a rejected send is recorded, not thrown", async () => {
     { userId, taskTitle: "t", text: "x" },
   );
   assertEquals(result, { delivered: false, reason: "rejected", detail: "telegram_403" });
+});
+
+// Added with the conversion on 17 Dec: the delivery fell through to the global fetch, so a caller that
+// never said how to send still sent over the live network.
+Deno.test("a delivery with no injected fetch refuses instead of reading the live network", async () => {
+  let threw = false;
+  try {
+    await deliverTaskReport(
+      { supabase: fakeClient({ telegram_links: [{ telegram_user_id: 555 }] }), botToken: "token", fetchImpl: undefined as never },
+      { userId, taskTitle: "t", text: "x" },
+    );
+  } catch (error) {
+    threw = true;
+    assert(String(error).includes("needs an injected fetchImpl"), String(error));
+  }
+  assert(threw, "the delivery ran without a fetch instead of refusing");
 });

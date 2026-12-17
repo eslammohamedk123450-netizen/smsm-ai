@@ -243,7 +243,7 @@ export async function deliverSummaryOnce(
   }
 
   const send = deps.send ?? (async ({ userId, text: body }) =>
-    await deliverMessage({ supabase: deps.client as never, botToken: deps.botToken }, { userId, text: body }));
+    await deliverMessage({ supabase: deps.client as never, botToken: deps.botToken, fetchImpl: fetch }, { userId, text: body }));
   // The mark goes down BEFORE the push, and a failed push clears it. The other order leaves a window
   // between the message going out and the mark landing, and a crash in that window means the next
   // turn sees "not delivered" and sends the same text again. The owner's rule for this product is

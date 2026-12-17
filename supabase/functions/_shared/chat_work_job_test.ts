@@ -1,3 +1,4 @@
+import { assert } from "https://deno.land/std@0.224.0/assert/mod.ts";
 import { chatWorkRequestId } from "./chat_work.ts";
 import { retryUndeliveredAnswers, runChatWorkJob, speakUnspokenFailures, type ChatWorkJobRow } from "./chat_work_job.ts";
 import { workFailureText } from "./chat_work.ts";
@@ -257,4 +258,28 @@ Deno.test("a refusal that can never succeed is closed with its reason, not retri
 
   const swept = await retryUndeliveredAnswers(depsFor(store).deps);
   check(swept.retried === 0 && swept.closed === 0, "a closed refusal was picked up again");
+});
+
+// Added with the conversion on 17 Dec: the job fell through to the global fetch for the router post.
+Deno.test("a chat work job with no injected fetch refuses instead of reading the live network", async () => {
+  let threw = false;
+  try {
+    await runChatWorkJob(
+      {
+        client: { from: () => ({ select: () => ({ eq: () => ({ limit: () => Promise.resolve({ data: [], error: null }) }) }) }) } as never,
+        supabaseUrl: "https://project.supabase.co",
+        serviceRoleKey: "service",
+        botToken: null,
+        sessionForUser: () => Promise.resolve({ accessToken: "jwt" }),
+        finish: () => Promise.resolve(true),
+        fetchImpl: undefined as never,
+        log: () => {},
+      },
+      { id: "j", user_id: "u", job_type: "chat_work", payload: { message: "x" }, attempt_count: 0 } as never,
+    );
+  } catch (error) {
+    threw = true;
+    check(String(error).includes("needs an injected fetchImpl"), String(error));
+  }
+  check(threw, "the job ran without a fetch instead of refusing");
 });

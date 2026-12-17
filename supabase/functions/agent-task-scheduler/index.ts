@@ -291,7 +291,7 @@ async function processUserTask(job: QueueJob, ctx: RunContext): Promise<void> {
       p_error: null,
     });
     const delivery = await deliverTaskReport(
-      { supabase: ctx.admin, botToken: ctx.botToken },
+      { supabase: ctx.admin, botToken: ctx.botToken, fetchImpl: fetch },
       { userId: payload.userId, taskTitle: title, text: outcome.delivered },
     );
     if (!delivery.delivered) console.info("Reminder not delivered:", delivery.reason ?? "unknown");
@@ -380,7 +380,7 @@ async function processUserTask(job: QueueJob, ctx: RunContext): Promise<void> {
     // A run that failed is still something the person should hear about: he was promised a report,
     // and silence would read as "nothing happened". One line, then the queue's own retry decides.
     await deliverTaskReport(
-      { supabase: ctx.admin, botToken: ctx.botToken },
+      { supabase: ctx.admin, botToken: ctx.botToken, fetchImpl: fetch },
       {
         userId: payload.userId,
         taskTitle: title,
@@ -403,7 +403,7 @@ async function processUserTask(job: QueueJob, ctx: RunContext): Promise<void> {
   });
 
   const delivery = await deliverTaskReport(
-    { supabase: ctx.admin, botToken: ctx.botToken },
+    { supabase: ctx.admin, botToken: ctx.botToken, fetchImpl: fetch },
     { userId: payload.userId, taskTitle: title, text: summary },
   );
   if (!delivery.delivered) {
@@ -495,7 +495,7 @@ async function processMailCheck(job: QueueJob, ctx: RunContext): Promise<void> {
         p_seen_ids: [],
       });
       await deliverMessage(
-        { supabase: ctx.admin, botToken: ctx.botToken },
+        { supabase: ctx.admin, botToken: ctx.botToken, fetchImpl: fetch },
         { userId, text: buildPauseText({ rule, status: failure, note }) },
       );
     }
@@ -522,7 +522,7 @@ async function processMailCheck(job: QueueJob, ctx: RunContext): Promise<void> {
             ? "وقفتها مؤقتًا لأنها وصلت حد العشرين في اليوم."
             : "وقفتها مؤقتًا لأن حسابك وصل حد التنبيهات في اليوم.";
         await deliverMessage(
-          { supabase: ctx.admin, botToken: ctx.botToken },
+          { supabase: ctx.admin, botToken: ctx.botToken, fetchImpl: fetch },
           { userId, text: `«${rule.name}» ${why}
 لما تحب ترجعها، قول «شغّل مراقبة ${rule.name}».` },
         );
@@ -535,7 +535,7 @@ async function processMailCheck(job: QueueJob, ctx: RunContext): Promise<void> {
       }
       const text = buildAlertText({ rule, message, body });
       const delivery = await deliverMessage(
-        { supabase: ctx.admin, botToken: ctx.botToken },
+        { supabase: ctx.admin, botToken: ctx.botToken, fetchImpl: fetch },
         { userId, text },
       );
       await ctx.admin.rpc("suly_mail_alert_record", {
@@ -988,7 +988,7 @@ Deno.serve(async (req: Request) => {
           // The day the report is built for is the day that was claimed, passed in
           // rather than read from a second clock.
           buildReport: async (day) => buildDailyReport(await readDaybook(admin, { company, userId: row.user_id, day }), { spend }),
-          telegram: (input) => deliverMessage({ supabase: admin as unknown as TelegramDeliveryClient, botToken }, input),
+          telegram: (input) => deliverMessage({ supabase: admin as unknown as TelegramDeliveryClient, botToken, fetchImpl: fetch }, input),
         });
         if (!result.sent) console.info("Company report not sent:", result.reason);
       }
