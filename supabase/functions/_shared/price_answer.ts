@@ -161,3 +161,21 @@ export function figuresMustHaveRowsWithAttachments(
   }
   return { verdict, unreadableFile, rows: rows.length };
 }
+
+/**
+ * Every piece of evidence this turn carries, in one list.
+ *
+ * The gate used to know one source at a time, and every new one was a new branch that could be
+ * forgotten: the invoice on T4 sat in reference_documents while the gate saw zero rows and deleted a
+ * correct summary. So the sources are counted here, once - attachments on the turn, and the document
+ * stored for the conversation - and the gate asks only whether this list is empty. A new source is one
+ * more spread into this function, not a new branch in the gate.
+ */
+export function turnEvidenceRows(input: {
+  attachmentTexts?: readonly string[];
+  documentTexts?: readonly string[];
+}): string[] {
+  return [...(input.attachmentTexts ?? []), ...(input.documentTexts ?? [])]
+    .map((text) => String(text ?? ""))
+    .filter((text) => text.trim().length > 0);
+}

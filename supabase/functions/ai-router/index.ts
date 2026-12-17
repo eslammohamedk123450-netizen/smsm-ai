@@ -7514,10 +7514,27 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
     // A file the person sent is a source: on 16 Dec at 23:30 an invoice summary was deleted by this
     // gate because the invoice's own amount had no search row behind it. The attachment's text is the
     // row, and a file that produced no text skips the gate rather than cutting a true answer.
+    // The document stored for this conversation is evidence too: on T4 the invoice sat in
+    // reference_documents while the gate saw nothing and deleted a correct summary. One list, built in
+    // one place, so the next source is added there and not in the gate. Skipped when the answer carries
+    // no digit at all - a figure that is not there cannot be unsourced.
+    let documentTexts: string[] = [];
+    let documentCount = 0;
+    if (/[0-9\u0660-\u0669]/.test(content) && conversationId) {
+      const chatDocument = await newestDocumentForConversation(supabase, { userId: user.id, conversationId });
+      if (chatDocument) {
+        documentCount = 1;
+        documentTexts = (await readDocumentParts(supabase, { userId: user.id, documentId: chatDocument.id })).map((part) => part.text);
+      }
+    }
+    const evidenceRows = turnEvidenceRows({
+      attachmentTexts: trustedAttachments.map((asset) => asset.extractedText ?? ""),
+      documentTexts,
+    });
     const figureCheck = figuresMustHaveRowsWithAttachments(
       content,
-      trustedAttachments.map((asset) => asset.extractedText ?? ""),
-      trustedAttachments.length,
+      evidenceRows,
+      trustedAttachments.length + documentCount,
     );
     if (figureCheck.verdict.replaced) {
       // A file that produced no text is named as the cause in the sentence and in the row; the gate
@@ -7792,8 +7809,9 @@ import { staleWorkspaceCutoff, strandedFinalResult, supersededFinalResult } from
 import { answerFreshnessDate, liveFactNewestEvidence, newestSubjectFigure } from "./agent/live_retry.ts";
 import { answerGateRow } from "./answer_gate_row.ts";
 import { distinctDates } from "./agent/single_date.ts";
+import { newestDocumentForConversation, readDocumentParts } from "../_shared/document_store.ts";
 import { dropSecondClock, ensureNotTodaysClause } from "./agent/single_date.ts";
-import { ensureFiguresCarryTheirLink, figuresMustHaveRows, figuresMustHaveRowsWithAttachments, PRICE_NO_LINKED_SOURCE_SENTENCE } from "../_shared/price_answer.ts";
+import { ensureFiguresCarryTheirLink, figuresMustHaveRows, figuresMustHaveRowsWithAttachments, PRICE_NO_LINKED_SOURCE_SENTENCE, turnEvidenceRows } from "../_shared/price_answer.ts";
 import { isToolCallRejection, noToolsBody, shouldRetryEmptyAnswer, withNoToolsInstruction } from "./agent/provider_retry.ts";
 import { boundedReviewerEvidence, boundEvidenceResult, evidenceIssues, evidenceRecord, honestyNotes, SINGLE_READ_CHAR_LIMIT } from "./agent/evidence_state.ts";
 import { parseReviewerVerdict } from "./agent/review_verdict.ts";

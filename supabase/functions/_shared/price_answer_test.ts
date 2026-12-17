@@ -134,3 +134,15 @@ Deno.test("a file the person sent backs the figure in the answer", async () => {
   assertEquals(noFile.verdict.text, PRICE_NO_LINKED_SOURCE_SENTENCE);
   assertEquals(noFile.unreadableFile, false);
 });
+
+Deno.test("the turn's evidence is one list, and a stored document is evidence", async () => {
+  const { turnEvidenceRows } = await import("./price_answer.ts");
+  const rows = turnEvidenceRows({
+    attachmentTexts: ["فاتورة: 51300 جنيه"],
+    documentTexts: ["", "  ", "المبلغ الإجمالي 51300 جنيه"],
+  });
+  assertEquals(rows.length, 2);
+  assertEquals(rows[1], "المبلغ الإجمالي 51300 جنيه");
+  assertEquals(turnEvidenceRows({}).length, 0);
+  assertEquals(turnEvidenceRows({ attachmentTexts: ["", " "], documentTexts: [] }).length, 0);
+});
