@@ -1,9 +1,10 @@
-import { assert, assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
+import { assert, assertEquals, assertRejects } from "https://deno.land/std@0.224.0/assert/mod.ts";
 import {
   assertNoCommittingTool,
   directLoopEnabledForUser,
   directLoopEnabledForUserFromStore,
   resetLoopFlagCache,
+  loadLoopFlag,
   readToolBlock,
   resumeLineFor,
   runDirectLoop,
@@ -453,4 +454,20 @@ Deno.test("the flag cache is per fetch, so one stub cannot answer for the next",
   const off = await directLoopEnabledForUserFromStore(PROOF, flagRow({ enabled: false }), noEnv);
   assertEquals(on, true, "the first read did not see its own stub");
   assertEquals(off, false, "the second read saw the first stub's answer: the cache is shared again");
+});
+
+// Added by the reviewer, 17 Dec. The fix that took the fall-through to the live network out of
+// loadLoopFlag had no test holding it: putting `options.fetchImpl ?? ((url, init) => fetch(url, init))`
+// back left this file green (measured: 61 passed, 0 failed). That fallback is what made the gate read
+// a row out of the live database and hand three tests their verdict, so it is the one line that must
+// not come back, and the throw is the only thing keeping it out.
+Deno.test("the loop flag is never read over the live network: a missing fetchImpl throws", async () => {
+  resetLoopFlagCache();
+  const { fetchImpl: _dropped, ...withoutFetch } = flagRow({ enabled: true, users: [PROOF] });
+  await assertRejects(() => loadLoopFlag(withoutFetch), Error, "needs an injected fetchImpl");
+  await assertRejects(
+    () => directLoopEnabledForUserFromStore(PROOF, withoutFetch, noEnv),
+    Error,
+    "needs an injected fetchImpl",
+  );
 });
