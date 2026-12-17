@@ -297,3 +297,21 @@ Deno.test("a stored token whose session was revoked is replaced, not handed on",
   );
   assert(write, "the fresh session replaces it");
 });
+
+// Added with the conversion on 17 Dec. This one gets a plant because production was running on the
+// fallback: telegram-webhook/index.ts built the provider with no fetch at all, so the live network was
+// the path, not a hypothetical.
+Deno.test("the session provider refuses to be built without an injected fetch", () => {
+  let threw = false;
+  try {
+    createSessionProvider({
+      supabaseUrl: "https://project.supabase.co",
+      serviceRoleKey: "service",
+      fetchImpl: undefined as never,
+    });
+  } catch (error) {
+    threw = true;
+    assert(String(error).includes("needs an injected fetchImpl"), String(error));
+  }
+  assert(threw, "the provider was built without a fetch instead of refusing");
+});
