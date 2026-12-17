@@ -1,5 +1,5 @@
 import { assert, assertEquals, assertStringIncludes } from "https://deno.land/std@0.224.0/assert/mod.ts";
-import { claimsFileCreated, deliveredFile, fileLinkLine, guardFileClaims } from "./file_delivery.ts";
+import { claimsFileCreated, deliveredFile, fileLinkLine, guardFileClaims, guardPictureClaims } from "./file_delivery.ts";
 
 // The reply the deployed app gave on Dec 9: a file claim and a link nothing serves.
 const OBSERVED = "لقد قمت بإنشاء ملف Word فعلي بعنوان فوائد المشي الصباحي.\nيمكنك تحميله من هنا: [morning_walk_benefits.docx](sandbox:/morning_walk_benefits.docx)";
@@ -148,4 +148,22 @@ Deno.test("a reply whose remainder is a real answer keeps it, whole and without 
   assertEquals(kept.text.includes("ملحوظة"), false, kept.text);
   assertEquals(kept.text.trim(), "المبلغ الإجمالي 51,300 جنيه وآخر ميعاد للسداد 20 ديسمبر 2026.", kept.text);
   assertEquals(kept.suffix, "", "a good answer was handed a note");
+});
+
+Deno.test("a picture claim with no picture: the sentence goes, no note is added", () => {
+  // The picture half of the same rule: a guard removes the wrong sentence and leaves the answer. It
+  // does not append a note about the reply - «ملحوظة:» is the guard talking, and on 17 Dec that habit
+  // cost a whole invoice summary.
+  const text = "اتفضل الصورة اللي طلبتها.\nالصورة كانت لقطة من التراس بتاع البيت، والجو كان صافي.";
+  const out = guardPictureClaims(text, false, true);
+  assertEquals(out.changed, true);
+  assertEquals(out.text.includes("اتفضل الصورة"), false, `the claim survived: ${out.text}`);
+  assertEquals(out.text.includes("ملحوظة"), false, `a note reached the person: ${out.text}`);
+  assertEquals(out.text.trim(), "الصورة كانت لقطة من التراس بتاع البيت، والجو كان صافي.");
+});
+
+Deno.test("a turn that was only a picture claim gets one plain sentence", () => {
+  const out = guardPictureClaims("اتفضل الصورة اللي طلبتها 🖼️\n\n![](https://example.com/fake.png)", false, true);
+  assertEquals(out.text.includes("example.com/fake.png"), false, "the invented image link survived");
+  assertEquals(out.text.trim(), "مش قدرت أطلع الصورة دي فعليًا. لو عايزها جرّب تطلبها تاني.");
 });

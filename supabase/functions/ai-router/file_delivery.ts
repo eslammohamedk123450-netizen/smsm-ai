@@ -175,11 +175,17 @@ const PICTURE_CLAIMS: RegExp[] = [
   new RegExp(String.raw`${PICTURE_NOUN.source}[^.!?\n]{0,25}(?:جاهزة|اتعملت|تحت|دي|above|below)`, "iu"),
 ];
 
-/** The sentence a turn gets when no picture came out of it. */
+/**
+ * The one sentence a turn gets when its only content was a claim of a picture.
+ *
+ * It is an answer, not a note about an answer. It used to open with «ملحوظة:» and stand after (or
+ * instead of) the reply, which is the same thing that cost the invoice summary on 17 Dec: a guard
+ * talking about the reply instead of fixing it.
+ */
 export function noPictureNote(arabic: boolean): string {
   return arabic
-    ? "ملحوظة: ما اتعملتش صورة فعلية في الرد ده. لو عايزها جرّب تطلبها تاني."
-    : "Note: no picture was actually made in this reply. Ask for it again if you want it.";
+    ? "مش قدرت أطلع الصورة دي فعليًا. لو عايزها جرّب تطلبها تاني."
+    : "I couldn't actually make that picture. Ask for it again if you want it.";
 }
 
 /**
@@ -207,7 +213,10 @@ export function guardPictureClaims(text: string, made: boolean, arabic: boolean)
     .replace(/\n{3,}/g, "\n\n")
     .trimEnd();
   if (kept === original.trimEnd()) return { text: original, changed: false };
-  return { text: `${kept}\n\n${noPictureNote(arabic)}`.trimStart(), changed: true };
+  // The wrong sentences are gone; what is left is the answer, and nothing is added after it. A reply
+  // that was only the claim gets one plain sentence instead of a note about the words above it.
+  if (!kept.trim() || !startsAnAnswer(kept)) return { text: noPictureNote(arabic), changed: true };
+  return { text: kept, changed: true };
 }
 
 /**

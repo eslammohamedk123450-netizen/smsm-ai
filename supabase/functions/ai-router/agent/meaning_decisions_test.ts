@@ -141,7 +141,8 @@ Deno.test("a reply that claims a picture it did not make is cleaned", () => {
   const guarded = guardPictureClaims(claimed, false, true);
   assertEquals(guarded.changed, true);
   assertEquals(guarded.text.includes("example.com/fake.png"), false, "the invented image link survived");
-  assertEquals(guarded.text.includes("ما اتعملتش صورة"), true, "the note does not say no picture was made");
+  assertEquals(guarded.text.includes("ملحوظة"), false, `a note reached the person: ${guarded.text}`);
+  assertEquals(guarded.text.trim(), "مش قدرت أطلع الصورة دي فعليًا. لو عايزها جرّب تطلبها تاني.", guarded.text);
   // With a real file the same words stand.
   assertEquals(guardPictureClaims(claimed, true, true).changed, false);
   // A refusal is not a claim.
