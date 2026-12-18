@@ -185,3 +185,15 @@ Deno.test("the decision rules fit the budget the small prompt was built for", ()
   const tokens = Math.ceil(chars / 4);
   assert(tokens < 300, `the decision rules are about ${tokens} tokens, over the 300 budget`);
 });
+
+Deno.test("a missing recipient is a message written out, not a form", () => {
+  // 17 Dec on v564: the landlord and the broken boiler, «send them an email», and the planner answered
+  // «who should I send it to, and what should it say?» with create_draft on its surface. A missing
+  // recipient is not a clarify: the message is written out, the address is the one question.
+  const prompt = buildPlannerSystemPrompt([{ name: "gmail.create_draft", description: "Leave a draft", effect: "write" }]);
+  assert(prompt.includes("clarify is only for confirming a destructive action"), "the clarify rule is not in the planner prompt");
+  assert(prompt.includes("A missing recipient is not a clarify"), "the rule does not say a missing recipient is not a clarify");
+  assert(/write the whole message in your reply/u.test(prompt), "the rule does not say to write the message out");
+  assert(/call no write tool/u.test(prompt), "the rule does not say to call no write tool for it");
+  assertEquals(PLANNER_RULES.some((rule) => rule.startsWith("clarify is only for confirming a destructive action")), true);
+});
