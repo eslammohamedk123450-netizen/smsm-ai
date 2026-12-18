@@ -260,9 +260,39 @@ async function probeModel(
   }
 }
 
-async function getProviderKey(serviceClient: SupabaseClient, providerId: number): Promise<string | null> {
-  const { data, error } = await serviceClient.rpc("suly_service_get_provider_api_key", { p_provider_id: providerId });
-  return !error && typeof data === "string" && data.length > 0 ? data : null;
+// The probe must resolve a credential the same way the router does, or it measures something
+// nobody serves. The router asks suly_service_get_active_provider_key(provider, model), which
+// reads the rotation table ai_provider_keys; this file used to ask
+// suly_service_get_provider_api_key, which reads ai_providers.api_key_vault_id - a column that is
+// NULL for every provider that moved to rotation. On 17 Dec that made the probe record
+// credential_unavailable against healthy models, and three of those restricted 13 of them at
+// 09:00, emptying the planner pool. Same question, same way, one source of truth.
+async function getModelKey(
+  serviceClient: SupabaseClient,
+  providerId: number,
+  modelIdentifier: string,
+): Promise<string | null> {
+  const { data, error } = await serviceClient.rpc("suly_service_get_active_provider_key", {
+    p_provider_id: providerId,
+    p_model_identifier: modelIdentifier,
+  });
+  if (!error) {
+    const row = (Array.isArray(data) ? data[0] : data) as
+      | { configured?: boolean; api_key?: string | null }
+      | null
+      | undefined;
+    // configured === false means "this provider has no rotation rows": the legacy single key is
+    // the answer, exactly as the router treats it. A configured row with no key means the chain is
+    // exhausted or every key is disabled, which is a credential fact, not a model failure - the
+    // recorder leaves that out of the restriction count (see suly_record_model_probe).
+    if (row && row.configured !== false) {
+      return typeof row.api_key === "string" && row.api_key.length > 0 ? row.api_key : null;
+    }
+  }
+  const { data: legacy, error: legacyError } = await serviceClient.rpc("suly_service_get_provider_api_key", {
+    p_provider_id: providerId,
+  });
+  return !legacyError && typeof legacy === "string" && legacy.length > 0 ? legacy : null;
 }
 
 // Flexible probe cadence: healthy enabled models get 3 checks/day (480 min),
@@ -405,7 +435,7 @@ async function runManualTest(serviceClient: SupabaseClient, modelId: number): Pr
     return jsonResponse({ model_id: model.id, status: "error", duration_ms: 0, error_code: "provider_disabled" });
   }
 
-  const apiKey = await getProviderKey(serviceClient, provider.id);
+  const apiKey = await getModelKey(serviceClient, provider.id, model.model_identifier);
   const result = apiKey
     ? await probeModel(model, provider, apiKey, MANUAL_PROBE_PROMPT, MANUAL_PROBE_TIMEOUT_MS)
     : { status: "error", duration_ms: 0, error_code: "credential_unavailable" } satisfies ProbeResult;
@@ -458,11 +488,17 @@ async function runScheduledChecks(serviceClient: SupabaseClient): Promise<Respon
     .limit(500);
   if (providerError) return jsonResponse({ error: "Could not load enabled providers." }, 500);
   const providers = new Map<number, ProviderRow>((providerData ?? []).map((row) => [Number(row.id), row as ProviderRow]));
-  const providerKeys = new Map<number, string | null>();
-  await Promise.all(providerIds.map(async (providerId) => {
-    const provider = providers.get(providerId);
-    if (provider) providerKeys.set(providerId, await getProviderKey(serviceClient, providerId));
-  }));
+  // One credential per model, not per provider: a rotation key may cover some of a provider's
+  // models and not others, and the router resolves per model.
+  const modelKeys = new Map<string, string | null>();
+  const keyFor = async (model: ModelRow): Promise<string | null> => {
+    const cacheKey = `${model.provider_id}:${model.model_identifier}`;
+    if (modelKeys.has(cacheKey)) return modelKeys.get(cacheKey) ?? null;
+    const resolved = await getModelKey(serviceClient, model.provider_id, model.model_identifier);
+    modelKeys.set(cacheKey, resolved);
+    return resolved;
+  };
+  await Promise.all(models.map((model) => keyFor(model)));
   const intervals = await getProbeIntervals(serviceClient);
   const { data: healthData, error: healthError } = await serviceClient
     .from("ai_model_health")
@@ -490,7 +526,7 @@ async function runScheduledChecks(serviceClient: SupabaseClient): Promise<Respon
     if (existingError) return "error";
     if (existing) return "skipped";
 
-    const apiKey = providerKeys.get(provider.id);
+    const apiKey = await keyFor(model);
     const result: ProbeResult = !apiKey
       ? { status: "error", duration_ms: 0, error_code: "credential_unavailable" }
       : await probeModel(model, provider, apiKey);
