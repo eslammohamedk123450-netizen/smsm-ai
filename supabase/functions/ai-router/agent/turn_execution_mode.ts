@@ -51,7 +51,7 @@ export interface TurnExecutionModeInput {
 export function chooseTurnExecutionMode(input: TurnExecutionModeInput): ExecutionMode {
   const requestedExecutionMode = input.requestedMode;
   if (input.chatWorkCall) return "agent";
-  if (input.plainChat && !input.internalBrainCall && requestedExecutionMode !== "auto") return "chat";
+  if (input.plainChat && !input.internalBrainCall && requestedExecutionMode === "chat") return "chat";
   const message = stripVoiceMarker(input.latestUserMessage);
   return resolveRequestExecutionMode({
     requestedMode: requestedExecutionMode,
