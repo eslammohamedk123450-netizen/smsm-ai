@@ -1,6 +1,8 @@
 import { plainChatEnabled } from "./plain_chat.ts";
 import { applyEgyptianPersona } from "./egyptian_persona.ts";
 import { EGYPTIAN_PERSONA_MARKER } from "./egyptian_persona.ts";
+import { classifyIntent } from "./intent_classifier.ts";
+import { chooseTurnExecutionMode } from "../ai-router/agent/turn_execution_mode.ts";
 
 function check(condition: unknown, message: string): asserts condition {
   if (!condition) throw new Error(message);
@@ -34,25 +36,76 @@ Deno.test("what the model receives on the plain path: the persona, the memory, a
   check(sent.some((message) => message.role === "user" && message.content === "صباح الخير يا سولي"), "his words arrive unchanged");
 });
 
-Deno.test("the switch is wired: nothing that reads a word runs on a plain turn", async () => {
-  // The body test proves what the model receives; this proves nothing else gets a look at his
-  // sentence on the way there. Both matter: a switch that is defined and not wired is the shape of
-  // every guard that never fired.
+/**
+ * The switch, measured on the decision instead of on the lines that spell it.
+ *
+ * This test used to assert six `source.includes(...)` needles. The properties that are behaviour are
+ * called now; the two detector gates stay text and are named as text, because they are still lines
+ * inside index.ts (:1579, :1587) and no test can import handleRequest.
+ */
+function modeFor(input: {
+  requestedMode?: "chat" | "agent" | "auto";
+  plainChat: boolean;
+  internalBrainCall?: boolean;
+  chatWorkCall?: boolean;
+  text: string;
+}): "chat" | "agent" {
+  return chooseTurnExecutionMode({
+    requestedMode: input.requestedMode,
+    chatWorkCall: input.chatWorkCall ?? false,
+    plainChat: input.plainChat,
+    internalBrainCall: input.internalBrainCall ?? false,
+    intent: classifyIntent(input.text).intent,
+    hasConnectorRequest: false,
+    hasAttachments: false,
+    latestUserMessage: input.text,
+    previousUserMessages: [],
+  });
+}
+
+const WORK = "لخص لي الفصل التاني";
+
+Deno.test("the switch is wired: a plain turn that asked for chat stays chat, and a brain call is not downgraded", () => {
+  // A caller who asks for chat gets chat, even when the sentence is work.
+  check(modeFor({ requestedMode: "chat", plainChat: true, text: WORK }) === "chat", "a door that asked for chat was overridden");
+  // Not `plainChat ? "chat"`: an internal brain call carries an agent job and must keep the agent path
+  // when the router is the one deciding. Caught in review on 15 Dec, when the switch as written would
+  // have downgraded every brain worker to prose.
+  check(
+    modeFor({ requestedMode: "auto", plainChat: true, internalBrainCall: true, text: WORK }) === "agent",
+    "an internal brain call was downgraded to plain chat when the router was deciding",
+  );
+  // The case that guard actually decides: a brain call whose door asked for the agent path.
+  check(
+    modeFor({ requestedMode: "agent", plainChat: true, internalBrainCall: true, text: WORK }) === "agent",
+    "a brain call whose door asked for the agent path was answered in plain chat",
+  );
+  // Measured on 18 Dec, after the decision moved into the module: with the early return keyed on an
+  // explicit "chat", removing `!internalBrainCall` changes nothing observable - resolveExecutionMode
+  // answers an explicit chat request with chat before it ever looks at the brain flag, and every other
+  // mode falls through to it. So the two assertions above describe the behaviour and no longer
+  // discriminate that guard. The plant that does turn this test red is the one below: the absent mode
+  // read as a chat request.
+  // "auto" is a request for the router to decide, which is a decision, not a chat.
+  check(modeFor({ requestedMode: "auto", plainChat: true, text: WORK }) === "agent", "auto was answered as if it were chat");
+  // And a door that sends no mode at all - which is what the door does - is a request to decide too.
+  // This is the 17 Dec fix, written on release/v1 as `requestedExecutionMode === "chat" ? "chat"`:
+  // every door turn was answered on chat with no tool on its surface because absence was read as chat.
+  check(
+    modeFor({ requestedMode: undefined, plainChat: true, text: WORK }) === "agent",
+    "an absent mode was read as a chat request: that is the 17 Dec regression",
+  );
+  // A handed-off work turn is the agent path whatever the door asked for.
+  check(modeFor({ requestedMode: "chat", plainChat: true, chatWorkCall: true, text: WORK }) === "agent", "a work turn was forced back to chat");
+});
+
+Deno.test("the two word-reading detectors are still gated on the plain surface, and that is read as text", async () => {
+  // No behavioural form: these two expressions live in index.ts, which cannot be imported. Stated as
+  // text on purpose, and named as the weaker check it is.
   const source = await Deno.readTextFile(new URL("../ai-router/index.ts", import.meta.url));
-  const wired = [
-    "const plainChat = plainChatEnabled();",
+  const gates = [
     "plainChat ? null : detectComposioToolkitRequestFromConversation",
     "plainChat ? [] : detectComposioMultiReadRequest",
-    // Not `plainChat ? "chat"`: an internal brain call carries an agent job and must keep the
-    // agent path resolveRequestExecutionMode gives it. Caught in review on 15 Dec - the switch as
-    // written would have downgraded every brain worker to prose.
-    "plainChat && !internalBrainCall",
-    // And an explicit auto is a request to decide, so the fast path must not take it: on 17 Dec every
-    // door turn said auto and was answered on chat with no tool on its surface. Pinned as the guard
-    // itself rather than the whole expression, because pinning the expression is what made this test
-    // red on a change that kept every property it names.
-    'requestedExecutionMode !== "auto" ? "chat"',
-    "internalBrainCall || plainChat",
   ];
-  for (const needle of wired) check(source.includes(needle), `the switch is not wired at: ${needle}`);
+  for (const needle of gates) check(source.includes(needle), `the switch is not wired at: ${needle}`);
 });
