@@ -197,33 +197,16 @@ Deno.test("a missing recipient is a message written out, not a form", () => {
   assert(/call no write tool/u.test(prompt), "the rule does not say to call no write tool for it");
   assertEquals(PLANNER_RULES.some((rule) => rule.startsWith("clarify is only for confirming a destructive action")), true);
 });
-Deno.test("the tools the message points at come first, and every tool is still listed", () => {
-  // 18 Dec: 199 tools flat in catalog order, and no tool ran in 10 tasks. The ranking goes into the
-  // prompt as order, never as a decision.
-  const tools = [
-    { name: "gmail.create_draft", description: "Leave a draft", effect: "write" as const },
-    { name: "task.create", description: "A reminder at a time", effect: "write" as const },
-    { name: "reading.invoice_extract", description: "Read an invoice file", effect: "read" as const },
-    { name: "media.image_generate", description: "Make a picture", effect: "write" as const },
-  ];
-  const prompt = buildPlannerSystemPrompt(tools, { closest: ["reading.invoice_extract", "task.create"] });
-  assert(prompt.includes("Closest to this message, first"), "the prompt does not say what the order means");
-  assert(prompt.includes("This is an order, not a decision"), "the prompt does not say the planner still chooses");
-  const ranked = prompt.indexOf("reading.invoice_extract");
-  const restHeading = prompt.indexOf("Every other tool:");
-  assert(ranked > 0 && restHeading > ranked, "the ranked tools are not above the rest");
-  for (const tool of tools) assert(prompt.includes(tool.name), `${tool.name} fell out of the list`);
-  assert(prompt.indexOf("media.image_generate") > restHeading, "an unranked tool is above the heading");
-});
-
-Deno.test("a message that matches no tool says so, and hides nothing", () => {
-  // «أختي منة في إسكندرية» ranked nothing at all. An empty ranking that stays silent reads as a
-  // complete list with no tool for the request.
+Deno.test("the list carries no ranking, and says so", () => {
+  // 18 Dec, the twenty: the right tool was first in 0 of 20 and in the top three in 1 of 20. The
+  // ranking cost 1,245 characters and pointed at the wrong tools, so it is out of the list. What
+  // changed the behaviour on v572 was the sentence, and the sentence is always here now.
   const tools = [
     { name: "gmail.create_draft", description: "Leave a draft", effect: "write" as const },
     { name: "task.create", description: "A reminder at a time", effect: "write" as const },
   ];
-  const prompt = buildPlannerSystemPrompt(tools, { closest: [] });
-  assert(prompt.includes("nothing is ranked"), "the prompt does not say the ranking found nothing");
-  for (const tool of tools) assert(prompt.includes(tool.name), `${tool.name} fell out of the list`);
+  const prompt = buildPlannerSystemPrompt(tools);
+  assert(prompt.includes("The order is the catalog's, not a ranking"), "the list does not say what its order means");
+  assert(prompt.includes("do not read a list you do not recognise as an answer"), "the sentence that carried v572 is gone");
+  assertEquals(prompt.includes("Closest to this message"), false, "the ranking is back in the list");
 });

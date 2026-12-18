@@ -26,6 +26,7 @@ import { explicitlyMentionedFamilies } from "./capability_door.ts";
 import { familySkillIds } from "./skill_tools.ts";
 import type { AgentTool } from "./orchestrator.ts";
 import { DECISION_RULES } from "./planner_rules.ts";
+import { plannerPurposeFor } from "./tool_purposes_ar.ts";
 
 /** The rules that keep a step from going wrong, each one already paid for once. */
 /**
@@ -69,7 +70,7 @@ export const PLANNER_RULES: readonly string[] = [
 export function describeTools(tools: readonly AgentTool[]): string {
   return tools
     .filter((tool) => tool.available !== false)
-    .map((tool) => `${tool.name} - ${shortDescription(tool.description)}${requiredFieldNote(tool)}`)
+    .map((tool) => `${tool.name} - ${plannerPurposeFor(tool.name) ?? shortDescription(tool.description)}${requiredFieldNote(tool)}`)
     .join("\n");
 }
 
