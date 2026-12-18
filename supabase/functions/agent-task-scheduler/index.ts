@@ -11,21 +11,6 @@ import { runDirectTurn } from "../_shared/direct_turn.ts";
 import { deliverMessage, deliverTaskReport, type TelegramDeliveryClient } from "../_shared/telegram_delivery.ts";
 import { reminderRunOutcome } from "../_shared/reminder_run.ts";
 import { claimAgentJob, releaseAgentJobClaim, requeueAgentTaskJob } from "../_shared/job_claim.ts";
-import {
-  buildAlertText,
-  buildPauseText,
-  cursorOf,
-  gmailQueryFor,
-  newForRule,
-  readMessages,
-  ruleMatches,
-  shapeOf,
-  seenIdsOf,
-  type MailMessage,
-  type MailRule,
-} from "../_shared/mail_watch.ts";
-import { gmailExecutorFor } from "../ai-router/skills/gmail/executor.ts";
-import { GMAIL_READ_SLUGS } from "../ai-router/skills/gmail/skills.ts";
 import { createSessionProvider, type SessionProvider } from "../telegram-webhook/session.ts";
 // The company's tasks ride on this queue: their departments are ordinary
 // brain_task jobs, and a company task is closed here once every part is in.
@@ -66,7 +51,7 @@ export interface RunContext {
  * chat_work job itself, through the generic agent route and a free model that had nothing to read.
  * A second way to run the work is a second answer, so the tick wakes the worker instead.
  */
-export type JobRoute = "chat_work" | "worker" | "user_task" | "mail_check" | "brain_task" | "unsupported";
+export type JobRoute = "chat_work" | "worker" | "user_task" | "brain_task" | "unsupported";
 
 export function jobRoute(jobType: string): JobRoute {
   switch (jobType) {
@@ -81,8 +66,6 @@ export function jobRoute(jobType: string): JobRoute {
       return "worker";
     case "user_task":
       return "user_task";
-    case "mail_check":
-      return "mail_check";
     case "brain_task":
       return "brain_task";
     default:
@@ -426,146 +409,6 @@ async function processUserTask(job: QueueJob, ctx: RunContext): Promise<void> {
  *  one check into twenty messages. */
 const MAIL_PER_RULE_PER_CHECK = 3;
 
-/** One account's mail, read once, filtered for every rule that account has. */
-async function processMailCheck(job: QueueJob, ctx: RunContext): Promise<void> {
-  const userId = typeof job.payload?.user_id === "string" ? job.payload.user_id : "";
-  if (!userId || userId !== job.user_id) {
-    await finishAndSettle(ctx.admin, job, ctx.workerId, null, "failed", {
-      errorCode: "invalid_mail_check_payload",
-      errorMessage: "The queued mail check does not belong to the account it names.",
-    });
-    return;
-  }
-
-  const { data: ruleRows } = await ctx.admin.rpc("suly_mail_rules_for", { p_user_id: userId });
-  const rules = (Array.isArray(ruleRows) ? ruleRows : []).filter((row: MailRule) => row.state === "active") as MailRule[];
-  if (!rules.length) {
-    await finishAndSettle(ctx.admin, job, ctx.workerId, null, "completed", { result: { checked: 0, rules: 0 } });
-    return;
-  }
-
-  // Every rule's own place in the mailbox: the batch starts at the oldest one, so no rule loses
-  // messages because a sibling rule was created later.
-  let oldest = Number.POSITIVE_INFINITY;
-  for (const rule of rules) {
-    const at = rule.cursor_at ? Date.parse(rule.cursor_at) : Number.NaN;
-    if (Number.isFinite(at) && at < oldest) oldest = at;
-  }
-  const cursorSeconds = Number.isFinite(oldest) ? Math.floor(oldest / 1000) : null;
-
-  let messages: MailMessage[] = [];
-  let rawShape: string[] = [];
-  let failure: "no_connection" | "failed" | null = null;
-  let note = "";
-  try {
-    // The list the gmail skills themselves are built from, not the catalog helper's list: the
-    // checker stands on the same allowlist as the live read path, so it cannot pass here and be
-    // refused in production. Listing mail is all it may do.
-    const slug = "GMAIL_FETCH_EMAILS";
-    if (!GMAIL_READ_SLUGS.has(slug)) throw new Error("tool_not_allowed");
-    const execute = await gmailExecutorFor(ctx.admin);
-    const answer = await execute(userId, slug, {
-      query: gmailQueryFor(cursorSeconds),
-      max_results: 25,
-    });
-    if (answer.ok) {
-      messages = readMessages(answer.data);
-      // Kept in the job result, content-free: the first real answer is how the shape tests stop
-      // being guesses.
-      rawShape = shapeOf(answer.data);
-    }
-    else {
-      note = String(answer.error ?? "").slice(0, 120);
-      failure = note.includes("not_connected") ? "no_connection" : "failed";
-    }
-  } catch (error) {
-    note = (error as Error).message.slice(0, 120);
-    failure = "failed";
-  }
-
-  if (failure) {
-    // A monitor that stops watching silently is worse than no monitor: he hears it once, and the
-    // rule records that it stopped instead of looking alive.
-    for (const rule of rules) {
-      await ctx.admin.rpc("suly_mail_rule_report", {
-        p_rule_id: rule.id,
-        p_status: failure,
-        p_note: note,
-        p_cursor_at: null,
-        p_seen_ids: [],
-      });
-      await deliverMessage(
-        { supabase: ctx.admin, botToken: ctx.botToken, fetchImpl: fetch },
-        { userId, text: buildPauseText({ rule, status: failure, note }) },
-      );
-    }
-    await finishAndSettle(ctx.admin, job, ctx.workerId, null, "completed", {
-      result: { checked: 0, rules: rules.length, status: failure },
-    });
-    return;
-  }
-
-  const batchCursor = cursorOf(messages);
-  const seen = seenIdsOf(messages);
-  let alerted = 0;
-
-  for (const rule of rules) {
-    const fresh = newForRule(rule, messages).filter((message) => ruleMatches(rule, message));
-    let acted = 0;
-    for (const message of fresh.slice(0, MAIL_PER_RULE_PER_CHECK)) {
-      const { data: cap } = await ctx.admin.rpc("suly_mail_alert_take", { p_rule_id: rule.id });
-      const decision = (cap ?? {}) as { allowed?: boolean; reason?: string; limit?: number };
-      if (decision.allowed !== true) {
-        const why = decision.reason === "hour_cap"
-          ? "وقفتها مؤقتًا لأنها كترت أكتر من خمس مرات في الساعة."
-          : decision.reason === "day_cap"
-            ? "وقفتها مؤقتًا لأنها وصلت حد العشرين في اليوم."
-            : "وقفتها مؤقتًا لأن حسابك وصل حد التنبيهات في اليوم.";
-        await deliverMessage(
-          { supabase: ctx.admin, botToken: ctx.botToken, fetchImpl: fetch },
-          { userId, text: `«${rule.name}» ${why}
-لما تحب ترجعها، قول «شغّل مراقبة ${rule.name}».` },
-        );
-        break;
-      }
-
-      let body: string | null = null;
-      if (rule.action === "summarise" || rule.action === "draft") {
-        body = await askForMailHelp(ctx, userId, rule, message);
-      }
-      const text = buildAlertText({ rule, message, body });
-      const delivery = await deliverMessage(
-        { supabase: ctx.admin, botToken: ctx.botToken, fetchImpl: fetch },
-        { userId, text },
-      );
-      await ctx.admin.rpc("suly_mail_alert_record", {
-        p_rule_id: rule.id,
-        p_message_id: message.id,
-        p_subject: message.subject,
-        p_from_address: message.from,
-        p_received_at: message.receivedAt,
-        p_action: rule.action,
-        p_delivered: delivery.delivered,
-        p_note: delivery.reason ?? null,
-      });
-      acted += 1;
-      alerted += 1;
-    }
-
-    await ctx.admin.rpc("suly_mail_rule_report", {
-      p_rule_id: rule.id,
-      p_status: "ok",
-      p_note: acted ? `acted_on:${acted}` : null,
-      p_cursor_at: batchCursor,
-      p_seen_ids: seen,
-    });
-  }
-
-  await finishAndSettle(ctx.admin, job, ctx.workerId, null, "completed", {
-    result: { checked: messages.length, rules: rules.length, alerted, shape: rawShape },
-  });
-}
-
 /**
  * The task's own thread, so a direct-path run continues the conversation the router used to carry.
  * Best effort: a task with no conversation yet simply starts from its brief.
@@ -586,56 +429,6 @@ async function taskHistory(
     .filter((row: { role?: string; content?: string }) => row.role === "user" || row.role === "assistant")
     .reverse()
     .map((row: { role: "user" | "assistant"; content: string }) => ({ role: row.role, content: row.content }));
-}
-
-/** A summary or a draft is one model call, on the same route a chat message takes. */
-async function askForMailHelp(
-  ctx: RunContext,
-  userId: string,
-  rule: MailRule,
-  message: MailMessage,
-): Promise<string | null> {
-  const ask = rule.action === "draft"
-    ? "اكتب مسودة رد قصيرة على الإيميل ده بالمصري، جاهزة للمراجعة. اكتب المسودة بس، من غير شرح."
-    : "لخّص الإيميل ده في سطرين بالمصري: مين بيقول إيه، وإيه المطلوب مني.";
-  const words = `${ask}\n\nمن: ${message.from}\nالموضوع: ${message.subject}\n\n${message.snippet}`;
-
-  // The direct path first. A summary or a draft is writing, and writing is what the new path does,
-  // so this surface reaches the same file the chat door reaches instead of the router.
-  // The router call below survives only as the migration's fallback, for an ask the direct path
-  // refuses. Since v86 that refusal is the model's own TOOL verdict, not a word list.
-  const direct = await runDirectTurn(
-    { supabaseUrl: ctx.supabaseUrl, serviceRoleKey: ctx.serviceRoleKey, fetchImpl: fetch },
-    { userId, conversationId: null, message: words },
-  );
-  if (direct.kind === "answered") return direct.text.slice(0, 1500);
-  if (direct.kind === "failed") return null;
-
-  try {
-    const session = await ctx.sessions.forUser(userId, null);
-    const response = await fetch(`${ctx.supabaseUrl}/functions/v1/ai-router`, {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${session.accessToken}`,
-        apikey: ctx.serviceRoleKey,
-        "Content-Type": "application/json",
-        Accept: "application/json",
-      },
-      body: JSON.stringify({
-        request_id: crypto.randomUUID(),
-        messages: [{ role: "user", content: words }],
-        routing_mode: "auto",
-        model_profile_key: "auto",
-        execution_mode: "auto",
-        stream: false,
-      }),
-    });
-    const result = await response.json().catch(() => ({}));
-    const content = result?.response?.choices?.[0]?.message?.content;
-    return typeof content === "string" && content.trim() ? content.trim().slice(0, 1500) : null;
-  } catch {
-    return null;
-  }
 }
 
 async function processJob(job: QueueJob, ctx: RunContext): Promise<void> {
@@ -735,11 +528,6 @@ async function processJob(job: QueueJob, ctx: RunContext): Promise<void> {
 
   if (job.job_type === "user_task") {
     await processUserTask(job, ctx);
-    return;
-  }
-
-  if (job.job_type === "mail_check") {
-    await processMailCheck(job, ctx);
     return;
   }
 
@@ -916,30 +704,7 @@ Deno.serve(async (req: Request) => {
   if (tasksError) console.error("Due task check failed:", tasksError.code ?? "database_error");
   else if (Number(queuedTasks ?? 0) > 0) console.info("Queued due tasks:", Number(queuedTasks));
 
-  // Mail watch: one job per account that has a rule due, carrying only the account. The check
-  // itself reads the rules, so a rule edited between the tick and the claim is still honoured.
-  const { data: mailAccounts, error: mailError } = await admin.rpc("suly_mail_rules_due", { p_limit: 5 });
-  if (mailError) console.error("Mail watch due check failed:", mailError.code ?? "database_error");
-  else if (Array.isArray(mailAccounts) && mailAccounts.length) {
-    const bucket = Math.floor(Date.now() / 60000);
-    for (const row of mailAccounts as Array<{ user_id?: unknown }>) {
-      const userId = typeof row?.user_id === "string" ? row.user_id : "";
-      if (!userId) continue;
-      try {
-        await enqueueAgentTask(admin, {
-          userId,
-          jobType: "mail_check",
-          payload: { user_id: userId },
-          idempotencyKey: `mail:${userId}:${bucket}`,
-          priority: 1,
-          maxAttempts: 2,
-        });
-      } catch (error) {
-        console.warn("Mail check could not be queued:", (error as Error).message.slice(0, 120));
-      }
-    }
-    console.info("Queued mail checks:", mailAccounts.length);
-  }
+
 
   const workerId = `scheduled-brain-batch-${crypto.randomUUID()}`;
   const { data, error } = await admin.rpc("claim_agent_task_jobs", {
