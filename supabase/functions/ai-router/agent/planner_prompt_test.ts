@@ -197,3 +197,33 @@ Deno.test("a missing recipient is a message written out, not a form", () => {
   assert(/call no write tool/u.test(prompt), "the rule does not say to call no write tool for it");
   assertEquals(PLANNER_RULES.some((rule) => rule.startsWith("clarify is only for confirming a destructive action")), true);
 });
+Deno.test("the tools the message points at come first, and every tool is still listed", () => {
+  // 18 Dec: 199 tools flat in catalog order, and no tool ran in 10 tasks. The ranking goes into the
+  // prompt as order, never as a decision.
+  const tools = [
+    { name: "gmail.create_draft", description: "Leave a draft", effect: "write" as const },
+    { name: "task.create", description: "A reminder at a time", effect: "write" as const },
+    { name: "reading.invoice_extract", description: "Read an invoice file", effect: "read" as const },
+    { name: "media.image_generate", description: "Make a picture", effect: "write" as const },
+  ];
+  const prompt = buildPlannerSystemPrompt(tools, { closest: ["reading.invoice_extract", "task.create"] });
+  assert(prompt.includes("Closest to this message, first"), "the prompt does not say what the order means");
+  assert(prompt.includes("This is an order, not a decision"), "the prompt does not say the planner still chooses");
+  const ranked = prompt.indexOf("reading.invoice_extract");
+  const restHeading = prompt.indexOf("Every other tool:");
+  assert(ranked > 0 && restHeading > ranked, "the ranked tools are not above the rest");
+  for (const tool of tools) assert(prompt.includes(tool.name), `${tool.name} fell out of the list`);
+  assert(prompt.indexOf("media.image_generate") > restHeading, "an unranked tool is above the heading");
+});
+
+Deno.test("a message that matches no tool says so, and hides nothing", () => {
+  // «أختي منة في إسكندرية» ranked nothing at all. An empty ranking that stays silent reads as a
+  // complete list with no tool for the request.
+  const tools = [
+    { name: "gmail.create_draft", description: "Leave a draft", effect: "write" as const },
+    { name: "task.create", description: "A reminder at a time", effect: "write" as const },
+  ];
+  const prompt = buildPlannerSystemPrompt(tools, { closest: [] });
+  assert(prompt.includes("nothing is ranked"), "the prompt does not say the ranking found nothing");
+  for (const tool of tools) assert(prompt.includes(tool.name), `${tool.name} fell out of the list`);
+});

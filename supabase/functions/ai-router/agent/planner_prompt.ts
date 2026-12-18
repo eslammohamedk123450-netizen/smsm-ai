@@ -112,10 +112,31 @@ function oneLine(text: string, limit = 110): string {
  */
 export function buildPlannerSystemPrompt(
   tools: readonly AgentTool[],
-  options: { schemaTools?: readonly AgentTool[] } = {},
+  options: { schemaTools?: readonly AgentTool[]; closest?: readonly string[] } = {},
 ): string {
-  // Every tool is named, always. Capability is never hidden to save room.
-  const listed = describeTools(tools);
+  // Every tool is named, always. Capability is never hidden to save room. What changes is the order:
+  // measured 18 Dec, 199 tools were listed flat in catalog order and no tool ran in 10 tasks. A list
+  // that long with no ranking is not a catalog, it is a wall - the planner cannot tell whether a tool
+  // covers the request, so the rule «if a listed tool covers the request, the action is tool» never
+  // fires. The tools the message points at go first, under one line that says what the order means;
+  // every other tool stays below, unchanged and reachable.
+  const focusedNames = (options.closest ?? []).filter((name) => tools.some((tool) => tool.name === name && tool.available !== false));
+  const focused = focusedNames.map((name) => tools.find((tool) => tool.name === name)).filter((tool): tool is AgentTool => Boolean(tool));
+  const rest = tools.filter((tool) => !focusedNames.includes(tool.name));
+  const listed = focused.length > 0
+    ? [
+      "Closest to this message, first. This is an order, not a decision: you still choose, and every",
+      "other tool is listed below with the same names.",
+      describeTools(focused),
+      "",
+      "Every other tool:",
+      describeTools(rest),
+    ].join("\n")
+    : [
+      "No tool's name or description shares a word with this message, so nothing is ranked. Read the",
+      "list below by what each tool does - the tool you need may be named in words the message does not use.",
+      describeTools(rest),
+    ].join("\n");
   // Schemas only for the tools the request could plausibly need: they are the expensive
   // part. Measured: the 114 schemas alone are about 43,000 bytes, while the same 114 tools
   // with one line each are 13,919.
@@ -135,12 +156,15 @@ export function buildPlannerSystemPrompt(
 export function buildPlannerSchemaStep(
   tools: readonly AgentTool[],
   schemaMatches: readonly AgentTool[],
+  // The ranking the prompt lists first. It is the same shortlist the schemas come from, so it costs
+  // nothing extra; it defaults to those names so an older caller keeps the shape it had.
+  closest: readonly string[] = schemaMatches.map((tool) => tool.name),
 ): { system: string; matched: string[] } {
   const schemaTools = schemaMatches.filter((tool) =>
     tool.available !== false && tool.inputSchema && Object.keys(tool.inputSchema).length > 0
   );
   return {
-    system: buildPlannerSystemPrompt(tools, { schemaTools }),
+    system: buildPlannerSystemPrompt(tools, { schemaTools, closest }),
     matched: schemaTools.map((tool) => tool.name),
   };
 }
