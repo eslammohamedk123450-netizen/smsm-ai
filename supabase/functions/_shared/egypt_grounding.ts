@@ -649,10 +649,14 @@ export async function buildEgyptGrounding(input: {
         ? "مفيش رقم سعر ظاهر في الصفحات اللي قدرت أفتحها، فمفيش رقم تقدر تنقله."
         : "مفيش سعر أقدر أنقله، اللي لقيته مواقع بتجمع أسعار مش مصدر.";
       const block = [
-        "## بيانات مصر (بحث أسعار حي، من غير مصدر أساسي)",
-        `بحثت عن: «${query}».`,
+        // The block describes the state of the sources, never an act the model performed. It used to
+        // say «بحثت عن: «...»» and «قول إنك بحثت» - our words, handed to a model, which then told the
+        // person it had searched. Measured 18 Dec: a reply said «البحث اللي عملته رجع من غير أي نتيجة»
+        // on a turn where no tool ran at all. The sentence was ours before it was the model's.
+        "## بيانات مصر (أسعار من مصادر، من غير مصدر أساسي)",
+        `السؤال: «${query}». المصادر اللي عندي عنه مش حديثة.`,
         reason,
-        "لو سأل عن السعر: قول إنك بحثت ومفيش سعر حي من مصدر أساسي ظاهر، واذكر اللي بحثت عنه. ومتسمّيش موقع أو جريدة على إنه مصدر لرقم، ومتقولش رقم من دماغك.",
+        "لو سأل عن السعر: قول إن اللي عندك مش سعر حي من مصدر أساسي ظاهر، وإن المصادر مش حديثة. ومتقولش إنك بحثت. ومتسمّيش موقع أو جريدة على إنه مصدر لرقم، ومتقولش رقم من دماغك.",
       ].join("\n");
       return {
         block,

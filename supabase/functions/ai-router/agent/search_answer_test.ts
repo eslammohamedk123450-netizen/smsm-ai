@@ -1,5 +1,5 @@
 import { assert, assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
-import { answerDeniesSearchRan, composeSearchAnswer, replaceDeniedSearchAnswer } from "./search_answer.ts";
+import { answerDeniesSearchRan, claimsSearchRan, composeSearchAnswer, guardSearchClaims, replaceDeniedSearchAnswer } from "./search_answer.ts";
 
 Deno.test("search answer: the denial the person actually saw is caught", () => {
   const seen = "عذراً، لا أملك القدرة على تصفح الويب حالياً لجلب السعر الفوري للبيتكوين بدقة، حيث أن أداة البحث غير متوفرة لدي في هذه اللحظة.";
@@ -50,4 +50,19 @@ Deno.test("search answer: a denial with no rows to build from keeps the draft", 
   const unusable = replaceDeniedSearchAnswer(draft, [{ title: "", url: "", content: "" }], true);
   assert(!unusable.replaced, "rows without a link cannot make an answer");
   assertEquals(unusable.content, draft, "and the person is not left with an empty reply");
+});
+
+Deno.test("a search claimed as a noun phrase is still a claim", () => {
+  // 18 Dec: «البحث اللي عملته رجع من غير أي نتيجة» on a turn where no tool ran. The verb patterns
+  // could not see it - the act was named by a relative clause, not by a past-tense verb.
+  for (const said of [
+    "مش قادر أجهز الإيميل: البحث اللي عملته رجع من غير أي نتيجة أقدر أستخدمها.",
+    "النتايج اللي رجعت مفيهاش حاجة عن الشركة.",
+    "المصادر اللي جبتها مش فيها الرقم.",
+  ]) {
+    assertEquals(claimsSearchRan(said), true, `the claim was not seen: ${said}`);
+    assertEquals(guardSearchClaims(said, false, true).withheld, true, `the claim was served: ${said}`);
+  }
+  // And with a search that really ran, the same sentence stands: the guard is gated on the event.
+  assertEquals(guardSearchClaims("البحث اللي عملته رجع من غير أي نتيجة.", true, true).withheld, false);
 });

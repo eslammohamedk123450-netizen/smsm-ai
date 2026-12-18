@@ -37,6 +37,11 @@ const SEARCH_CLAIMS = [
   // separates the two, because the verb is identical in both.
   /(?:^|\s)(?:بحثت|دورت|فتشت|لقيت\s+(?:على|في)\s+(?:النت|الإنترنت|الانترنت)|دخلت\s+(?:على|في)\s+(?:النت|الإنترنت))/iu,
   /(?:^|\s)(?:من\s+نتايج\s+البحث|نتايج\s+البحث|المصادر\s+اللي\s+لقيتها|أحدث\s+المصادر|احدث\s+المصادر)/iu,
+  // The same claim as a noun phrase. Measured 18 Dec: «البحث اللي عملته رجع من غير أي نتيجة» on a turn
+  // where no tool ran - a relative clause naming an act, which the verb patterns above cannot see.
+  /(?:^|\s)(?:ال)?بحث\s+اللي\s+(?:عملته|عملتها|شغلته|جريته|دورته)/iu,
+  /(?:^|\s)(?:ال)?نتايج\s+اللي\s+(?:رجعت|وصلت|طلعت|جت)/iu,
+  /(?:^|\s)(?:ال)?مصادر\s+اللي\s+(?:جبتها|رجعتها|طلعتها)/iu,
   /\b(?:i\s+(?:searched|looked\s+it\s+up|checked\s+online)|my\s+search|search\s+results|according\s+to\s+(?:my|the)\s+search)\b/iu,
 ];
 

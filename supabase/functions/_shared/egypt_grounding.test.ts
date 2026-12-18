@@ -173,3 +173,13 @@ Deno.test("grounding refuses to run without an injected fetch", async () => {
   }
   assert(threw, "buildEgyptGrounding ran without a fetch instead of refusing");
 });
+
+Deno.test("the block describes the state of the sources, never an act the model performed", async () => {
+  // 18 Dec: a reply said «البحث اللي عملته رجع من غير أي نتيجة» on a turn where no tool ran. The
+  // sentence was ours first - the block said «بحثت عن: ...» and «قول إنك بحثت» - so the block is
+  // asserted at the source: no wording that tells a model it performed a search.
+  const source = await Deno.readTextFile(new URL("./egypt_grounding.ts", import.meta.url));
+  assert(!source.includes("قول إنك بحثت ومفيش سعر حي"), "the block still tells the model to say it searched");
+  assert(!source.includes("`بحثت عن: «${query}»."), "the block still opens with «بحثت عن»");
+  assert(/المصادر\s+اللي\s+عندي\s+عنه\s+مش\s+حديثة/u.test(source), "the block does not describe the state of the sources");
+});

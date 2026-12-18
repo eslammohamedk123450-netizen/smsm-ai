@@ -56,7 +56,7 @@ Deno.test("when every number came from an aggregator or a marketplace, the range
   assert(grounding, "a block is built, because a search did happen");
   assert(!grounding!.block.includes(RANGE_SENTENCE), grounding!.block);
   assert(grounding!.block.includes(HONEST), grounding!.block);
-  assert(grounding!.block.includes("بحثت عن"), grounding!.block);
+  assert(grounding!.block.includes("السؤال:"), grounding!.block);
   assert(!/^\d\./mu.test(grounding!.block), "no numbered price line is offered");
   assertEquals(grounding!.figures ?? [], []);
   // The classes are for the log, not for her sentence: one clause, no parentheses, no list of kinds.

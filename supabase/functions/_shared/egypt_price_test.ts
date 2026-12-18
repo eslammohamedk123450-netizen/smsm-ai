@@ -86,7 +86,8 @@ Deno.test("when nothing carries a number the block says so, names the query, and
   const grounding = await buildEgyptGrounding({ text: ASK, tavilyKey: "k", now: NOW, fetchImpl });
   assert(grounding, "a block is still built");
   assert(grounding!.block.includes("مفيش رقم سعر ظاهر"), grounding!.block);
-  assert(grounding!.block.includes("بحثت عن"), grounding!.block);
+  assert(grounding!.block.includes("السؤال:"), grounding!.block);
+  assert(grounding!.block.includes("مش حديثة"), grounding!.block);
   assert(!/^\d\./mu.test(grounding!.block), "no numbered source line is offered");
   assert(!grounding!.block.includes("جنيه —"), "no price line is offered");
 });
