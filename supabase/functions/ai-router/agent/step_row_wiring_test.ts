@@ -14,11 +14,18 @@ Deno.test("the step row records which tools carried an argument schema", () => {
 });
 
 Deno.test("the schema set is the one the prompt was built from, not a second computation", () => {
+  // 18 Dec: the shape changed and the property did not. The matcher used to be called twice - once
+  // for the row, once beside the prompt - and this test pinned the two-call shape. Now there is one
+  // computation (schemaMatches, through schemaToolsFor, which also returns nothing when no route
+  // matched) and both the row and the prompt read it. The property is asserted as one source feeding
+  // both, and the old second call is forbidden by name.
   const declared = source.indexOf("let plannerSchemaTools: string[] = []");
-  const assigned = source.indexOf("plannerSchemaTools = matchedTools(");
-  const used = source.indexOf("schemaTools: matchedTools(");
+  const computed = source.indexOf("const schemaMatches = schemaToolsFor(");
+  const assigned = source.indexOf("plannerSchemaTools = schemaMatches.map(");
+  const used = source.indexOf("schemaTools: schemaMatches");
   assertEquals(declared > 0, true, "plannerSchemaTools is not declared in the turn's scope");
-  assertEquals(assigned > declared, true, "plannerSchemaTools is never assigned");
-  // The assignment sits immediately before the prompt that uses the same computation.
-  assertEquals(used > assigned && used - assigned < 400, true, "the recorded set is not the one beside the prompt");
+  assertEquals(computed > declared, true, "the schema set is not computed in the turn's scope");
+  assertEquals(assigned > computed, true, "the step row does not write the computed set");
+  assertEquals(used > computed, true, "the prompt is not built from the computed set");
+  assertEquals(source.includes("schemaTools: matchedTools("), false, "the prompt computes its own schema set again");
 });
