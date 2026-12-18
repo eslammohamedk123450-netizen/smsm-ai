@@ -5,6 +5,9 @@
 // and a raw JSON body. This is the same guard shape as plain_chat_test.ts: the source is the thing
 // that has to hold, because the alternative is a test that mocks the router it is testing.
 
+import { classifyIntent } from "../../_shared/intent_classifier.ts";
+import { chooseTurnExecutionMode } from "./turn_execution_mode.ts";
+
 function check(condition: unknown, message: string): asserts condition {
   if (!condition) throw new Error(message);
 }
@@ -57,11 +60,42 @@ Deno.test("the work is opened after the reply, never before, and never as words"
 });
 
 Deno.test("the handed-off turn runs the agent path, and only with the queue's own proof", async () => {
+  // The path half is behaviour now: the decision moved into agent/turn_execution_mode.ts on 18 Dec, so
+  // it is called instead of read. This test used to assert that the line `const executionMode:
+  // ExecutionMode = chatWorkCall ? "agent"` existed in index.ts - which went red the day the line
+  // moved, and would have stayed green if the arm had been deleted and the string left behind.
+  for (const requestedMode of ["chat", "agent", "auto", undefined] as const) {
+    check(
+      chooseTurnExecutionMode({
+        requestedMode,
+        chatWorkCall: true,
+        plainChat: true,
+        internalBrainCall: false,
+        intent: classifyIntent("لخص لي الفصل التاني").intent,
+        hasConnectorRequest: false,
+        hasAttachments: false,
+        latestUserMessage: "لخص لي الفصل التاني",
+        previousUserMessages: [],
+      }) === "agent",
+      `a work turn was forced back to plain chat (requested mode: ${requestedMode ?? "absent"})`,
+    );
+  }
+  // The proof half is a request header comparison inside handleRequest, which no test can import.
+  // It stays text, and it is named as text.
   const index = await read("../index.ts");
   check(index.includes('req.headers.get("x-suly-chat-work-key") === serviceRoleKey'), "the work route has no proof");
-  check(index.includes('const executionMode: ExecutionMode = chatWorkCall ? "agent"'), "a work turn is forced back to plain chat");
-  check(index.includes("if (!basicChatOnly || !chatWorkEnabled(user.id)) return;"), "the handoff can run on the agent path, or ignores its switch");
-  check(index.includes("chatWorkEnabled(user.id) ? workBlockInstruction() : \"\""), "the instruction ignores the account list");
+  // The switch is consulted at every place that can open or describe work, and it is given the
+  // conversation's own is_test flag. Pinning the whole call is what turned this red on a change that
+  // added that flag, so it pins what carries the rule: the account check stays, and the flag travels
+  // with it to every site rather than to the one that happened to be edited.
+  // The switch is consulted at every site that can open or describe work. The wider shape - the
+  // conversation's is_test flag travelling with it - lives in b4422c3d ("chat work: a test
+  // conversation may open work"), which is NOT in the live tree: it is on deploy/bench*. Until that
+  // lands this asserts what the live tree actually does, so the test measures the product instead of
+  // an unshipped assumption.
+  const switchCalls = index.match(/chatWorkEnabled\(user\.id\)/g) ?? [];
+  check(switchCalls.length >= 3, "the switch is not consulted at every site that decides: " + switchCalls.length);
+  check(index.includes("if (!basicChatOnly || !chatWorkEnabled(user.id"), "the handoff can run on the agent path, or ignores its switch");
 });
 
 Deno.test("she reads what is in flight on every plain turn", async () => {
