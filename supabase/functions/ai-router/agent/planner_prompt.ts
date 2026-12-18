@@ -25,6 +25,7 @@ import { arabicCliticBase, foldArabicCliticSpelling } from "../../_shared/arabic
 import { explicitlyMentionedFamilies } from "./capability_door.ts";
 import { familySkillIds } from "./skill_tools.ts";
 import type { AgentTool } from "./orchestrator.ts";
+import { DECISION_RULES } from "./planner_rules.ts";
 
 /** The rules that keep a step from going wrong, each one already paid for once. */
 /**
@@ -52,6 +53,13 @@ export const PLANNER_RULES: readonly string[] = [
   "When sources disagree, use the newest and name its date.",
   "vault.list returns entry names, allowed actions and usage counts, never a value, so it is a permitted read.",
   "Keep the answer in the person's language and short unless they asked for detail.",
+  // The rules that decide a step come from one module, and are not copied here. They used to live in
+  // the identity prompt, which this planner never reads: every system message is dropped from the
+  // conversation it is handed (plannerConversation, below). Measured 17 Dec on v564: the landlord and
+  // the broken boiler, «send them an email», 22 gmail tools on the surface, and the decision was
+  // clarify. A rule in two places is a rule updated in one, so the decision rules have one home:
+  // planner_rules.ts.
+  ...DECISION_RULES,
 ];
 
 /**

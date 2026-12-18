@@ -21,6 +21,7 @@ import {
 } from "./planner_prompt.ts";
 import { MAIL_SKILLS } from "../skills/families/mail.ts";
 import { GMAIL_SKILL_SPECS } from "../skills/gmail/family.ts";
+import { DECISION_RULES } from "./planner_rules.ts";
 import type { AgentTool } from "./orchestrator.ts";
 
 const WRITE: AgentTool = {
@@ -159,4 +160,28 @@ Deno.test("alef equivalence is only an eligibility fallback for an explicit fami
   assertEquals(matchedTools("ايميل طبيعة", [literal, hamza]), [literal]);
   assertEquals(matchedTools("ايميل وتقويم", [unrelated, hamza]), []);
   assertEquals(matchedTools("احدث", [unrelated, hamza]), []);
+});
+
+Deno.test("the decision rules have one home, and the planner's prompt reads it", async () => {
+  // A rule in two places is a rule updated in one. The landlord rule was in the identity prompt, which
+  // this planner never reads; the first fix copied it into PLANNER_RULES, which is the same mistake in
+  // a smaller shape. The rules now live in planner_rules.ts and both the list and the prompt read it.
+  const prompt = buildPlannerSystemPrompt([{ name: "gmail.create_draft", description: "Leave a draft", effect: "write" }]);
+  for (const rule of DECISION_RULES) {
+    assert(prompt.includes(rule), `a decision rule is not in the prompt: ${rule.slice(0, 60)}…`);
+    assert(PLANNER_RULES.includes(rule), `a decision rule is not in PLANNER_RULES: ${rule.slice(0, 60)}…`);
+  }
+  // No copy: the module is imported, and the rule text is not written out in the prompt builder.
+  const source = await Deno.readTextFile(new URL("./planner_prompt.ts", import.meta.url));
+  assert(source.includes('from "./planner_rules.ts"'), "the prompt builder does not import the rules module");
+  assert(source.includes("clarify is for a missing recipient") === false, "the rule text is written out in the builder as well as the module");
+});
+
+Deno.test("the decision rules fit the budget the small prompt was built for", () => {
+  // planner_prompt.ts:1-12: the identity prompt is 3,019 tokens, the fast models allow 8,000 per
+  // minute, and with the identity prompt in the request they answer 413. The rules that had to leave
+  // that prompt have to stay small, or they cost the thing the small prompt was built to protect.
+  const chars = DECISION_RULES.join(" ").length;
+  const tokens = Math.ceil(chars / 4);
+  assert(tokens < 300, `the decision rules are about ${tokens} tokens, over the 300 budget`);
 });
