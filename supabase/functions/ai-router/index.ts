@@ -101,7 +101,8 @@ import { STAGED_TURN_ERROR, stagedLoopEnabled, stagedRequestOutcome, type Staged
 import { agentReplyFor, agentReplyIsFailure } from "./agent/agent_reply.ts";
 import { directAnswerMessages } from "./agent/direct_answer.ts";
 import { learnFromStagedTurn } from "./agent/turn_learning.ts";
-import { resolveRequestExecutionMode, type ExecutionMode } from "./execution_mode.ts";
+import { type ExecutionMode } from "./execution_mode.ts";
+import { chooseTurnExecutionMode } from "./agent/turn_execution_mode.ts";
 import { needsToolWork, shouldRefuseNoToolCompletion, toolWorkRequiredFor } from "../_shared/tool_need.ts";
 import { pastedBodyFrom } from "../_shared/pasted_body.ts";
 import { listUserVaultEntries, listUserVaultLabelAddresses } from "../_shared/user_vault.ts";
@@ -1621,14 +1622,8 @@ async function handleRequest(req: Request, turnClock: TurnClock = createTurnCloc
   const requestedExecutionMode = body.execution_mode === "chat" || body.execution_mode === "agent" || body.execution_mode === "auto"
     ? body.execution_mode
     : undefined;
-  const executionMode: ExecutionMode = chatWorkCall ? "agent"
-    : plainChat && !internalBrainCall && requestedExecutionMode !== "auto" ? "chat"
-    : resolveRequestExecutionMode({
-    requestedMode: requestedExecutionMode,
-    intent: mind.intent,
-    hasConnectorRequest: Boolean(detectedConnectorRequest || detectedCalendarRequest || detectedMultiReadToolkits),
-    hasAttachments: trustedAttachments.length > 0,
-    internalBrainCall,
+  // The decision itself lives in agent/turn_execution_mode.ts, so a test can import it instead of
+  // mirroring these lines. The comment that explains needsSkillWork travelled with it.
     // Chat is the only surface now, so the router decides per message whether the
     // tool loop is needed at all instead of the client asking for a mode.
     // A short follow-up in a thread that was already about a service stays in that thread: «شوفي كده»
@@ -1640,14 +1635,16 @@ async function handleRequest(req: Request, turnClock: TurnClock = createTurnCloc
     // answered in prose; «أنا مشغول بكرة؟» entered the loop with no calendar skill offered at all.
     // The mode is now the union: work is needed if either list says so, and a family the words opened
     // always brings the loop with it.
-    needsSkillWork: needsToolWork(stripVoiceMarker(latestUserMessage))
-      || floorFamilies(stripVoiceMarker(latestUserMessage)).length > 0
-      || (isShortContinuation(stripVoiceMarker(latestUserMessage))
-        && previousUserMessages.slice(-2).some((previous) =>
-          needsToolWork(stripVoiceMarker(previous)) || floorFamilies(stripVoiceMarker(previous)).length > 0)),
-    // A request for a recording is answered in chat: the same test the channel uses to decide it
-    // will speak the reply decides that the reply must come from here.
-    voiceRequest: wantsVoice(latestUserMessage),
+  const executionMode: ExecutionMode = chooseTurnExecutionMode({
+    requestedMode: requestedExecutionMode,
+    chatWorkCall,
+    plainChat,
+    internalBrainCall,
+    intent: mind.intent,
+    hasConnectorRequest: Boolean(detectedConnectorRequest || detectedCalendarRequest || detectedMultiReadToolkits),
+    hasAttachments: trustedAttachments.length > 0,
+    latestUserMessage,
+    previousUserMessages,
   });
   // Plain chat is not the agent with fewer tools: it has none. The loop below is never entered and
   // no tool list is sent, so a feature that exists only as a tool is invisible here and the model
@@ -8069,14 +8066,6 @@ Deno.serve(async (req: Request) => {
  * same request forward - and the message has to be short, so a new topic in a long sentence never
  * inherits the last one's tools.
  */
-function isShortContinuation(text: string): boolean {
-  const clean = text.trim();
-  if (!clean) return false;
-  const words = clean.split(/\s+/).filter(Boolean);
-  if (words.length > 8) return false;
-  return /(?:^|\s)(?:طيب|المفروض|لسه|لسة|كمان|وكمان|كمل|كمّل|وبعدين|شوفي كده|شوف كده|ايوه|أيوه|جرّب|جرب|وبعد|وبعدين)(?:\s|$)/u.test(clean)
-    || /(?:^|\s)(?:المستوضع|المستودع|الريبو)(?:\s|$)/u.test(clean);
-}
 
 /** Which required fields a tool call left out, so the planner can fix the call instead of repeating it. */
 function missingToolFields(tool: { inputSchema?: Record<string, unknown> }, input: Record<string, unknown>): string[] {
