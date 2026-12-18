@@ -1,0 +1,90 @@
+// supabase/functions/ai-router/agent/reviewer_claims.ts
+//
+// A reviewer may not approve a sentence that claims work the turn has no trace of.
+//
+// Measured 18 Dec, turn `p570-a`: the answer said «البحث اللي عملته رجع من غير أي نتيجة أقدر أستخدمها»
+// and no search ran at all. The reviewer's verdict was `approved`, with «The draft correctly refuses to
+// send an email directly, asks for necessary details, and contains no invented...». So the reviewer was
+// checking that the draft was polite and contained nothing visibly invented - not that a sentence
+// saying «بحثت» had a search behind it.
+//
+// The prompt now says so, but a prompt rule is what already failed at the planner this morning. So the
+// check is also made where the verdict is applied: an approval that covers a claim with no trace is
+// turned into a rejection, and the claim is named on the row. The reviewer keeps deciding style,
+// completeness and safety; it does not get to decide whether a claim happened - the evidence does.
+//
+// The three cases, and only the first is a rejection:
+//   1. the draft claims an action, and the evidence holds no tool of that kind - a claim, rejected;
+//   2. the draft claims it, and the evidence holds it - approved;
+//   3. the action ran and came back empty, and the draft says so - approved. That is not a claim, it is
+//      the truth about the turn.
+
+import { claimsSearchRan } from "./search_answer.ts";
+
+export type EvidenceEntry = { tool: string; result: string };
+
+/** The sentence-level shapes that name an act, and the tool families that would back them. */
+const CLAIM_FAMILIES: ReadonlyArray<{ readonly kind: string; readonly test: (sentence: string) => boolean; readonly tools: readonly string[] }> = [
+  {
+    kind: "search",
+    // Both shapes: the verb («بحثت») and the noun («البحث اللي عملته»). The noun forms are here and
+    // not in claimsSearchRan on purpose - that one feeds a guard that deletes sentences from the
+    // reply, where a false positive costs the answer. Here a false positive costs a retry, and the
+    // sentence measured on 18 Dec was exactly the noun shape.
+    test: (sentence) => claimsSearchRan(sentence)
+      || /(?:^|\s)(?:ال)?بحث\s+اللي\s+(?:عملته|عملتها|شغلته|جريته|دورته)/iu.test(sentence)
+      || /(?:^|\s)(?:ال)?نتايج\s+اللي\s+(?:رجعت|وصلت|طلعت|جت)/iu.test(sentence)
+      || /(?:^|\s)(?:ال)?مصادر\s+اللي\s+(?:جبتها|رجعتها|طلعتها)/iu.test(sentence),
+    tools: ["web.search"],
+  },
+  {
+    // Reading a page or a file. The verb needs its object: «فتحت الباب» is not this.
+    kind: "read",
+    test: (sentence) => /(?:فتحت|قريت|قرأت)\s+(?:الصفحة|الرابط|اللينك|الموقع|المقال|الملف|الفاتورة)/u.test(sentence)
+      || /\b(?:I\s+(?:opened|read)\s+(?:the\s+)?(?:page|link|file|document))\b/iu.test(sentence),
+    tools: ["reading.", "device.", "document.", "files.", "gmail.", "drive."],
+  },
+  {
+    kind: "sent",
+    test: (sentence) => /(?:بعتت|أرسلت|ارسلت)\s+(?:الإيميل|الايميل|الرسالة|الميل)/u.test(sentence)
+      || /\bI\s+(?:sent|emailed)\b/iu.test(sentence),
+    tools: ["gmail.", "slack.", "telegram."],
+  },
+];
+
+/** A sentence is a claim only when it does not also say the act came back empty. */
+const DENIAL = /(?:مفيش|مش لاقي|ملقيتش|مافيش|من غير أي نتيجة|رجعت فاضية|فشل|مقدرتش|ما بحثتش|لم أجد)/u;
+
+/**
+ * The claims in this draft that the turn's evidence does not back.
+ *
+ * Returns the sentences, so the row can name what was approved and should not have been.
+ */
+export function unsupportedActionClaims(content: string, evidence: readonly EvidenceEntry[]): string[] {
+  const text = String(content ?? "");
+  if (!text.trim()) return [];
+  const ranTools = evidence.map((entry) => String(entry.tool ?? "").trim()).filter(Boolean);
+  const backed = (families: readonly string[]): boolean =>
+    ranTools.some((tool) => families.some((family) => (family.endsWith(".") ? tool.startsWith(family) : tool === family)));
+  const unsupported: string[] = [];
+  for (const sentence of text.split(/(?<=[.!?؟\n])\s+/u)) {
+    const clean = sentence.trim();
+    if (!clean) continue;
+    for (const family of CLAIM_FAMILIES) {
+      if (!family.test(clean)) continue;
+      if (backed(family.tools)) continue;
+      // «بحثت ومقدرتش أوصل» is the truth about a failed search, and a sentence that says the act came
+      // back empty is not a claim that it succeeded. It still needs a tool that ran to be true - but
+      // when no tool ran at all, the denial is about a search nobody made, so it counts.
+      if (DENIAL.test(clean) && ranTools.length > 0) continue;
+      unsupported.push(clean);
+      break;
+    }
+  }
+  return unsupported;
+}
+
+/** The verdict a claim with no trace forces, whatever the reviewer said. */
+export function verdictWithClaims(verdict: "approved" | "retry" | "rejected", claims: readonly string[]): "approved" | "retry" | "rejected" {
+  return claims.length > 0 ? "rejected" : verdict;
+}

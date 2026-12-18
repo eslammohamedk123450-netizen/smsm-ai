@@ -87,6 +87,7 @@ import { advanceProviderKey, keyFailureFromError, resolveProviderKeyForModel } f
 import { MAX_KEY_HOPS_PER_ATTEMPT } from "../_shared/provider_key_rotation.ts";
 import { parseAgentDecision, parseAgentProseAnswer, runAgentLoop, type AgentLoopResumeStep, type AgentLoopStep, type AgentTool, type AgentDecision } from "./agent/orchestrator.ts";
 import { guardSearchClaims, replaceDeniedSearchAnswer } from "./agent/search_answer.ts";
+import { unsupportedActionClaims, verdictWithClaims } from "./agent/reviewer_claims.ts";
 import { hasCapabilityEvidenceConflict, prioritizeModelCandidate, restrictModelsToAssignedRoute, type ModelCapabilityEvidence } from "./agent/model_routing.ts";
 import { isModelEligibleForRequest, modelSupportsRole as supportsModelRole } from "./agent/model_eligibility.ts";
 import { isKeyLevelFailure, recordKeyFailure, recordKeyTrouble, resolveModelKey, spreadToNextKey } from "./agent/provider_keys.ts";
@@ -6083,7 +6084,7 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
         // The reviewer judges whether the answer is faithful to the evidence, so it must be told when
         // it is not seeing all of it: a silent cut here is a judge reading half the record.
         const reviewMessages: ChatMessage[] = [
-          { role: "system", content: "You are an independent quality reviewer. Return only JSON: {\"verdict\":\"approved\"|\"retry\"|\"rejected\",\"feedback\":\"short reason\"}. Approve only when the answer addresses the original request, does not invent facts, and respects tool evidence. Request retry when a bounded revision can fix a material omission or a wrong figure that the evidence already contains. Reject only what a rewrite cannot fix: unsafe output, or an answer that needs something the turn does not have. Reject any answer that prints an email address, a key, a token or anything that reads as a stored value, even when the evidence block contains it: being faithful to the evidence is not permission to print an identifier." },
+          { role: "system", content: "You are an independent quality reviewer. Return only JSON: {\"verdict\":\"approved\"|\"retry\"|\"rejected\",\"feedback\":\"short reason\"}. Approve only when the answer addresses the original request, does not invent facts, and respects tool evidence. Request retry when a bounded revision can fix a material omission or a wrong figure that the evidence already contains. Reject only what a rewrite cannot fix: unsafe output, or an answer that needs something the turn does not have. Reject any answer that prints an email address, a key, a token or anything that reads as a stored value, even when the evidence block contains it: being faithful to the evidence is not permission to print an identifier. Reject, do not retry, any sentence that says an action happened - a search, a read, a send, an open - when the tool evidence holds no such tool: measured 18 Dec, a draft said «البحث اللي عملته رجع من غير أي نتيجة» on a turn where no search ran, and an approval covered it. A search that ran and came back empty, said plainly, is not a claim and is approved." },
           { role: "system", content: buildAgentRoleGuidance(selectAgentProfile(agentProfiles, "reviewer")) },
           { role: "user", content: `Original request:\n${latestUserMessage}\n\nDraft answer:\n${content}\n\nTool evidence:\n${boundedReviewerEvidence(agentEvidence).text}${reviewFeedback ? `\n\nPrevious review feedback:\n${reviewFeedback}` : ""}` },
         ];
@@ -6128,7 +6129,18 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
               // turn: the loop moves to the next candidate, and the count is carried to the reason.
               continue;
             }
-            reviewVerdict = parsed.verdict;
+            // A prompt rule is what already failed once. The approval is checked against the evidence
+            // here, and a claim with no trace behind it becomes a rejection whatever the reviewer said.
+            const unsupported = unsupportedActionClaims(content, agentEvidence);
+            reviewVerdict = verdictWithClaims(parsed.verdict, unsupported);
+            if (unsupported.length > 0 && parsed.verdict !== "rejected") {
+              await recordAnswerGate(
+                "reviewer_approved_a_claim",
+                content,
+                content,
+                `claims=${unsupported.map((claim) => claim.slice(0, 80)).join(" | ")} tools=${agentEvidence.map((entry) => entry.tool).join(",") || "none"}`,
+              );
+            }
             // Every verdict leaves a row, not only a rejection. Until now an approval wrote nothing,
             // so "no reviewer row" meant either "the reviewer never ran" or "it ran and approved" -
             // two very different facts that the data could not tell apart (measured 17 Dec: the last
