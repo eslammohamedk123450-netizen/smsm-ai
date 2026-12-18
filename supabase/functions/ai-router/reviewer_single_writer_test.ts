@@ -44,13 +44,19 @@ Deno.test("the revision stage row is gone, so nothing can report a reply written
   assertEquals(ROUTER.includes('recordAnswerGate("reviewer_revision_refused_new_claim"'), false, "the revision's claim gate is back");
 });
 
-Deno.test("a rejection is a row, not the withheld sentence", () => {
+Deno.test("a quoted rejection withholds, an unquoted one degrades to a repair", () => {
+  // The old name here was «a rejection is a row, not the withheld sentence», and it stopped being true
+  // on 18 Dec: a rejection that quotes the sentence it refused is about content, and the reply is not
+  // served as written. A rejection that quotes nothing is the one that costs a sentence instead.
   const at = ROUTER.indexOf('if (reviewVerdict === "rejected") {');
   if (at < 0) throw new Error("the rejection row is gone");
-  const block = ROUTER.slice(at, at + 1200);
-  assertEquals(block.includes("content = WITHHELD_TEXT"), false, "a rejected draft still replaces the answer");
-  assertEquals(block.includes('withheldBy = "reviewer"'), false, "a rejected draft still withholds the reply");
+  const block = ROUTER.slice(at, at + 1400);
+  assertEquals(block.includes('withheldBy = "reviewer"'), true, "a quoted rejection no longer withholds");
+  assertEquals(block.includes("content = REVIEW_WITHHELD_TEXT"), true, "the withheld reply is not the honest line");
+  assertEquals(block.includes("content = WITHHELD_TEXT"), false, "the old withheld sentence is back on the rejection path");
   assertEquals(block.includes("recordTurnFailure"), true, "a rejected draft is no longer recorded");
+  // The unquoted case is handled where the verdict is read, not here.
+  assertEquals(ROUTER.includes("reviewer_rejection_unquoted"), true, "an unquoted rejection is not degraded");
 });
 
 Deno.test("the turn still says no tool ran, and the claim is still removed", () => {

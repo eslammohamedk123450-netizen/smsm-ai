@@ -88,3 +88,44 @@ export function unsupportedActionClaims(content: string, evidence: readonly Evid
 export function verdictWithClaims(verdict: "approved" | "retry" | "rejected", claims: readonly string[]): "approved" | "retry" | "rejected" {
   return claims.length > 0 ? "rejected" : verdict;
 }
+
+/** The reply without the sentences the evidence does not back. */
+export function stripClaimSentences(content: string, claims: readonly string[]): string {
+  const drop = new Set(claims.map((claim) => claim.trim()));
+  if (drop.size === 0) return content;
+  return String(content ?? "")
+    .split(/(?<=[.!?؟\n])\s+/u)
+    .filter((sentence) => !drop.has(sentence.trim()))
+    .join(" ")
+    .replace(/[ \t]{2,}/gu, " ")
+    .replace(/\n{3,}/gu, "\n\n")
+    .trim();
+}
+
+/**
+ * Whether the reviewer named the sentence it refused.
+ *
+ * A rejection with no quoted sentence is a verdict the draft cannot act on, and on 18 Dec one of them
+ * cost a person a good reply (T7: a sound draft, rejected, feedback that named no defect). The quote
+ * is what makes a rejection actionable - and, more usefully, what makes a bad rejection cost a
+ * sentence instead of a reply, without a second guard.
+ */
+export function feedbackQuotesDraft(feedback: string, content: string): boolean {
+  const said = String(feedback ?? "").replace(/\s+/gu, " ").trim();
+  if (!said) return false;
+  for (const sentence of String(content ?? "").split(/(?<=[.!?؟\n])\s+/u)) {
+    const clean = sentence.replace(/\s+/gu, " ").trim();
+    // Short fragments are ordinary words: a quote has to be long enough to be a quote.
+    if (clean.length >= 20 && said.includes(clean)) return true;
+  }
+  return false;
+}
+
+/**
+ * What a person reads when the reply cannot be served as written.
+ *
+ * Not «حصلت مشكلة»: that sentence hides. This one says what happened and what can be done, and it says
+ * nothing about reviewers, guards or drafts.
+ */
+export const REVIEW_WITHHELD_TEXT =
+  "مش هقدر أبعته بالشكل ده - فيه حاجة في الرد مش المفروض تظهر. لو تحب أعيده بصياغة تانية، قوللي وأنا أكتبه من جديد.";

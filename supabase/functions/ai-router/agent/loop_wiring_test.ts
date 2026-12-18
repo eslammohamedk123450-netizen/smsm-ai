@@ -272,12 +272,17 @@ Deno.test("wiring: a rejected verdict is recorded and the draft is served", asyn
   const text = await source();
   const reject = text.indexOf('if (reviewVerdict === "rejected") {');
   check(reject > 0, "a rejected verdict is no longer recorded");
-  const block = text.slice(reject, reject + 1200);
-  // With no second writer there is no revision to fix a rejected draft, and replacing the answer with
-  // the withheld sentence made a reader of the reply the one who decides the person gets no answer.
-  check(!block.includes("content = WITHHELD_TEXT"), "a rejected draft still replaces the answer");
-  check(!block.includes('withheldBy = "reviewer"'), "a rejected draft still withholds the reply");
+  const block = text.slice(reject, reject + 1400);
+  // Three states, decided 18 Dec after T9 and T7 measured both directions:
+  //   * a claim with no evidence behind it costs its sentence, not the reply;
+  //   * a rejection that quotes the sentence it refused is about content, and the reply is withheld;
+  //   * a rejection that quotes nothing degrades to the repair, so a bad rejection costs a sentence.
+  check(block.includes('withheldBy = "reviewer"'), "a quoted rejection no longer withholds the reply");
+  check(block.includes("content = REVIEW_WITHHELD_TEXT"), "the withheld reply is not the line that says what happened");
+  check(!block.includes("content = WITHHELD_TEXT"), "the reviewer still serves the old withheld sentence");
   check(block.includes("await recordTurnFailure({"), "a rejected draft leaves no row");
+  check(text.includes("reviewer_rejection_unquoted"), "an unquoted rejection is not recorded as degraded");
+  check(text.includes("stripClaimSentences(content, unsupported)"), "a claim does not cost its sentence");
   sentenceIsArabic(WITHHELD_TEXT, "WITHHELD_TEXT");
 });
 

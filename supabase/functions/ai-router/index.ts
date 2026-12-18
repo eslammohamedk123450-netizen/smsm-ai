@@ -87,7 +87,7 @@ import { advanceProviderKey, keyFailureFromError, resolveProviderKeyForModel } f
 import { MAX_KEY_HOPS_PER_ATTEMPT } from "../_shared/provider_key_rotation.ts";
 import { parseAgentDecision, parseAgentProseAnswer, runAgentLoop, type AgentLoopResumeStep, type AgentLoopStep, type AgentTool, type AgentDecision } from "./agent/orchestrator.ts";
 import { guardSearchClaims, replaceDeniedSearchAnswer } from "./agent/search_answer.ts";
-import { unsupportedActionClaims, verdictWithClaims } from "./agent/reviewer_claims.ts";
+import { REVIEW_WITHHELD_TEXT, feedbackQuotesDraft, stripClaimSentences, unsupportedActionClaims, verdictWithClaims } from "./agent/reviewer_claims.ts";
 import { hasCapabilityEvidenceConflict, prioritizeModelCandidate, restrictModelsToAssignedRoute, type ModelCapabilityEvidence } from "./agent/model_routing.ts";
 import { isModelEligibleForRequest, modelSupportsRole as supportsModelRole } from "./agent/model_eligibility.ts";
 import { isKeyLevelFailure, recordKeyFailure, recordKeyTrouble, resolveModelKey, spreadToNextKey } from "./agent/provider_keys.ts";
@@ -6122,17 +6122,33 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
               // turn: the loop moves to the next candidate, and the count is carried to the reason.
               continue;
             }
-            // A prompt rule is what already failed once. The approval is checked against the evidence
-            // here, and a claim with no trace behind it becomes a rejection whatever the reviewer said.
+            // A prompt rule is what already failed once, so the verdict is checked against the
+            // evidence here. A claim with no trace costs its sentence, not the reply: the claim is a
+            // defect in a sentence, and the sentence is what goes. Only a reply that was nothing but
+            // claims cannot be served, and then the person gets one honest line.
             const unsupported = unsupportedActionClaims(content, agentEvidence);
             reviewVerdict = verdictWithClaims(parsed.verdict, unsupported);
-            if (unsupported.length > 0 && parsed.verdict !== "rejected") {
+            if (unsupported.length > 0) {
+              const repaired = stripClaimSentences(content, unsupported);
+              const served = repaired.trim() ? repaired : REVIEW_WITHHELD_TEXT;
               await recordAnswerGate(
-                "reviewer_approved_a_claim",
+                "reviewer_claim_stripped",
                 content,
-                content,
-                `claims=${unsupported.map((claim) => claim.slice(0, 80)).join(" | ")} tools=${agentEvidence.map((entry) => entry.tool).join(",") || "none"}`,
+                served,
+                `claims=${unsupported.length} emptied=${repaired.trim() ? "no" : "yes"} tools=${agentEvidence.map((entry) => entry.tool).join(",") || "none"}`,
               );
+              content = served;
+            } else if (parsed.verdict === "rejected" && !feedbackQuotesDraft(reviewFeedback, content)) {
+              // A rejection that names no sentence is a verdict the draft cannot act on. It used to
+              // cost the person a good reply - T7, 18 Dec: a sound draft, rejected, feedback that named
+              // no defect. It degrades to a repair instead, and the row says why.
+              await recordAnswerGate(
+                "reviewer_rejection_unquoted",
+                content,
+                content,
+                `feedback=${reviewFeedback.slice(0, 120) || "none"}`,
+              );
+              reviewVerdict = "retry";
             }
             // Every verdict leaves a row, not only a rejection. Until now an approval wrote nothing,
             // so "no reviewer row" meant either "the reviewer never ran" or "it ran and approved" -
@@ -6235,11 +6251,12 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
       // ran. A note on every answer would train him to ignore it.
       reviewUnavailable = record.unreviewed;
       if (reviewVerdict === "rejected") {
-        // The reviewer refused the draft, and with no second writer there is no revision to fix it.
-        // It is recorded as a row and the draft stands: replacing the answer with the withheld
-        // sentence was the other half of the same disease - a reader of the reply who is not the
-        // writer of it, deciding that the person gets no answer. The row carries the reviewer's own
-        // sentence, so a draft worth refusing can be judged afterwards.
+        // A rejection that quoted the sentence it refused is about content, not style: the reply is
+        // not served as written. A claim was already handled above - it cost its sentence, not the
+        // reply - so what reaches here is the kind a rewrite cannot fix in place.
+        withheldBy = "reviewer";
+        await recordAnswerGate("reviewer_withheld", content, REVIEW_WITHHELD_TEXT, `feedback=${reviewFeedback.slice(0, 120)}`);
+        content = REVIEW_WITHHELD_TEXT;
         await recordTurnFailure({
           requestId: billingTaskId,
           step: "verify",

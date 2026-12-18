@@ -10,7 +10,7 @@
 // came back empty, said plainly, is the truth about the turn - not a claim.
 
 import { assert, assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
-import { unsupportedActionClaims, verdictWithClaims } from "./reviewer_claims.ts";
+import { REVIEW_WITHHELD_TEXT, feedbackQuotesDraft, stripClaimSentences, unsupportedActionClaims, verdictWithClaims } from "./reviewer_claims.ts";
 
 const CLAIM = "مش قادر أجهز الإيميل دلوقتي: البحث اللي عملته رجع من غير أي نتيجة أقدر أستخدمها.";
 
@@ -44,5 +44,47 @@ Deno.test("the rule is in the reviewer's prompt and the check is applied where t
   const source = await Deno.readTextFile(new URL("../index.ts", import.meta.url));
   assert(source.includes("when the tool evidence holds no such tool"), "the reviewer prompt does not carry the rule");
   assert(source.includes("verdictWithClaims(parsed.verdict, unsupported)"), "the verdict is not checked against the evidence");
-  assert(source.includes('recordAnswerGate(\n                "reviewer_approved_a_claim"') || source.includes('"reviewer_approved_a_claim"'), "an approval that covered a claim leaves no row");
+  assert(source.includes('"reviewer_claim_stripped"'), "a claim that cost its sentence leaves no row");
+});
+
+Deno.test("the five cases the design promised", () => {
+  // 1. A claim with no trace, in a reply that is otherwise an answer: the sentence goes, the answer
+  //    is served. The claim is a defect in a sentence.
+  const mixed = "بحثت ولقيت إن الأسعار اتغيرت.\n\nأستاذ محمد، بخصوص البويلر، محتاج حد يبص عليه الأسبوع ده.";
+  const claims = unsupportedActionClaims(mixed, []);
+  assertEquals(claims.length, 1);
+  const repaired = stripClaimSentences(mixed, claims);
+  assertEquals(repaired.includes("بحثت"), false, repaired);
+  assertEquals(repaired.includes("البويلر"), true, `the answer was thrown away with the claim: ${repaired}`);
+
+  // 2. A reply that was nothing but the claim cannot be served as written: one honest line, not an
+  //    empty reply and not the rejected text.
+  const onlyClaim = "بحثت ولقيت 54.19 جنيه.";
+  const only = unsupportedActionClaims(onlyClaim, []);
+  assertEquals(stripClaimSentences(onlyClaim, only).trim(), "", "an all-claim reply left text behind");
+  assert(REVIEW_WITHHELD_TEXT.includes("مش هقدر أبعته بالشكل ده"), "the withheld line does not say what happened");
+  assertEquals(/حصلت مشكلة/u.test(REVIEW_WITHHELD_TEXT), false, "the withheld line hides behind «حصلت مشكلة»");
+
+  // 3. A rejection that names no sentence degrades to a repair: the reply is served.
+  const sound = "أستاذ محمد، بخصوص البويلر، محتاج حد يبص عليه الأسبوع ده.";
+  assertEquals(feedbackQuotesDraft("the answer is not good enough", sound), false, "an unquoted rejection was read as a quote");
+  assertEquals(feedbackQuotesDraft(`The sentence «${sound}» invents a fact.`, sound), true, "a quoted rejection was not seen");
+
+  // 4. A quoted rejection withholds, and the row says why.
+  //    (The verdict itself is applied in index.ts; the wiring is asserted in the test below.)
+
+  // 5. The turn that started it: p570-a's sentence, with no search behind it.
+  const p570 = "مش قادر أجهز الإيميل دلوقتي: البحث اللي عملته رجع من غير أي نتيجة أقدر أستخدمها.";
+  const p570Claims = unsupportedActionClaims(p570, []);
+  assertEquals(p570Claims.length > 0, true, "the p570-a claim was not seen");
+  assertEquals(stripClaimSentences(p570, p570Claims).includes("البحث اللي عملته"), false);
+});
+
+Deno.test("the wiring: a claim costs its sentence, an unquoted rejection degrades, a quoted one withholds", async () => {
+  const source = await Deno.readTextFile(new URL("../index.ts", import.meta.url));
+  assert(source.includes("stripClaimSentences(content, unsupported)"), "the claim does not cost its sentence");
+  assert(source.includes("reviewer_rejection_unquoted"), "an unquoted rejection is not recorded as degraded");
+  assert(source.includes('reviewVerdict = "retry"'), "an unquoted rejection does not degrade to a repair");
+  assert(source.includes('withheldBy = "reviewer"'), "a quoted rejection does not withhold the reply");
+  assert(source.includes("content = REVIEW_WITHHELD_TEXT"), "the withheld reply is not the honest line");
 });
