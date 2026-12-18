@@ -114,29 +114,18 @@ export function buildPlannerSystemPrompt(
   tools: readonly AgentTool[],
   options: { schemaTools?: readonly AgentTool[]; closest?: readonly string[] } = {},
 ): string {
-  // Every tool is named, always. Capability is never hidden to save room. What changes is the order:
-  // measured 18 Dec, 199 tools were listed flat in catalog order and no tool ran in 10 tasks. A list
-  // that long with no ranking is not a catalog, it is a wall - the planner cannot tell whether a tool
-  // covers the request, so the rule «if a listed tool covers the request, the action is tool» never
-  // fires. The tools the message points at go first, under one line that says what the order means;
-  // every other tool stays below, unchanged and reachable.
-  const focusedNames = (options.closest ?? []).filter((name) => tools.some((tool) => tool.name === name && tool.available !== false));
-  const focused = focusedNames.map((name) => tools.find((tool) => tool.name === name)).filter((tool): tool is AgentTool => Boolean(tool));
-  const rest = tools.filter((tool) => !focusedNames.includes(tool.name));
-  const listed = focused.length > 0
-    ? [
-      "Closest to this message, first. This is an order, not a decision: you still choose, and every",
-      "other tool is listed below with the same names.",
-      describeTools(focused),
-      "",
-      "Every other tool:",
-      describeTools(rest),
-    ].join("\n")
-    : [
-      "No tool's name or description shares a word with this message, so nothing is ranked. Read the",
-      "list below by what each tool does - the tool you need may be named in words the message does not use.",
-      describeTools(rest),
-    ].join("\n");
+  // Every tool is named, always. Capability is never hidden to save room.
+  //
+  // The list used to be ordered by a ranking put first, and on 18 Dec the measurement said what the
+  // ranking was worth: the tool that carried the turn (reading.link_summary) sat at position 21277,
+  // in the pile, while the eight ranked ones were unrelated - docs.wiki_changelog, cv.match,
+  // study.quiz. What changed the behaviour was the sentence below, not the order. So the ranking is
+  // gone: it cost 1,245 characters of a 24,000 budget and pointed at the wrong tools.
+  //
+  // The sentence stays, and it is always here now. An unranked list that stays silent reads as a
+  // complete list with no tool for the request, which is what produced answers with no tool at all;
+  // said plainly, the planner knows the order is the catalog's and goes looking by purpose.
+  const listed = describeTools(tools);
   // Schemas only for the tools the request could plausibly need: they are the expensive
   // part. Measured: the 114 schemas alone are about 43,000 bytes, while the same 114 tools
   // with one line each are 13,919.
@@ -147,6 +136,9 @@ export function buildPlannerSystemPrompt(
     ...PLANNER_RULES,
     "",
     "Tools:",
+    "The order is the catalog's, not a ranking. Read it by what each tool does - the tool you need may be",
+    "named in words this message does not use, so do not read a list you do not recognise as an answer",
+    "that nothing can be done.",
     listed,
     ...(arguments_ ? ["", "Arguments (JSON Schema):", arguments_] : []),
   ].join("\n");

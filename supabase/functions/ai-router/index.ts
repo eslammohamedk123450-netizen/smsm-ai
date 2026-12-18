@@ -4550,15 +4550,11 @@ async function handleRequest(req: Request, turnClock: TurnClock = createTurnCloc
         10,
         matchedTools,
       );
-      // The ranking the prompt carries is the same shortlist the schemas come from: it costs nothing
-      // extra, it is the only ranking there is, and it puts the likely tools where the planner reads
-      // first instead of leaving every tool in catalog order.
-      const closestTools = matchedTools(latestUserMessage, policyTools.filter((tool) => tool.available !== false), 12);
-      const { system: plannerSystem, matched: matchedForStep } = buildPlannerSchemaStep(
-        policyTools,
-        schemaMatches,
-        closestTools.map((tool) => tool.name),
-      );
+      // The ranking does not go into the prompt: measured 18 Dec, the tool that carried the turn sat
+      // at position 21277 while the eight ranked ones were unrelated, and what changed the behaviour
+      // was the sentence saying the order is the catalog's. The shortlist still chooses which tools
+      // carry a schema - that is where it pays - and it stays out of the list itself.
+      const { system: plannerSystem, matched: matchedForStep } = buildPlannerSchemaStep(policyTools, schemaMatches);
       plannerSchemaTools = matchedForStep;
       // Everything that varies with the step, in one message at the end.
       const blockedNote = blockedCapabilityNotes(blockedCapabilities);
