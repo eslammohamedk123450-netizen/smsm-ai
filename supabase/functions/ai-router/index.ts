@@ -93,7 +93,7 @@ import { isKeyLevelFailure, recordKeyFailure, recordKeyTrouble, resolveModelKey,
 import { maxTokensForModel, outputFloorFor, REVIEWER_BUDGET } from "./agent/reasoning_budget.ts";
 import { carriesStage } from "./agent/model_output_caps.ts";
 import { AGENT_DECISION_SCHEMA, isStructuredOutputRejection, responseFormatFor, REVIEW_VERDICT_SCHEMA, structuredOutputModes, type ResponseSchema, type StructuredMode } from "./agent/structured_output.ts";
-import { buildPlannerSystemPrompt, foldPlannerNotes, matchedTools, plannerConversation } from "./agent/planner_prompt.ts";
+import { buildPlannerSchemaStep, foldPlannerNotes, matchedTools, plannerConversation } from "./agent/planner_prompt.ts";
 import { evaluateUserBudget } from "./agent/user_request_budget.ts";
 import { resolveRoutingMode } from "./agent/routing_mode.ts";
 import { STAGED_TURN_ERROR, stagedLoopEnabled, stagedRequestOutcome, type StagedTurnStatus } from "./agent/staged_flag.ts";
@@ -4537,8 +4537,8 @@ async function handleRequest(req: Request, turnClock: TurnClock = createTurnCloc
         10,
         matchedTools,
       );
-      plannerSchemaTools = schemaMatches.map((tool) => tool.name);
-      const plannerSystem = buildPlannerSystemPrompt(policyTools, { schemaTools: schemaMatches });
+      const { system: plannerSystem, matched: matchedForStep } = buildPlannerSchemaStep(policyTools, schemaMatches);
+      plannerSchemaTools = matchedForStep;
       // Everything that varies with the step, in one message at the end.
       const blockedNote = blockedCapabilityNotes(blockedCapabilities);
       const plannerStepNote = [

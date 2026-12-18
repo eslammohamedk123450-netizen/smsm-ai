@@ -1,31 +1,44 @@
-// The step row is the only place a finished turn can be explained afterwards.
-//
-// `tools_offered` says what the planner could pick from. It does not say which ten arrived with an
-// argument schema, and that set is the one that decides whether a tool the request needed came with
-// its fields. Measured 17 Dec: the same five sentences scored 1/5 and then 3/5 for that number,
-// because it had to be rebuilt offline from a source that was not the prompt. A number that is only
-// rebuilt is a number that disagrees with itself; this test keeps it written down where the turn is.
 import { assertEquals } from "jsr:@std/assert@1";
+import type { AgentTool } from "./orchestrator.ts";
+import { buildPlannerSchemaStep, matchedTools } from "./planner_prompt.ts";
+import { schemaToolsFor } from "./routing_policy.ts";
 
-const source = await Deno.readTextFile(new URL("../index.ts", import.meta.url));
+const schema = { type: "object", properties: { text: { type: "string" } }, required: ["text"] };
+const tools: AgentTool[] = [
+  { name: "gmail.label_message", description: "إيميل", inputSchema: schema, effect: "write" },
+  { name: "gmail.create_draft", description: "ابعت إيميل", inputSchema: schema, effect: "write" },
+  { name: "gmail.without_schema", description: "إيميل", effect: "read" },
+  { name: "gmail.unavailable", description: "ابعت إيميل", available: false, inputSchema: schema, effect: "write" },
+];
 
-Deno.test("the step row records which tools carried an argument schema", () => {
-  assertEquals(source.includes("matched: plannerSchemaTools"), true, "the step row no longer writes the schema set");
+function emittedSchemas(system: string): string[] {
+  const section = system.split("\nArguments (JSON Schema):\n")[1];
+  return section ? section.split("\n").map((line) => line.split(":", 1)[0]) : [];
+}
+
+Deno.test("step row names equal the actual routed planner schemas in surface order", () => {
+  for (const text of ["ابعت إيميل", "إيميل"]) {
+    const schemaMatches = schemaToolsFor(text, tools, "floor", 10, matchedTools);
+    const step = buildPlannerSchemaStep(tools, schemaMatches);
+    assertEquals(emittedSchemas(step.system), ["gmail.label_message", "gmail.create_draft"]);
+    assertEquals(step.matched, emittedSchemas(step.system));
+  }
+  const none = buildPlannerSchemaStep(tools, schemaToolsFor("ابعتلهم إيميل", tools, "none", 10, matchedTools));
+  assertEquals(none.matched, []);
+  assertEquals(none.matched, emittedSchemas(none.system));
 });
 
-Deno.test("the schema set is the one the prompt was built from, not a second computation", () => {
-  // 18 Dec: the shape changed and the property did not. The matcher used to be called twice - once
-  // for the row, once beside the prompt - and this test pinned the two-call shape. Now there is one
-  // computation (schemaMatches, through schemaToolsFor, which also returns nothing when no route
-  // matched) and both the row and the prompt read it. The property is asserted as one source feeding
-  // both, and the old second call is forbidden by name.
-  const declared = source.indexOf("let plannerSchemaTools: string[] = []");
-  const computed = source.indexOf("const schemaMatches = schemaToolsFor(");
-  const assigned = source.indexOf("plannerSchemaTools = schemaMatches.map(");
-  const used = source.indexOf("schemaTools: schemaMatches");
-  assertEquals(declared > 0, true, "plannerSchemaTools is not declared in the turn's scope");
-  assertEquals(computed > declared, true, "the schema set is not computed in the turn's scope");
-  assertEquals(assigned > computed, true, "the step row does not write the computed set");
-  assertEquals(used > computed, true, "the prompt is not built from the computed set");
-  assertEquals(source.includes("schemaTools: matchedTools("), false, "the prompt computes its own schema set again");
+Deno.test("schema selection keeps surface order and never substitutes unoffered matcher names", () => {
+  const selected = schemaToolsFor("إيميل", tools, "floor", 10, () => [
+    { name: "gmail.create_draft" }, { name: "unoffered" },
+    { name: "gmail.create_draft" }, { name: "gmail.label_message" },
+  ]);
+  assertEquals(selected, [tools[0], tools[1]]);
+});
+
+Deno.test("the router consumes both outputs and stores the matched names on the step", async () => {
+  const source = await Deno.readTextFile(new URL("../index.ts", import.meta.url));
+  assertEquals(source.includes("{ system: plannerSystem, matched: matchedForStep } = buildPlannerSchemaStep("), true);
+  assertEquals(source.includes("plannerSchemaTools = matchedForStep;"), true);
+  assertEquals(source.includes("matched: plannerSchemaTools"), true);
 });

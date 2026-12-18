@@ -120,6 +120,20 @@ export function buildPlannerSystemPrompt(
   ].join("\n");
 }
 
+/** One schema array feeds both the rendered prompt and the names written on the step row. */
+export function buildPlannerSchemaStep(
+  tools: readonly AgentTool[],
+  schemaMatches: readonly AgentTool[],
+): { system: string; matched: string[] } {
+  const schemaTools = schemaMatches.filter((tool) =>
+    tool.available !== false && tool.inputSchema && Object.keys(tool.inputSchema).length > 0
+  );
+  return {
+    system: buildPlannerSystemPrompt(tools, { schemaTools }),
+    matched: schemaTools.map((tool) => tool.name),
+  };
+}
+
 /**
  * The step note plus any correction the loop wrote since the last step.
  *
