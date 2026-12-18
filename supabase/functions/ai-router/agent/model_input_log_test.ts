@@ -31,3 +31,12 @@ Deno.test("a failed turn or a reviewed turn is kept, an ordinary success is not"
   assertEquals(shouldKeepModelInput({ failed: false, reviewed: true }), true);
   assertEquals(shouldKeepModelInput({ failed: false, reviewed: false }), false);
 });
+
+Deno.test("a step note that arrives as one string is not split into characters", () => {
+  // Measured on row 4c1969fc: the note was spread as [...plannerStepNote] where plannerStepNote is a
+  // joined string, so every character landed on its own line and the log hit the 24000 cap with a
+  // note nobody could read. The model was never affected - it reads the string - but the row was.
+  const text = loggableModelInput({ stepNote: ["Tools refused for this turn", "correction one"] });
+  assert(text.includes("Tools refused for this turn\ncorrection one"), text.slice(0, 120));
+  assertEquals(text.includes("T\no\no"), false);
+});

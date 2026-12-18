@@ -4647,7 +4647,11 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
       modelInputForLog = loggableModelInput({
         system: plannerSystem,
         messages: plannerConversation(history).map((message) => ({ role: String(message.role), content: String(message.content) })),
-        stepNote: [...plannerStepNote, ...plannerCorrections],
+        // plannerStepNote is one joined string, not an array: spreading it here split it into single
+        // characters and each one landed on its own line in the log (seen in row 4c1969fc, 24007 chars
+        // of which most was a char-per-line step note). The model never saw that - it reads the string -
+        // but the row did, and it inflated the cap until the note was unreadable.
+        stepNote: [plannerStepNote, ...plannerCorrections],
       });
       const makePlanningCandidate = (candidate: Candidate): Candidate => ({
         ...candidate,
@@ -6086,6 +6090,12 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
         let reviewed = skipModelReview;
         for (const pool of skipModelReview ? [] : reviewerPools) {
           for (const baseCandidate of pool.candidates) {
+            // A model that planned this turn cannot review it. deepseek-v4.1-flash is planner #2 and
+            // reviewer #2, so a turn whose planner fell from mimo to deepseek would have had deepseek
+            // judge its own sentence - a review mark the turn did not earn. Skipping it here leaves the
+            // turn unreviewed, which the cause row says plainly, and that is the honest outcome: no
+            // reviewer is a fact, a self-review is a lie.
+            if (plannerCandidatesUsed.some((used) => used.model.id === baseCandidate.model.id)) continue;
             if (agentCancellationObserved || await checkAgentCancellation()) { agentCancellationObserved = true; break; }
             const candidate: Candidate = { ...baseCandidate, requestMessages: providerMessagesForModel(reviewMessages, []), usageStepKey: "reviewer", temperature: 0, maxTokens: maxTokensForModel(baseCandidate.model.model_identifier, REVIEWER_BUDGET), inputTokens: 0, outputTokens: 0, personaEnabled: false, jsonMode: true, responseSchema: REVIEW_VERDICT_SCHEMA };
             const collectedStep = await collectStep(candidate, pool.timeoutMs, 2000);
