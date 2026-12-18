@@ -82,7 +82,7 @@ import {
 } from "../_shared/shared_task_memory.ts";
 import { CircuitBreaker } from "./circuit_breaker.ts";
 import { buildIndependentTaskPlan, buildTaskPlan, executeTaskPlan, hasExplicitDependencyLanguage, mergePartAnswers, parseModelGeneratedTaskPlan, probeCandidates, providerOutputWasTruncated, buildTaskStepExecutionGuidance, splitTask, validateTaskPlan, type TaskPlanStep } from "./resilience.ts";
-import { attemptCostColumns, countsTowardModelHealth, isProtocolSlip } from "./attempt_health.ts";
+import { attemptCostColumns, countsTowardModelHealth, isProtocolSlip, loggableModelInput, MODEL_INPUT_LOG_LIMIT } from "./attempt_health.ts";
 import { advanceProviderKey, keyFailureFromError, resolveProviderKeyForModel } from "./provider_keys.ts";
 import { MAX_KEY_HOPS_PER_ATTEMPT } from "../_shared/provider_key_rotation.ts";
 import { parseAgentDecision, parseAgentProseAnswer, runAgentLoop, type AgentLoopResumeStep, type AgentLoopStep, type AgentTool, type AgentDecision } from "./agent/orchestrator.ts";
@@ -1132,6 +1132,14 @@ async function handleRequest(req: Request, turnClock: TurnClock = createTurnCloc
   // The model serving this turn, remembered when a model call starts, so a cause row written later
   // in the turn still names the model the person was actually waiting on.
   let servingModelIdentifier: string | null = null;
+  /**
+   * The text sent to the model on the last step that ran, kept for the attempt row.
+   *
+   * Owner's spec, 18 Dec: the step note and the body after the guards, only for a turn that failed or
+   * passed review, seven days at most. The columns and the RPC already accepted this text and nothing
+   * wrote it, so the wrong answer on 17 Dec could not be traced to its input.
+   */
+  let modelInputForLog: string | null = null;
   const failureContext = (): TurnFailureContext => ({
     supabase,
     userId: user.id,
@@ -3068,6 +3076,10 @@ async function handleRequest(req: Request, turnClock: TurnClock = createTurnCloc
       p_route: cost.route,
       p_prompt_tokens: cost.promptTokens,
       p_completion_tokens: cost.completionTokens,
+      // The input travels with the row, and the turn id with it, so the response can be added once the
+      // guards have run and the row can be found again without guessing.
+      p_request_text: modelInputForLog,
+      p_turn_id: turnRequestId,
     });
     if (error) console.error("Could not persist model health attempt:", error.message);
     // Key rotation: a 401/402/403/429 is the key's problem, not the model's, so the
@@ -4622,6 +4634,13 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
         ...providerMessagesForModel(planningMessages, trustedAttachments),
         { role: "user" as ChatRole, content: foldPlannerNotes(plannerStepNote, plannerCorrections) },
       ];
+      // The row keeps what the planner was actually handed: the system rules, the conversation the
+      // caller sent, and the step note. Written here, before the call, because that is when it is true.
+      modelInputForLog = loggableModelInput({
+        system: plannerSystem,
+        messages: plannerConversation(history).map((message) => ({ role: String(message.role), content: String(message.content) })),
+        stepNote: [...plannerStepNote, ...plannerCorrections],
+      });
       const makePlanningCandidate = (candidate: Candidate): Candidate => ({
         ...candidate,
         usageStepKey: `agent-loop-planner-${step}`,
@@ -7805,6 +7824,17 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
     const messageId = await persistAssistant(supabase, conversationId, user.id, billingTaskId, winner, content);
     await persistLearning(winner, content);
     await recordAttempt(winner, "success", Date.now() - winner.startedAtMs);
+    // The response half of the input log: the body that was served, after every guard ran. The row
+    // already carries the input and the turn id; this attaches the answer to the same turn, so a turn
+    // someone asks about can be read end to end. Seven days at most - see the purge in migration
+    // 20261218100000.
+    if (modelInputForLog) {
+      const { error: turnTextError } = await supabase
+        .from("ai_model_attempt_logs")
+        .update({ response_text: content.slice(0, MODEL_INPUT_LOG_LIMIT) })
+        .eq("turn_id", turnRequestId);
+      if (turnTextError) console.error("Could not attach the served body to the attempt row:", turnTextError.message);
+    }
     await recordEvent(winner.model, "success");
     const billing = await finalizeBilling(winner, content, "ai_request", true);
     const finalInfo = {

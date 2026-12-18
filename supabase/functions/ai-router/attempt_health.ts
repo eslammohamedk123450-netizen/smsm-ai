@@ -55,3 +55,46 @@ export function attemptCostColumns(attempt: {
     completionTokens: count(attempt.outputTokens),
   };
 }
+
+/**
+ * What is sent to the model, for the turn someone will ask "why did this happen?" about.
+ *
+ * Owner's spec, 18 Dec: the step note and the body after the guards, only for a turn that failed or
+ * passed review - not every ordinary success - and seven days is a ceiling, not a later decision. The
+ * columns already exist on ai_model_attempt_logs and the RPC already accepts them; nothing wrote them,
+ * so 302 attempts on 17 Dec carried no text at all. Two hours went into a wrong answer that five
+ * minutes of input would have explained.
+ *
+ * The text is capped here rather than in the database: a step note plus a conversation is bounded in
+ * practice, and a runaway one must not turn into a megabyte row.
+ */
+export const MODEL_INPUT_LOG_LIMIT = 24000;
+
+export function loggableModelInput(parts: {
+  system?: string | null;
+  messages?: ReadonlyArray<{ role: string; content: string }>;
+  stepNote?: readonly string[] | null;
+}): string {
+  const sections: string[] = [];
+  if (parts.system && parts.system.trim()) sections.push(`## system\n${parts.system.trim()}`);
+  const messages = (parts.messages ?? []).filter((message) => String(message.content ?? "").trim().length > 0);
+  if (messages.length > 0) {
+    sections.push(`## messages\n${messages.map((message) => `${message.role}: ${message.content}`).join("\n")}`);
+  }
+  const note = (parts.stepNote ?? []).filter((line) => String(line ?? "").trim().length > 0);
+  if (note.length > 0) sections.push(`## step note\n${note.join("\n")}`);
+  const text = sections.join("\n\n");
+  return text.length > MODEL_INPUT_LOG_LIMIT ? `${text.slice(0, MODEL_INPUT_LOG_LIMIT)}\n…[cut]` : text;
+}
+
+/**
+ * Whether this turn's input is worth keeping.
+ *
+ * A turn that failed is kept because it is the one someone will read. A turn that passed review is
+ * kept because the reviewer's verdict is a claim about the input, and the input is what makes the
+ * claim checkable. An ordinary success that no reviewer looked at is not kept: the point is the turns
+ * with a question attached, and seven days of every conversation is the archive the owner ruled out.
+ */
+export function shouldKeepModelInput(input: { failed: boolean; reviewed: boolean }): boolean {
+  return input.failed || input.reviewed;
+}
