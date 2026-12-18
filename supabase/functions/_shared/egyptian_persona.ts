@@ -443,15 +443,19 @@ const WORDING_FIXES: ReadonlyArray<[RegExp, string]> = [
   // speaks in the feminine was already in the prompt: «عشان أقدر أساعدك، محتاج أعرف إيه اللي بيضايقك
   // بالظبط.» A prompt rule is a wish on a small model; this is the deterministic half.
   //
-  // Narrowed on 17 Dec, and the reason is a real reply: «وإنت؟ محتاجة حاجة؟» was produced from
-  // «وإنت؟ محتاج حاجة؟» because «محتاج» came after a question mark, and the first version of this rule
-  // flipped anything sentence-initial. That is his address, not hers. So sentence-initial is not enough
-  // on its own: the word after it has to be a first-person verb (أقول، أعرف، أظبط، أفتح…), or «أنا»
-  // has to stand in front of it. «محتاج حاجة» (his) and «محتاج يرتاح» (reported, about him) both stay
-  // as they are, and a missed flip is cheaper than a wrong one.
-  [/(^|[.!؟\n،]\s*)محتاج(?=\s+أ[\p{L}])/gu, "$1محتاجة"],
+  // The anchor is the word «أنا» and nothing else.
+  //
+  // Two versions before this one were keyed on the sentence opening instead, and both leaked his
+  // address into the feminine: «وإنت؟ محتاجة حاجة؟» from «وإنت؟ محتاج حاجة؟», and - after the opening
+  // was narrowed to a following «أ» word - «محتاجة أي حاجة؟» and «محتاجة أكتر وقت؟». «أ» is the first
+  // letter of «أي» and «أكتر» as surely as of «أعرف»: a letter is not a person. Measured on the live
+  // tree on 18 Dec with the narrowed rule in place, and the two sentence-opening rules are deleted
+  // rather than narrowed again.
+  //
+  // What that costs: her own sentence-opening case («عشان أقدر أساعدك، محتاج أعرف…») is no longer
+  // flipped by a rewrite and goes back to the prompt rule. A missed flip is cheaper than his address
+  // in her gender, and the case is asserted unchanged below so the trade is visible.
   [/(أنا\s+)محتاج(?=\s+[\p{L}])/gu, "$1محتاجة"],
-  [/(^|[.!؟\n،]\s*)مش\s+قادر(?=\s+أ[\p{L}])/gu, "$1مش قادرة"],
   [/(أنا\s+)مش\s+قادر(?=\s+[\p{L}])/gu, "$1مش قادرة"],
   // ص/س: the wrong letter leaves a real word, so nothing but a closed list can catch it. These are
   // idioms, not a letter swapper: «بيسبح في البحر» and «تسبح لله» are correct and stay untouched.

@@ -5,7 +5,8 @@
 // 1. «مين إنتي؟» was answered with a promise she cannot keep («وأقدر أعمل أي حاجة مكانك»), which the
 //    prompt still carried.
 // 2. «محتاج أعرف إيه اللي بيضايقك» - her own gender, wrong, in a reply that had the rule saying she
-//    speaks in the feminine already in its prompt.
+//    speaks in the feminine already in its prompt. The rewrite that was added for it is gone on 18 Dec:
+//    keyed on the sentence opening, it flipped his address too. The prompt rule carries this case now.
 // 3. A draft email in his voice said «محتاجاني فيها» - her gender inside his words.
 //
 // The tests below run the real output path (guardChatAnswer, and the draft instruction the turn gets),
@@ -15,17 +16,25 @@ import { assert, assertEquals } from "https://deno.land/std@0.224.0/assert/mod.t
 import { guardChatAnswer } from "./egyptian_persona.ts";
 import { draftInstruction } from "./draft_instruction.ts";
 
-Deno.test("her own words about herself are hers", () => {
-  // The exact reply the live door served, and its neighbours.
-  assertEquals(
-    guardChatAnswer("عشان أقدر أساعدك، محتاج أعرف إيه اللي بيضايقك بالظبط."),
-    "عشان أقدر أساعدك، محتاجة أعرف إيه اللي بيضايقك بالظبط.",
-  );
+Deno.test("her own gender is fixed where «أنا» marks the speaker, and nowhere else", () => {
+  // «أنا» is the anchor, and it is the only shape a rewrite may touch: it is her, talking about herself.
   assertEquals(guardChatAnswer("أنا محتاج أفهم أكتر."), "أنا محتاجة أفهم أكتر.");
-  assertEquals(guardChatAnswer("مش قادر أوصل للحل لوحدي."), "مش قادرة أوصل للحل لوحدي.");
-  // His gender stays his, and a quotation is nobody's to change.
-  assertEquals(guardChatAnswer("إنت محتاج ترتاح شوية."), "إنت محتاج ترتاح شوية.");
-  assertEquals(guardChatAnswer("قال: «محتاج وقت» وده كلامه هو."), "قال: «محتاج وقت» وده كلامه هو.");
+  assertEquals(guardChatAnswer("أنا مش قادر أوصل للحل لوحدي."), "أنا مش قادرة أوصل للحل لوحدي.");
+  // His gender stays his. The first two lines are the defect the sentence-opening rules made, both
+  // versions of them: «محتاجة حاجة؟» from a bare «محتاج», and «محتاجة أي حاجة؟» from the narrowed
+  // version that accepted any word starting with «أ». Measured on the live tree on 18 Dec.
+  // The last line is her own sentence and stays masculine now: that case belongs to the prompt rule,
+  // not to a rewrite that cannot tell the two apart. It is asserted unchanged so the trade is visible.
+  for (const said of [
+    "وإنت؟ محتاج أي حاجة؟",
+    "محتاج أكتر وقت؟",
+    "إنت محتاج ترتاح شوية.",
+    "عشان أقدر أساعدك، محتاج أعرف إيه اللي بيضايقك بالظبط.",
+  ]) {
+    assertEquals(guardChatAnswer(said), said, `the wording guard rewrote a gender: ${said}`);
+  }
+  // A quotation is his words, and the span guard keeps it out of reach of the «أنا» rule too.
+  assertEquals(guardChatAnswer("قال: «أنا محتاج وقت» وده كلامه هو."), "قال: «أنا محتاج وقت» وده كلامه هو.");
 });
 
 Deno.test("a draft in his voice takes his gender", () => {

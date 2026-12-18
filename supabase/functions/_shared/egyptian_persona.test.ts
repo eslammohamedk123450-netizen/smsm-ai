@@ -408,7 +408,7 @@ Deno.test("a reply that was only an address is a sentence, not a period", () => 
   assertEquals(guardChatAnswer("تمام يا فندم."), "تمام.", "a real sentence was replaced");
 });
 
-Deno.test("her own gender is corrected, and his address is not", () => {
+Deno.test("her own gender is corrected where «أنا» says it, and his address is never touched", () => {
   // The two shapes that shipped wrong on 17 Dec: a question mark in front of «محتاج» made it
   // sentence-initial, and the first version of the rule flipped it into his address.
   for (const his of [
@@ -417,12 +417,21 @@ Deno.test("her own gender is corrected, and his address is not", () => {
     "وإنت؟ مش قادر تفتحه؟",
     "قال إنه تعبان. محتاج يرتاح شوية.",
     "هو قال «محتاج أروح» وخلص.",
+    // 18 Dec, with the narrowed rule in place: «أ» is the first letter of «أي» and «أكتر» as surely
+    // as of «أعرف», so a rule keyed on the letter still flipped his address. Both rules keyed on the
+    // sentence opening are gone, and these two are why.
+    "وإنت؟ محتاج أي حاجة؟",
+    "محتاج أكتر وقت؟",
   ]) {
     assertEquals(normalizeEgyptianWording(his), his, `his address was rewritten: ${his}`);
   }
-  // And hers is still corrected, which is the whole point of the rule.
-  assertEquals(normalizeEgyptianWording("محتاج أظبطلك تذكير."), "محتاجة أظبطلك تذكير.");
+  // And hers is still corrected where «أنا» marks the speaker, which is the whole point of the rule.
   assertEquals(normalizeEgyptianWording("أنا محتاج أقولك حاجة."), "أنا محتاجة أقولك حاجة.");
-  assertEquals(normalizeEgyptianWording("مش قادر أفتح الملف."), "مش قادرة أفتح الملف.");
-  assertEquals(normalizeEgyptianWording("وإنت؟ محتاج حاجة؟ تمام، محتاج أقولك."), "وإنت؟ محتاج حاجة؟ تمام، محتاجة أقولك.");
+  assertEquals(normalizeEgyptianWording("أنا مش قادر أفتح الملف."), "أنا مش قادرة أفتح الملف.");
+  // What the deletion costs, stated rather than hidden: a sentence that opens with the word and has
+  // no «أنا» is no longer flipped. That case belongs to the prompt rule now - a missed flip is
+  // cheaper than his address in her gender.
+  for (const hers of ["محتاج أظبطلك تذكير.", "مش قادر أفتح الملف.", "وإنت؟ محتاج حاجة؟ تمام، محتاج أقولك."]) {
+    assertEquals(normalizeEgyptianWording(hers), hers, `no rewrite may touch this any more: ${hers}`);
+  }
 });
