@@ -1824,7 +1824,7 @@ async function handleRequest(req: Request, turnClock: TurnClock = createTurnCloc
   systemPrompt = [systemPrompt, draftInstruction()].filter((part) => part.trim().length > 0).join("\n\n");
   turnClock.mark("prompt");
   let workspaceId: string | null = null;
-  const updateWorkspace = async (status: "planning" | "executing" | "reviewing" | "waiting_approval" | "retrying" | "completed" | "failed" | "cancelled", finalResult?: Record<string, unknown>) => {
+  const updateWorkspace = async (status: "planning" | "executing" | "reviewing" | "waiting_approval" | "retrying" | "completed" | "failed" | "cancelled", finalResult?: Record<string, unknown>, loopStepStatuses?: ReadonlyMap<number, "completed" | "failed">) => {
     if (!workspaceId) return;
     const terminal = status === "completed" || status === "failed" || status === "cancelled";
     const { error } = await supabase.from("agent_workspaces").update({ status, ...(finalResult ? { final_result: finalResult } : {}), ...(terminal ? { completed_at: new Date().toISOString() } : {}), ...(status === "cancelled" ? { cancelled_at: new Date().toISOString() } : {}), updated_at: new Date().toISOString() }).eq("id", workspaceId);
@@ -1836,17 +1836,37 @@ async function handleRequest(req: Request, turnClock: TurnClock = createTurnCloc
     // closes the children of a workspace it strands; this closes the children of a workspace that ends
     // in the code, which is the half the sweeper can never see.
     if (terminal) {
+      // Two corrections, both measured on the 12:19 benchmark, where six of ten turns showed a step
+      // `failed workspace_closed` and two of those steps had actually finished:
+      //
+      // 1. The close REPLACED the step's result with its own marker, so the decision that step recorded
+      //    was gone - a row that says a step failed and cannot say what it decided. It merges now.
+      // 2. It marked every open row failed, including rows the loop had already finished but never
+      //    closed. The loop's own final status for each step is handed in, so a row it finished is
+      //    completed here instead of failed. Only a row with no recorded outcome is a closed step.
       const stamp = new Date().toISOString();
-      const { error: stepsError } = await supabase.from("agent_workspace_steps")
-        .update({
-          status: "failed",
-          completed_at: stamp,
-          error_message: "workspace closed by the turn; the step it was running never reported",
-          result: { closed_by: "code", reason: "workspace_closed" },
-        })
+      const { data: openSteps } = await supabase.from("agent_workspace_steps")
+        .select("step_key, result")
         .eq("workspace_id", workspaceId)
         .in("status", ["running", "reviewing", "waiting_approval", "retrying"]);
-      if (stepsError) console.error("Could not close the workspace's open steps:", stepsError.message);
+      for (const row of openSteps ?? []) {
+        const key = String((row as { step_key?: string }).step_key ?? "");
+        const index = /^agent-loop-step-(\d+)$/.exec(key);
+        const finished = index ? loopStepStatuses?.get(Number(index[1])) === "completed" : false;
+        const previous = (row as { result?: Record<string, unknown> | null }).result ?? {};
+        const { error: stepError } = await supabase.from("agent_workspace_steps")
+          .update(finished
+            ? { status: "completed", completed_at: stamp }
+            : {
+              status: "failed",
+              completed_at: stamp,
+              error_message: "workspace closed by the turn; the step it was running never reported",
+              result: { ...previous, closed_by: "code", reason: "workspace_closed" },
+            })
+          .eq("workspace_id", workspaceId)
+          .eq("step_key", key);
+        if (stepError) console.error("Could not close the workspace's open step:", key, stepError.message);
+      }
     }
   };
   const updateWorkspaceStep = async (stepKey: string, status: "pending" | "running" | "reviewing" | "waiting_approval" | "retrying" | "completed" | "failed", patch: Record<string, unknown> = {}) => {
@@ -6604,7 +6624,11 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
     await updateTaskLedger("agent-loop", agentStepStatus === "completed" ? "completed" : "failed", { status: loopResult.status, characters: content.length });
     await updateWorkspaceStep("final", agentStepStatus === "completed" ? "completed" : agentStepStatus, { result: { status: loopResult.status, characters: content.length } });
     await updateTaskLedger("final", agentStepStatus === "completed" ? "completed" : "failed", { status: loopResult.status, characters: content.length });
-    await updateWorkspace(agentWorkspaceStatus, { status: loopResult.status, characters: content.length });
+    await updateWorkspace(
+      agentWorkspaceStatus,
+      { status: loopResult.status, characters: content.length },
+      new Map(loopResult.steps.filter((step) => step.kind === "tool" || step.kind === "final").map((step) => [step.index, step.status === "completed" ? "completed" as const : "failed" as const])),
+    );
     const plannerSelected = plannerCandidatesUsed.at(-1) ?? null;
     const selected = summarizerCandidateUsed ?? plannerSelected;
     const billingCandidate: Candidate | null = selected

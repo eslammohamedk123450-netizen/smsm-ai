@@ -17,7 +17,7 @@ const ROUTER = await Deno.readTextFile(new URL("../index.ts", import.meta.url));
 Deno.test("a terminal workspace closes the steps it was running", () => {
   assert(ROUTER.includes("if (terminal) {"), "the terminal branch is gone, so open steps outlive their workspace");
   const at = ROUTER.indexOf("if (terminal) {");
-  const block = ROUTER.slice(at, at + 1200);
+  const block = ROUTER.slice(at, at + 2600);
   assert(block.includes('.in("status", ["running", "reviewing", "waiting_approval", "retrying"])'),
     "the close does not name the open statuses, so a step in one of them survives");
   assert(block.includes('closed_by: "code"'), "the row does not say who closed it");
@@ -30,4 +30,25 @@ Deno.test("the sweep and the code mark their rows differently", () => {
   // caught it", which is the difference between a fixed defect and a hidden one.
   assert(ROUTER.includes('closed_by: "code"'));
   assertEquals(ROUTER.includes('closed_by: "sweep"'), false, "the router claims to be the sweeper");
+});
+
+Deno.test("the close keeps what the step decided instead of replacing it", () => {
+  // 12:19 benchmark, six of ten turns: the close wrote `result: {closed_by, reason}` over the step's own
+  // result, so a row that said the step failed could not say what the step decided. A row that cannot
+  // say what it decided is a row that cannot be judged.
+  const at = ROUTER.indexOf("if (terminal) {");
+  const block = ROUTER.slice(at, at + 2600);
+  assert(block.includes("...previous"), "the close no longer merges the step's own result");
+  assertEquals(block.includes('result: { closed_by: "code", reason: "workspace_closed" }'), false,
+    "the close replaces the step's result again, so the decision it recorded is lost");
+});
+
+Deno.test("a step the loop finished is completed, not closed as a failure", () => {
+  // Two of those six turns had finished the step the close marked failed. The loop's own final status
+  // is handed to the close, and a step it finished reads completed.
+  const at = ROUTER.indexOf("if (terminal) {");
+  const block = ROUTER.slice(at, at + 2600);
+  assert(block.includes("loopStepStatuses"), "the close does not receive the loop's own step statuses");
+  assert(block.includes('status: "completed"'), "a finished step is still written as a failure");
+  assert(ROUTER.includes("new Map(loopResult.steps"), "the terminal update does not pass the loop's step statuses");
 });
