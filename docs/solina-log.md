@@ -1,14 +1,152 @@
 # سجل سولينا
 
-**snapshot — اتولّد 2026-12-19 13:00 EET.** آخر صف في الدفتر وقت التوليد: 2026-12-19 12:57. 770 صف، 122 مدخل، من v0 لـ v590.
+**snapshot — اتولّد 2026-12-19 13:05 EET، وآخر صف في الدفتر 2026-12-19 13:05.** 771 صف، 122 دالة، من v0 لـ v591.
 
-السجل بيتولّد بعد النشرة، فهو دايماً ورا الحي بخطوة: الحي ممكن يكون أحدث من آخر صف هنا.
-
-> **السجل مولّد** — السجل ده بيتولّد من الدفتر بأمر واحد. أي تعديل بإيد جوه الصفحة هيتمسح في التوليد اللي بعده - اللي عايز يتكتب بإيد مكانه هنا في المقدمة، جوه السكربت نفسه.
+> **السجل مولّد** — السجل ده بيتولّد من الدفتر بأمر واحد. أي تعديل بإيد جوه الصفحة هيتمسح في التوليد اللي بعده - اللي عايز يتكتب بإيد مكانه هنا في الملف ده، مش جوه السكربت.
 
 > **اللفة مش على ai-router** — أي سطر هنا بيقول إن اللفة عدّت على ai-router بقى غلط لما suly_direct_loop مفعّل. الدفتر بيسجّل نشرات مش مسارات، فالسطور دي بتقول إيه اللي اتنشر - مش إيه اللي بيعدّي فين. المسار بيتقرا من الكود، مش من الجدول.
 
-## ai-router — v275 → v590 (307)
+## شغال ومثبت
+
+### الذاكرة بقت بتتقرا من مكانها الصح
+
+الكاتب بقى بيسأل المحادثة قبل ما يكتب، وبيرفض يكتب صف من غير مصدر يسمّيه. والقارئ بيرمي أي صف مصدره محادثة تجريبية أو عليه تاج probe-source، وبيسيب الصفوف اللي من كلامه. اتأكد على الصفوف الحقيقية: صف «القهوة السادة الصبح» اتشال من القراءة لأن مصدره محادثة harness، والصف اللي مصدره محادثته هو اللي فضل. والسؤال والأمر مبقوش يتسجلوا كحقيقة عنه.
+*v383 · 70a21689*
+
+### لو المصدر مااتعرفش، الفشل بيتكتب
+
+القارئ بيكمّل ويسجّل الحدث memory_provenance_unavailable ومعاه عدد الصفوف اللي عدّت من غير فحص. الاختبار اللي بيثبت إن الحدث يفضل مكتوب اتنشر معاه، عشان الصمت مايرجعش لوحده.
+*v385 · رول باك v384/fe61092d*
+
+### شاشتي المفاتيح بقوا بيرجعوا بيانات
+
+قبل كده كانوا بيرجعوا 42501 لأي حد مسجل، حتى الأدمن، وشاشة المفاتيح في التطبيق بتقرأ منهم على طول. المقاس بعد الإصلاح: غير الأدمن صفر من شاشتي المفاتيح و٧ من قائمة الموديلات، والأدمن ٢٥ و٤٧٠٨ و٧، وanon مرفوض 42501.
+*20261215123000*
+
+### الدالتين اللي كانوا مفتوحين اتقفلوا
+
+suly_provider_identity و suly_provider_catalog بقوا لـ authenticated و service_role بس، وanon اتشال منهم، ومعاهم تشيك صلاحية الأدمن. ولينك الخزنة بقى سبعة أيام.
+*20261215123000*
+
+### التطبيق اتمسح والمحرك اتنضف واتدمج
+
+apps/mobile اتشال خالص، وتنضيف المحرك اتمسح واتدمج في الشجرة اللي بينشر منها. ده اللي غيّر عدّ السبعة، فمينفعش العدّ القديم يتقال تاني.
+*8e81413c*
+
+
+## مش شغال لسه
+
+### صوتها في الشات
+
+الفرع جاهز ومستني النشر. مش هنقوله شغال قبل ما ينزل. الناقص: النشر نفسه، والتأكد من اللوج إن تيليجرام استلم voice مش audio.
+*فرع جاهز*
+
+### حقول الأدوات
+
+باتشين جاهزين ومستنيين في طابور النشر: الأول إن كل أداة في القايمة تسمّي الحقول اللي الـschema بتاعها بيطلبها، والتاني إن connected_app.read يعلن query وlimit. الناقص: النشر. الحد اللي اتقصّوا منه 70a21689، والـhead 1b2ded07.
+*طابور النشر*
+
+### اختبار الصلاحيات
+
+اتصلح واتأكد، لكنه لسه بيتطبق: 20261215130000 نزل، عدّى العيب اللي وقّف التلات محاولات اللي قبله، ووقف على تأكيد الكتالوج، واترجع. الأربع محاولات اللي فشلت قبل كده كانت بتفشل على العيب نفسه. الناقص: قرار واحد - غير الأدمن يشوف قائمة الموديلات (٧ صفوف) ولا صفر؟ الاختبار في الريبو بيقول صفر، والترحيل بيقول ٧.
+*قرار مفتوح*
+
+
+## قواعد خرجت من الشغل
+
+- أي صف في الذاكرة لازم يسمّي المحادثة اللي جاله منها. لو ماعندهوش مصدر، مايتكتبش.
+- الفشل اللي بيسيب الحاجة شغالة لازم يقول اسمه في السجل، مش يعدّي ساكت.
+- «في الـbundle» مش «شفتها بتشتغل». الاتنين بيتقالوا بالفرق بينهم.
+- العدّ بيتعدّ من البايتات المخدومة، مش من الشجرة. لو الشجرة اتغيّرت، العدّ بيتغيّر معاها.
+- كل بند في السجل: شغال ومعاه اللي بيثبته، أو مش شغال ومعاه اللي ناقص. مفيش تالت.
+- سولينا بتكلمه مذكر دايمًا، ومفيش ولا كلمة مؤنثة ليه.
+- كلمة Admin اللي في البروفايل دور مش اسم. لو ماعندهاش اسم، بتسأله مرة «اسمك إيه؟» وتستخدم اللي يقوله.
+- النشر بيتأكد من البايتات اللي بتتخدم، مش من نية النشر.
+
+## غلطات عملناها
+
+### قلت إن محادثته هي المحادثة الغلط
+
+في تقرير الفجر قلت إن المحادثة اللي فيها رسايله الأربعة هي محادثته الحقيقية. الـpointer كان على 262836d7، واللي أنا سمّيته «تليجرام» كانت محادثة عملها بروب، وفضلت باسم محادثته لحد ما اتصلح.
+*٤:١٤ ص*
+
+### قلت إن فلتر الذاكرة شغال وهو مكانش في الشجرة
+
+الفلتر كان في شغلي بس، مش في الشجرة ولا منشور. يعني القارئ الحقيقي كان لسه بيقول صف القهوة لحد ما v383 نزل.
+*١١:١٥ ص*
+
+### قلنا إن الذاكرة مطفية في الشات
+
+الحقيقة إن القراءة شغالة على كل الأسطح، وده اللي خلّى «قهوة سادة الصبح دي عادتك» توصل له. التصحيح طلع من الصفوف، مش من الفكرة اللي كنا مقتنعين بيها.
+*١٢:٠٥ م*
+
+### اتهمناها إنها اخترعت اسم
+
+قلتله إن «سامي» اسم طلع من عندها. هو اللي قاله قبلها مرتين، وأنا مكنتش شايف الرسالتين. اتصحح.
+*ليلة ١٣ ديسمبر*
+
+
+## ليلة ١٣ ديسمبر
+
+### الصوت مابقاش بيتكلم فشل
+
+الرد فشل، فاتسجل صوت بيقول نفس جملة الفشل. دلوقتي التسجيل بيتعمل من رد حقيقي بس؛ لو الرد فشل، الجملة تيجي كتابة مرة واحدة ومفيش تسجيل.
+*٦:٥٢ م*
+
+### طلب الصوت مابقاش يعدّي على الموزّع
+
+«ابعتيلي صوت» كانت بتتعرف إنها طلب صوت، وبرضه بتتبعت للموزّع، والموزّع يفشل. دلوقتي بتاخد طريق الشات على طول.
+*٦:٥٢ م*
+
+### كلام الأدوات خرج من بقها
+
+«الطلب ده محتاج أداة والأدوات المتاحة ما نفّذتش…» دي جملة داخلية مكانش المفروض حد يسمعها. اتستبدلت بجملة واحدة بتقول إيه اللي حصل وإيه اللي تعمله.
+*٦:٥٢ م*
+
+### بقت تكلّمه مذكر
+
+«جربي تبعتيه تاني» و«لو تحبي» لمستخدم راجل. القاعدة بقت ماشية مع الاسم: مذكر دايمًا.
+*٦:٥٢ م*
+
+### الربط بقى بكود بيفتح البوت لوحده
+
+الكود بيظهر في خانة الرسالة على تيليجرام من غير نسخ ولصق، وتدوس إرسال. جربته انت واشتغل.
+*٦:٣٩ م*
+
+### الأبجدية ٣٠ حرف مش ٣٢
+
+الدالة كانت بتحسب الأبجدية ٣٢، وهي ٣٠. كل ما رقم يقع على ٣٠ أو ٣١، الكود يطلع ٥ حروف بدل ٦. اتصلحت، وثمانية أكواد جربتها طلعت ٦ حروف.
+*٦:٣٧ م*
+
+### كارت الترحيب بقى يقدر يحفظ
+
+كان بينده على دالتين مش موجودين خالص. اتكتبوا واتطبقوا، ومعاهم تاريخ الميلاد والنوع ووقت الموافقة على الشروط.
+*٦:٤١ م*
+
+### بقت تسمعك
+
+الرسالة الصوتية بتتفك وتتقرا زي أي رسالة مكتوبة. رفض الصوت اتشال؛ الفيديو والأنيميشن لسه بيرفضوا.
+*٦:٤٥ م*
+
+### بقت تبعتلك صوت
+
+بتطلب OGG/Opus، ولو المزوّد ماعندهوش تبعت MP3. الصوت بس لما تطلبه، عشان التكلفة.
+*٦:٥٠ م*
+
+### صفحة الحساب بقى ليها عنوانها
+
+كانت بترجع ٤٠٤، وزرار «الحساب» بيودي على صفحة مش موجودة. بقت تفتح من /account/.
+*٦:٤٩ م*
+
+
+## اللي لسه مفتوح
+
+- عدّ السبعة لازم يتعدّ تاني من الـbundle المنشور بعد آخر نشر النهاردة، لأن التطبيق اتمسح والمحرك اتنضف.
+- قرار الكتالوج: غير الأدمن يشوف قائمة الموديلات ولا صفر؟ الاختبار والترحيل لسه مختلفين.
+- أول مرة الصوت ينزل، نتأكد من لوج الدالة إن تيليجرام استلمه voice مش audio.
+- المهارات: ١٢٧ شغالة من ١٧٣، وده قياس الساعة ٥:٤٧ يوم ١٣ ديسمبر، محتاج يتقاس تاني.
+
+## ai-router — v275 → v591 (308)
 
 | النسخة | الـsha | التاريخ | المسار | الملاحظة |
 |---|---|---|---|---|
@@ -318,6 +456,7 @@
 | v588 | 92dd4930 | 2026-12-19 12:49 | deploy-lane | ai-router v588 92dd4930: the date line says where its date came from. Owner's finding 19 Dec: a turn said «بتاريخ ٢٠٢٦-٠٩-٢٠» about a shop page that prints no date at all - the number was the search engine's index date presented as the source's date, an unsourced claim dressed as a documented one. newestEvidenceDateFromEvidence now carries the origin of the date it returns: index for the provider's published_date, page for a date the page's own text states, page winning a tie. The clause has three states: page, search index, and a date whose origin the turn cannot name, which is stated as unknown rather than given the page's authority. Gate 8/8 on 92dd4930 (all tests under supabase/functions 128s). Four existing assertions in _shared/source_dates.test.ts were widened to include origin - each still checks the date and the clear flag it checked before, and the owner reviewed all four by name. New tests: source_dates.test.ts (origin, and page wins a tie) and ai-router/agent/date_line_names_its_source_test.ts, which forbids the old line by name. Benchmark before this publish: v587 scored 6 of 10, up from 3, with T5, T7 and T9 improved and no regression. Rollback v587 046a123f / ezbr a60e5eaa94f5f55a. Served version 588, ezbr 2b0443b8ee70e482. |
 | v589 | 1282371b | 2026-12-19 12:53 | deploy-lane | ai-router v589 1282371b: a reply says it saved something only when a row was written. Measured 19 Dec, T2: the reply said «تمام، سجّلت ده: أختك منة، ساكنة في إسكندرية» and agent_memories held zero rows for that account. 'saved' joins the claim families, backed by the memory tools: a sentence claiming a save, in a turn where no memory tool ran, is unsupported like a claimed search. Because deleting it would leave a reply that says nothing about what the person just told her, the honest line takes its place: «مش قادرة أحفظ ده دلوقتي.» The gate row now carries saved_claim=yes/no so the case is countable. NOT FIXED HERE, and said so in the commit: the write itself is not steady between builds - v584 wrote the row and the reply denied it, v587 wrote nothing and claimed it. This publish stops the claim from running ahead of the row; it does not make the write happen. Gate 8/8 on 1282371b (all tests under supabase/functions 135s). Tests: agent/saved_claim_needs_a_row_test.ts, four tests including a promise («هحفظ الكلام») and a lesson («حفظت الدرس») that must not read as saves. reviewer_claims_test, loop_wiring_test and meaning_decisions_test re-run green (36 tests). Rollback v588 92dd4930 / ezbr 2b0443b8ee70e482. Served version 589, ezbr 3bf63670a5ba3f0e. |
 | v590 | cba3fd0c | 2026-12-19 12:57 | deploy-lane | ai-router v590 cba3fd0c: «البحث رجع مفيش نتيجة» is a claim, so the search gets made. Measured on the dollar turn (v588, 12:45) from the rows: the planner answered twice with no tool call - step-0 «مقدرتش أجيبلك سعر الدولار», step-1 «البحث رجع مفيش أي نتيجة» - and unsupportedActionClaims returned [] for that sentence because the search family knew «بحثت» and «البحث اللي عملته» but not the noun-verb shape. So the claim retry, the one path that would have made the search and served the rate, never fired: no claim_retried and no claim_retry_failed row on the turn, and the reviewer withheld the reply. The family now reads البحث رجع/طلع/وصل/نزل/مالقاش/ملقاش/مرجعش/مجابش/جاب. With a search that ran the same sentence is backed and untouched. NOT the whole dollar problem, said in the commit: the planner still chose to answer without searching, twice. This makes the guard settle the claim the way it was designed to; whether the planner reaches for the tool is the next question. First deploy attempt returned 500 (vendor, internal error); the served version stayed 589 during it and the retry on the same sha took it - the same shape as rows 749, 758, 761, 762. Gate 8/8 on cba3fd0c (all tests under supabase/functions 127s). Test added to agent/reviewer_claims_test.ts: the exact sentence from the turn, plus the same sentence with a search that ran. Rollback v589 1282371b / ezbr 3bf63670a5ba3f0e. Served version 590, ezbr 21ebd7f180692c9c. |
+| v591 | 7c2ebbfc | 2026-12-19 13:05 | deploy-lane | ai-router v591 7c2ebbfc: the split Egyptian negative is a claim, and the reviewer sends a gap back to the search. Two from the v590 dollar measurement (13:00 EET, workspace 742a9d3b). (1) «البحث ما رجعش مصدر صالح» - the search family knew «مرجعش» (m and sh joined) and not «ما رجعش» (m before the verb, sh after it), which is how the sentence is written. The claim retry never fired and the turn was withheld instead of searched. The split form is covered now for the search family and for ما بحث/لقى/جاب/رجع. (2) The reviewer's feedback read «it should acknowledge lack of real-time data and provide a helpful response without requesting external input» - an instruction to accept the gap on a turn a search would have answered, and the only writer left complied. The prompt now says: when the answer lacks live data and a search tool is on the surface, retry with feedback that tells the writer to call the search and answer from it; never ask the answer to acknowledge its limits instead of searching, never ask the person for a link, a date or any input. WHY THE WORKSPACE READ failed on that turn: not a separate defect - agentWorkspaceStatus is failed whenever a draft was withheld, and that turn was withheld. The close marked step-0 closed_by code at the end of the turn, as designed in v586, keeping its decision. Gate 8/8 on 7c2ebbfc (all tests under supabase/functions 126s). Tests in agent/reviewer_claims_test.ts: the split negative caught, and the reviewer prompt forbidden from accepting the gap. Rollback v590 cba3fd0c / ezbr 21ebd7f180692c9c. Served version 591, ezbr 7937b1611223ddbf. |
 | — | f21102a9 | 2026-12-16 00:30 | deploy-lane | same source as telegram-webhook v140 (ai-router imports egypt_grounding.ts); see the correction on that row. (يصحّح v435) |
 
 ## telegram-webhook — v43 → v199 (139)
