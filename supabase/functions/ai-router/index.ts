@@ -4590,6 +4590,10 @@ async function handleRequest(req: Request, turnClock: TurnClock = createTurnCloc
     let lastPlannerFailureDetail: string | null = null;
     const plan = async (history: Array<{ role: string; content: string }>, _offeredAtEntry: AgentTool[], step: number) => {
       let plannerAttemptCount = 0;
+      // The planner's own window: a retry is judged against the time this loop has already spent.
+      const plannerStartedAt = Date.now();
+      const plannerMayRetry = () =>
+        plannerAttemptAllowed({ attemptsSoFar: plannerAttemptCount, elapsedMs: Date.now() - plannerStartedAt, budgetMs: TURN_WALL_CLOCK_MS });
       let plannerFailureDetail: string | null = null;
       if (multiConnectorRequest) return { action: "respond" as const, answer: operationalReply! };
       if (operationalReply) return { action: "respond" as const, answer: operationalReply };
@@ -4758,7 +4762,7 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
       });
       for (const pool of plannerPools) {
         for (const baseCandidate of pool.candidates) {
-          if (plannerAttemptCount >= 3) break;
+          if (!plannerMayRetry()) break;
           if (await checkAgentCancellation()) throw new Error("agent_cancelled");
           // A candidate is skipped, not attempted, when this key cannot be asked for the
           // planner floor next to the prompt this attempt would really send. Measured on the
@@ -4824,7 +4828,7 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
           // still drift on format; a protocol slip should not cost the whole turn.
           // The step-0 guardrail stays: a prose answer at step 0 is not an answer,
           // it only earns this repair request.
-          if (plannerAttemptCount < 3 && !(await checkAgentCancellation())) {
+          if (plannerMayRetry() && !(await checkAgentCancellation())) {
             plannerAttemptCount += 1;
             const repairMessages = [
               ...providerMessagesForModel(planningMessages, trustedAttachments),
@@ -4872,7 +4876,7 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
             }
           }
         }
-        if (plannerAttemptCount >= 3) break;
+        if (!plannerMayRetry()) break;
       }
       // The detail is the only thing that can say why the planner stopped, and this line used to give
       // it a default that named a cause: "no_eligible_model" was written for every exit that captured
@@ -8544,7 +8548,7 @@ import { readTavilyApiKey, runWebSearchOn, SEARCH_TIME_RANGES, windowDaysForRang
 import { isolateDistributor } from "../_shared/request_distributor.ts";
 import { isConcreteSearchQuery, normalizeSearchQuery } from "../_shared/search_intent.ts";
 import { applySourcePolicy, figureDateSentence, type Subject } from "../_shared/source_policy.ts";
-import { TURN_WALL_CLOCK_MS } from "./agent/turn_budget.ts";
+import { plannerAttemptAllowed, TURN_WALL_CLOCK_MS } from "./agent/turn_budget.ts";
 import { appAskIn, connectionBlock, connectionCapabilities, connectionSnapshotFor, lastConnectionState, servicesNamedIn } from "./connection_context.ts";
 import { connectorReadLanded, sameServiceReadTool } from "./read_landed.ts";
 import { readConnectionState } from "./connection_state.ts";

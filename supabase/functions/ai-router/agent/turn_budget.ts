@@ -48,3 +48,23 @@ export function canStartStep(input: { remainingMs: number; typicalMs: number; bu
   }
   return input.remainingMs > input.typicalMs;
 }
+
+/**
+ * How many planner attempts one step may spend, and when a second one may start.
+ *
+ * Measured 19 Dec: the planner's p50 is 28,792ms, so three attempts at the old cap of 3 could only fit
+ * in a turn of 86 seconds - the third attempt existed in the code and could never run, which reads as a
+ * capability the turn does not have. The cap is 2, and the second attempt obeys the same start condition
+ * as any other step: it begins only when the time left is more than a typical call.
+ */
+export const PLANNER_ATTEMPT_CAP = 2;
+
+/** Whether the planner may spend another attempt, given how many it has spent and how long it has been. */
+export function plannerAttemptAllowed(input: { attemptsSoFar: number; elapsedMs: number; budgetMs: number }): boolean {
+  if (input.attemptsSoFar >= PLANNER_ATTEMPT_CAP) return false;
+  // The first attempt is the turn's own business: the loop's start condition already decided whether
+  // there was time to plan at all.
+  if (input.attemptsSoFar <= 0) return true;
+  const remainingMs = input.budgetMs - input.elapsedMs;
+  return canStartStep({ remainingMs, typicalMs: PLANNER_TYPICAL_MS, budgetMs: input.budgetMs });
+}
