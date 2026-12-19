@@ -14,3 +14,26 @@
 // test pins the number, and folding it in here without measuring that path first would change a
 // behaviour nobody has measured. That is recorded as an open question, not as a decision.
 export const TURN_WALL_CLOCK_MS = 45_000;
+
+/**
+ * How long a step of each kind takes, measured, so a step is not started with less time than it needs.
+ *
+ * Measured 19 Dec over the day's own rows: the planner's successful calls have a p50 of 28,792ms and a
+ * p90 of 48,154ms (suly_message_model_log, route=agent, n=94), and a tool call's p50 is 7,335ms
+ * (tool_execution_logs, reading.link_summary, n=8 - the only tool with enough samples to have a median).
+ * A 45s turn therefore fits one planner call and one tool, and not two planner calls.
+ *
+ * This is a start condition, not a cap: a step that is already running is not cut, and a step that
+ * cannot finish is not begun. Measured 19 Dec on workspace e64fa0e0: step-2 started at 11:43:14.596
+ * with 1.1 seconds left of a 45s turn and a planner that needs 28.8, so it could only fail - and the
+ * answer the turn already had was never served.
+ */
+export const PLANNER_TYPICAL_MS = 28_800;
+export const TOOL_TYPICAL_MS = 7_400;
+
+/** Whether a step of this kind may start with this much time left. */
+export function canStartStep(input: { remainingMs: number; typicalMs: number }): boolean {
+  if (!Number.isFinite(input.remainingMs)) return true;
+  if (!Number.isFinite(input.typicalMs) || input.typicalMs <= 0) return true;
+  return input.remainingMs > input.typicalMs;
+}

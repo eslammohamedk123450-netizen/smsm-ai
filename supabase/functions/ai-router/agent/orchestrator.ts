@@ -1,4 +1,5 @@
 import { ambiguousValueQuestion, fillEmptyQueryFromMessage, prefillRequiredFromMessage } from "./argument_prefill.ts";
+import { canStartStep, PLANNER_TYPICAL_MS } from "./turn_budget.ts";
 export type AgentMessage = { role: string; content: string };
 
 export type AgentDecision =
@@ -436,7 +437,9 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
     // The deadline is checked before the step spends anything, so a step never starts with no time
     // left to finish. `turn_deadline` is its own reason: "max_steps" would say the model used up its
     // steps, which is a different fact and a different fix.
-    if (deadline > 0 && Date.now() >= deadline) return { status: "failed", reason: "turn_deadline", steps };
+    if (deadline > 0 && !canStartStep({ remainingMs: deadline - Date.now(), typicalMs: PLANNER_TYPICAL_MS })) {
+      return { status: "failed", reason: "turn_deadline", steps };
+    }
     let offeredTools = toolsNow();
     let toolByName = new Map(offeredTools.map((tool) => [tool.name, tool]));
     await options.onStep?.({ index, kind: "planning", status: "running" });
