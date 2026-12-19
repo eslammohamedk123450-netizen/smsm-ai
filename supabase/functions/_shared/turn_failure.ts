@@ -33,7 +33,10 @@ export const PRESSURE_ANSWER = "الطلب ما اتنفذش، ومش هديك �
 export const FAILURE_SENTENCES: Readonly<Record<string, string>> = {
   // The tool the task needed was not in the surface the turn offered its planner.
   unknown_tool: "المهمة دي محتاجة أداة مش كانت متاحة في اللحظة دي، فمش هديك جواب من غير ما أنفّذها.",
-  invalid_decision: "الطلب ما وصلش لخطوة تنفيذ سليمة، فمش هديك جواب مش مبني على تنفيذ.",
+  // Rewritten 19 Dec, owner's decision: the old line («الطلب ما وصلش لخطوة تنفيذ سليمة») told the
+  // person their request was the thing that fell short, when it was the router that could not arrange
+  // it. The new one names what happened, keeps the blame off the person, and offers a next step.
+  invalid_decision: "فهمت الطلب، بس مقدرتش أرتّبه في خطوة أنفّذها، فمش هبعتلك رد من غير تنفيذ. جرّب تقوله بطريقة تانية أو قسّمه لخطوتين.",
   planner_failed: "ما قدرتش أرتّب خطوات الطلب، فمش هديك جواب من غير تنفيذ.",
   agent_incomplete: "الطلب ما اكتملش، فمش هديك جواب ناقص.",
   model_no_response: "مفيش رد جه في الوقت المتاح، فمفيش جواب أقدر أديه.",
