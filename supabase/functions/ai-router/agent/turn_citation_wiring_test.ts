@@ -26,9 +26,11 @@ Deno.test("the router's judgement door carries the message id it was given", () 
   check(door.includes("messageId: input.messageId ?? null,"), "the door accepts the id and does not pass it to the judgement");
 });
 
-Deno.test("both turns that write memory hand the door the id of his message row", () => {
+Deno.test("every turn that writes memory hands the door the id of his message row", () => {
+  // Three doors since 19 Dec: the judgement now starts beside the answer on both paths, and the
+  // call after the reply stays as the fallback for the turn whose early start had no key.
   const callers = source.split("judgeDeliveredTurn(supabase, ").slice(1);
-  check(callers.length === 2, `expected two memory doors, found ${callers.length}`);
+  check(callers.length === 3, `expected three memory doors, found ${callers.length}`);
   for (const caller of callers) {
     const block = caller.slice(0, 600);
     check(block.includes("messageId: userMessageId,"), "a memory door is called without the id of his message row");

@@ -3146,10 +3146,8 @@ async function handleRequest(req: Request, turnClock: TurnClock = createTurnCloc
   // no feature, or two at once, carries none: a memory tagged with a feature then stays out of it,
   // which is the direction this has to fail in.
   const turnFeature = internalBrainCall ? null : turnFeatureFor(latestUserMessage);
-  // The row exists before the reply does: one insert, milliseconds, on the reply's path. The
-  // judgement that decides what the row becomes runs after delivery, on the model that answered, so
-  // nothing here costs the reply a model call. `saved` is true only when the insert returned, and it
-  // is the only thing a save claim may rest on.
+  // The row exists before the reply does: one insert, milliseconds, on the reply's path. `saved` is
+  // true only when the insert returned, and it is the only thing a save claim may rest on.
   const turnStamp = internalBrainCall
     ? { stampId: null as string | null, saved: false, attempted: false }
     : await stampTurnMemory(supabase, {
@@ -3157,6 +3155,25 @@ async function handleRequest(req: Request, turnClock: TurnClock = createTurnCloc
       message: latestUserMessage,
       sourceRef: conversationId ?? "turn",
       surface: turnSurface,
+    });
+  // The judgement starts here, beside the answer, not after it. It reads his message, not her reply,
+  // so it needs nothing this turn has not got yet. Measured 19 Dec: the judgement took 8.2s and the
+  // reply 30-45s, so running it beside the answer costs the reply nothing - and the row it settles
+  // exists before the sentence that claims the save is spoken, which is the only thing that makes
+  // «سجّلت» true. The candidate is the first one that has a key; the model that answers is not known
+  // until it has answered, and the extraction is about his words either way.
+  const turnJudgement: Promise<boolean> = internalBrainCall || !turnStamp.stampId
+    ? Promise.resolve(false)
+    : judgeDeliveredTurn(supabase, usableInitial[0] ?? null, {
+      userId: user.id,
+      message: stripVoiceMarker(latestUserMessage),
+      // It judges what he said. What she said back is her own words, not a fact about him.
+      answer: "",
+      conversationId,
+      surface: turnSurface,
+      fetchImpl: fetch,
+      messageId: userMessageId,
+      stampId: turnStamp.stampId,
     });
   const accountMemories = internalBrainCall
     ? EMPTY_MEMORY_CONTEXT
@@ -6573,19 +6590,23 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
       || producedFiles.length > 0
       || connectorWriteCompleted
       || Boolean(operationalReply);
-    // The agent path remembers through the same store as every other mode.
+    // The agent path remembers through the same store as every other mode. The judgement started
+    // with the answer; this waits for it, and runs it here only on the turn where the early start
+    // had no candidate with a key.
     if (!internalBrainCall) {
-      await judgeDeliveredTurn(supabase, selected, {
-        userId: user.id,
-        // The voice marker is our plumbing, not something he said: what is judged is his words.
-        message: stripVoiceMarker(latestUserMessage),
-        answer: content,
-        conversationId,
-        surface: turnSurface,
-        fetchImpl: fetch,
-        messageId: userMessageId,
-        stampId: turnStamp.stampId,
-      });
+      if (!(await turnJudgement)) {
+        await judgeDeliveredTurn(supabase, selected, {
+          userId: user.id,
+          // The voice marker is our plumbing, not something he said: what is judged is his words.
+          message: stripVoiceMarker(latestUserMessage),
+          answer: content,
+          conversationId,
+          surface: turnSurface,
+          fetchImpl: fetch,
+          messageId: userMessageId,
+          stampId: turnStamp.stampId,
+        });
+      }
     }
     const completedSkillSteps = loopResult.steps.filter((step) => step.kind === "tool" && step.status === "completed" && typeof step.tool === "string");
     if (!internalBrainCall && loopResult.status === "completed" && withheldBy === null && !agentCancellationObserved) {
@@ -6910,17 +6931,21 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
     // An attachment turn still teaches nothing about the person from the attachment's
     // contents, so only the words they typed are remembered.
     if (!trustedAttachments.length) {
-      await judgeDeliveredTurn(supabase, candidate, {
-        userId: user.id,
-        // Same rule on the chat path: a recording is judged on the words in it.
-        message: stripVoiceMarker(latestUserMessage),
-        answer,
-        conversationId,
-        surface: turnSurface,
-        fetchImpl: fetch,
-        messageId: userMessageId,
-        stampId: turnStamp.stampId,
-      });
+      // Started with the answer on this path too; the second call covers the turn where the early
+      // start had no candidate with a key.
+      if (!(await turnJudgement)) {
+        await judgeDeliveredTurn(supabase, candidate, {
+          userId: user.id,
+          // Same rule on the chat path: a recording is judged on the words in it.
+          message: stripVoiceMarker(latestUserMessage),
+          answer,
+          conversationId,
+          surface: turnSurface,
+          fetchImpl: fetch,
+          messageId: userMessageId,
+          stampId: turnStamp.stampId,
+        });
+      }
     }
     if (basicChatOnly) return;
     const explicitSkill = extractExplicitSkillLearningRequest(latestUserMessage, answer);
@@ -7649,11 +7674,13 @@ async function judgeDeliveredTurn(
     stampId?: string | null;
     fetchImpl: typeof fetch;
   },
-): Promise<void> {
+): Promise<boolean> {
   const model = candidate?.model?.model_identifier;
   const endpoint = candidate?.endpoint;
   const key = candidate?.apiKey;
-  if (!model || !endpoint || !key) return;
+  // False means it never ran: no candidate carried a key, so the caller still owes this turn a
+  // judgement with the model that did answer.
+  if (!model || !endpoint || !key) return false;
   try {
     await rememberWhatMatters(supabase, {
       userId: input.userId,
@@ -7668,8 +7695,10 @@ async function judgeDeliveredTurn(
       messageId: input.messageId ?? null,
       stampId: input.stampId ?? null,
     });
+    return true;
   } catch (error) {
     console.error(JSON.stringify({ fn: "ai-router", memory_judgement_failed: String(error).slice(0, 200) }));
+    return true;
   }
 }
 

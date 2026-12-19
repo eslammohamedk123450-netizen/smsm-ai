@@ -301,7 +301,9 @@ Deno.test("settling never writes a fact the account already has", async () => {
   });
   assertEquals(calls.includes("suly_memory_settle"), false, `settle must not run: ${JSON.stringify(calls)}`);
   assertEquals(calls.includes("suly_memory_write"), false, `and nothing is written again: ${JSON.stringify(calls)}`);
-  assertEquals(calls.includes("suly_memory_stamp_drop"), true, `the stamp is dropped: ${JSON.stringify(calls)}`);
+  // The stamp stays. It is the row the reply's save claim rests on, and deleting it after the
+  // sentence is what made «سجّلت» a lie on 19 Dec (f980820b: the sentence, zero rows).
+  assertEquals(calls.includes("suly_memory_stamp_drop"), false, `the stamp is kept: ${JSON.stringify(calls)}`);
 });
 
 Deno.test("a stamp holding the whole sentence does not swallow the facts inside it", async () => {
