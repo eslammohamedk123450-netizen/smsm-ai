@@ -16,15 +16,25 @@ import { assert, assertEquals } from "https://deno.land/std@0.224.0/assert/mod.t
 import { resolveRequestExecutionMode } from "../execution_mode.ts";
 import { classifyIntent } from "../../_shared/intent_classifier.ts";
 import { needsToolWork } from "../../_shared/tool_need.ts";
-import { detectComposioToolkitRequest } from "../../_shared/composio.ts";
+import { detectComposioMultiReadRequest, detectComposioToolkitRequestFromConversation } from "../../_shared/composio.ts";
 import { floorFamilies } from "./skill_tools.ts";
 
-/** The same resolution index.ts performs for a public turn, with the same inputs. */
-function modeFor(text: string): "chat" | "agent" {
+/**
+ * The same resolution index.ts performs for a public turn, with the same inputs.
+ *
+ * The connector flag used to be `Boolean(detectComposioToolkitRequest(text))` - the single-message
+ * detector - while index.ts:1560 calls `detectComposioToolkitRequestFromConversation(intentText,
+ * previousUserMessages)`. Two consequences, both measured on 18 Dec: a follow-up that names no app
+ * («وهات كمان» after «شوف آخر رسالة على Gmail») was a chat turn here and an agent turn in the router,
+ * and a plant that made the conversation detector return null left this file 5/5 green. The flag is
+ * now the router's own expression: the conversation detector plus the multi-read detector.
+ */
+function modeFor(text: string, previous: string[] = []): "chat" | "agent" {
   return resolveRequestExecutionMode({
     requestedMode: "auto",
     intent: classifyIntent(text).intent,
-    hasConnectorRequest: Boolean(detectComposioToolkitRequest(text)),
+    hasConnectorRequest: Boolean(detectComposioToolkitRequestFromConversation(text, previous))
+      || detectComposioMultiReadRequest(text) !== null,
     hasAttachments: false,
     internalBrainCall: false,
     needsSkillWork: needsToolWork(text) || floorFamilies(text).length > 0,
@@ -90,6 +100,20 @@ Deno.test("the work list arm still carries a turn with no family behind it", () 
   assertEquals(floorFamilies(text), []);
   assertEquals(needsToolWork(text), true);
   assertEquals(modeFor(text), "agent");
+});
+
+Deno.test("a follow-up with no app in it is carried by the connector arm alone", () => {
+  // The only sentences found on 18 Dec where the connector flag decides anything: the work list and
+  // the floor are both silent, and the app is named in the previous turn. Every connector sentence
+  // that names its app opens the loop through the other arms anyway, so this is where a detector that
+  // recognises nothing, or a resolution that drops the flag, actually shows.
+  for (const text of ["وهات كمان", "برضه", "كمان", "ونفس الحساب"]) {
+    const previous = ["شوف آخر رسالة على Gmail"];
+    assertEquals(needsToolWork(text), false, `"${text}" is supposed to carry no work of its own`);
+    assertEquals(floorFamilies(text), [], `"${text}" is supposed to open no family`);
+    assertEquals(modeFor(text, previous), "agent", `"${text}" lost the connector its thread opened`);
+    assertEquals(modeFor(text), "chat", `"${text}" with no thread behind it must stay in chat`);
+  }
 });
 
 Deno.test("a verb form inside another word does not send a conversation to the loop", () => {
