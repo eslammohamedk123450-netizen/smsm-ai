@@ -126,3 +126,18 @@ Deno.test("a short figure cannot be supported by a reciprocal of a short figure"
   const guard = figureGuard("القيمة النهاردة 4 جنيه.", rows);
   check(guard.refused, "4 must not be supported by a row saying 0.25");
 });
+
+Deno.test("a draft with a backed number, a year and a count in natural text is published", () => {
+  // Owner's check 19 Dec 12:36: the guard refuses a number with no row, so what does it do with a number
+  // that is not a claim - a year, a count, an order, a clock? If it refused those, a sound draft with a
+  // backed price would fail the guard, the freshness skip would be withdrawn, and a sourced answer would
+  // be withheld again in the same shape as P1.
+  const rows = [{ text: "سعر الدولار في البنك المركزي المصري: 54.08 جنيه للشراء و 54.22 جنيه للبيع، تحديث اليوم." }];
+  const natural = "سعر الدولار في البنك المركزي النهاردة 54.08 جنيه للشراء و54.22 للبيع، ومحتاج 3 خطوات عشان تتأكد، والكلام ده من قرار 2027.";
+  const verdict = figureGuard(natural, rows);
+  check(verdict.refused === false, `a sound draft was refused over ${JSON.stringify(verdict.unsupported)}`);
+
+  // And the guard still refuses the number that has no row, so this is not a guard that stopped reading.
+  const invented = figureGuard("سعر الدولار النهاردة 91.75 جنيه للشراء.", rows);
+  check(invented.refused === true, "an invented price is no longer refused");
+});
