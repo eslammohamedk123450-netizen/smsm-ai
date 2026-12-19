@@ -48,6 +48,10 @@ export const FAILURE_SENTENCES: Readonly<Record<string, string>> = {
   // told what was missing and what to send, instead of reading that the turn went round in a circle.
   missing_required_input: "الطلب محتاج المحتوى نفسه (نص أو ملف) ووصلني من غير محتوى، فمش هنفّذ حاجة ناقصة. ابعته في رسالة واحدة.",
   max_steps: "الطلب طلع أطول من الخطوات المسموح بيها، فوقفت عند آخر خطوة.",
+  // The turn ran out of wall clock. Its own reason, because the fix is a different one: max_steps is
+  // the model taking too many steps, this is the turn taking too long. Measured 19 Dec: a turn whose
+  // third planner call never returned left the person on a typing indicator with no row anywhere.
+  turn_deadline: "الطلب خد وقت أطول من المتاح، فوقفت قبل ما يبقى معايا رد كامل أبعتهولك.",
 };
 
 /**
@@ -97,6 +101,13 @@ export function failureSentenceFor(code: string | null | undefined): string {
  * did or chose, and nothing they could act on if we named it.
  */
 export const PRESSURE_CODES: ReadonlySet<string> = new Set([
+  // The turn ran out of its own wall clock (agent/turn_budget.ts). It belongs here and not in
+  // OWNED_CODES: OWNED_CODES is the table the client mirrors word for word, and the app is no longer
+  // in this repo, so adding a code there would claim a client carries a sentence no client has. This
+  // is a failure of the turn itself, and the person can do nothing about it but send the message
+  // again - which is exactly what this list is for. Its own sentence still comes from
+  // FAILURE_SENTENCES above, because failureSentenceFor reads that table first.
+  "turn_deadline",
   "model_catalog_unavailable",
   "model_health_unavailable",
   "suly_profile_unavailable",

@@ -62,6 +62,18 @@ export interface AgentLoopOptions {
    */
   toolsFor?(): AgentTool[];
   maxSteps?: number;
+  /**
+   * The wall clock this turn may spend, in milliseconds.
+   *
+   * Measured 19 Dec: a turn started at 08:52:39Z and its third planner call started at 08:53:38Z and
+   * never came back - no finished row, no timeout, no failover. The isolate was killed by the
+   * platform, so nothing inside the function could write anything, and the rows it had opened stayed
+   * `running` for good. Every call had its own timeout; the turn had none. A turn that outlives the
+   * platform is not a slow turn, it is a dead service: the person watches a typing indicator forever.
+   * So the loop carries a deadline of its own, checks it between steps, and ends as a recorded failure
+   * while there is still code running to record it.
+   */
+  wallClockMs?: number;
   confirmedWrite?: boolean;
   plan(messages: AgentMessage[], tools: AgentTool[], step: number): Promise<AgentDecision>;
   /**
@@ -117,7 +129,7 @@ export type AgentLoopResult =
   }
   | { status: "needs_clarification"; question: string; steps: AgentLoopStep[] }
   | { status: "cancelled"; steps: AgentLoopStep[] }
-  | { status: "failed"; reason: "max_steps" | "invalid_decision" | "unknown_tool" | "repeated_tool" | "missing_required_input"; steps: AgentLoopStep[] };
+  | { status: "failed"; reason: "max_steps" | "invalid_decision" | "unknown_tool" | "repeated_tool" | "missing_required_input" | "turn_deadline"; steps: AgentLoopStep[] };
 
 /**
  * What the planner is told when a tool fails. A search that found nothing is not
@@ -383,8 +395,13 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
   // this is returned instead of turning a weak answer into a hard failure: the router's no-tool
   // guard then turns it into an honest refusal, which is better than "no model was available".
 
+  const deadline = options.wallClockMs && options.wallClockMs > 0 ? Date.now() + options.wallClockMs : 0;
   for (let index = 0; index < maxSteps; index += 1) {
     if (await options.isCancelled?.()) return { status: "cancelled", steps };
+    // The deadline is checked before the step spends anything, so a step never starts with no time
+    // left to finish. `turn_deadline` is its own reason: "max_steps" would say the model used up its
+    // steps, which is a different fact and a different fix.
+    if (deadline > 0 && Date.now() >= deadline) return { status: "failed", reason: "turn_deadline", steps };
     let offeredTools = toolsNow();
     let toolByName = new Map(offeredTools.map((tool) => [tool.name, tool]));
     await options.onStep?.({ index, kind: "planning", status: "running" });
@@ -394,7 +411,25 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
       decision = savedStep.decision;
     } else {
       try {
-        decision = await options.plan(messages, offeredTools, index);
+        // The call is raced against the turn's remaining time. Checking the deadline only between
+        // steps bounds how many calls a turn makes, not how long one call takes - and the turn that
+        // hung on 19 Dec hung inside one call. The losing promise is not cancelled here: in
+        // production its own timeout is already clamped to the turn's remaining time (index.ts,
+        // openCandidateOnce), so it aborts itself. What this guarantees is that the loop stops
+        // waiting and gets to write its own failure row while the isolate is still alive.
+        const pending = options.plan(messages, offeredTools, index);
+        if (deadline > 0) {
+          const remaining = Math.max(0, deadline - Date.now());
+          const timedOut = Symbol("turn_deadline");
+          const raced = await Promise.race([
+            pending,
+            new Promise<typeof timedOut>((resolve) => setTimeout(() => resolve(timedOut), remaining)),
+          ]);
+          if (raced === timedOut) return { status: "failed", reason: "turn_deadline", steps };
+          decision = raced as AgentDecision;
+        } else {
+          decision = await pending;
+        }
         await options.onDecision?.(decision, index);
       } catch (planError) {
         if (await options.isCancelled?.()) return { status: "cancelled", steps };

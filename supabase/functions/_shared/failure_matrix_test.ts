@@ -42,7 +42,9 @@ if (mapStart >= 0) {
 }
 
 Deno.test("the matrix exists and carries its rows", () => {
-  check(rows.length === 59, `the matrix has ${rows.length} rows, not 59`);
+  // 60 on 19 Dec: row 58 is `turn_deadline`, the turn's own wall clock. The count is here so a row
+  // cannot disappear quietly; it moves when a row is added on purpose.
+  check(rows.length === 60, `the matrix has ${rows.length} rows, not 60`);
 });
 
 Deno.test("every row carries a surface, a behaviour and a sentence", () => {

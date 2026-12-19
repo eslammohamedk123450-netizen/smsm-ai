@@ -534,13 +534,25 @@ function capabilityLabel(capability: ModelCapability): string {
   return capability === "vision" ? "قراءة الصور" : capability === "pdf" ? "قراءة PDF" : capability === "word" ? "قراءة Word" : capability === "video" ? "تحليل الفيديو" : capability === "gmail" ? "تحليل Gmail" : capability === "google_drive" ? "تحليل Google Drive" : capability === "github" ? "تحليل GitHub" : capability === "google_calendar" ? "قراءة Google Calendar" : "النص";
 }
 
+/**
+ * The turn's own deadline, in epoch milliseconds, or 0 when no turn is running.
+ *
+ * One isolate serves one request, so a module-level value is the turn's value. It exists because the
+ * per-call timeout cannot see the turn: three calls of fifteen seconds each are a turn of forty-five,
+ * and the platform kills the isolate before the fourth one reports anything. Every call clamps its
+ * own timeout to what is left, so the last call of a turn fails inside the turn instead of after it.
+ */
+let turnDeadlineAtMs = 0;
+
 async function openCandidateOnce(candidate: Candidate, controller: AbortController): Promise<ReadyCandidate> {
   const lastUserPrompt = [...candidate.requestMessages].reverse().find((message) => message.role === "user");
   const promptText = typeof lastUserPrompt?.content === "string" ? lastUserPrompt.content : JSON.stringify(lastUserPrompt?.content ?? "");
   const longGeneration = isCodeGenerationRequest(promptText) || candidate.maxTokens >= 4096;
   const providerTimeout = (Number(candidate.provider.timeout_seconds) || 30) * 1000;
   const modelTimeout = Number(candidate.model.response_timeout_ms) || 15000;
-  const timeoutMs = providerStreamTimeoutMs(providerTimeout, modelTimeout, longGeneration);
+  const callBudget = providerStreamTimeoutMs(providerTimeout, modelTimeout, longGeneration);
+  const remaining = turnDeadlineAtMs > 0 ? turnDeadlineAtMs - Date.now() : 0;
+  const timeoutMs = turnDeadlineAtMs > 0 ? Math.max(1000, Math.min(callBudget, remaining)) : callBudget;
   const startedAtMs = Date.now();
   // The Egyptian persona layer is attached here and nowhere else: every model,
   // provider, tier, fallback and continuation reaches the provider through this
@@ -1821,7 +1833,12 @@ async function handleRequest(req: Request, turnClock: TurnClock = createTurnCloc
   const updateWorkspaceStep = async (stepKey: string, status: "pending" | "running" | "reviewing" | "waiting_approval" | "retrying" | "completed" | "failed", patch: Record<string, unknown> = {}) => {
     if (!workspaceId) return;
     const timestamp = new Date().toISOString();
-    const { error } = await supabase.from("agent_workspace_steps").update({ status, ...(status === "running" ? { started_at: timestamp } : {}), ...(status === "completed" || status === "failed" ? { completed_at: timestamp } : {}), ...patch }).eq("workspace_id", workspaceId).eq("step_key", stepKey);
+    // A step that goes back to running loses the completion time it had. Measured 19 Dec: the
+    // agent-loop row read status running with completed_at 08:53:36.572 and started_at 08:53:37.872 -
+    // a completion 1.3 seconds before the start, because a second run set started_at and left the
+    // previous run's completed_at in place. A row that cannot be true makes every timing measured on
+    // it untrue, so the field is cleared on the way back to running, not only set on the way out.
+    const { error } = await supabase.from("agent_workspace_steps").update({ status, ...(status === "running" ? { started_at: timestamp, completed_at: null } : {}), ...(status === "completed" || status === "failed" ? { completed_at: timestamp } : {}), ...patch }).eq("workspace_id", workspaceId).eq("step_key", stepKey);
     if (error) console.error("Could not update agent workspace step:", error.message);
   };
   const updateTaskLedger = async (taskKey: string, status: "running" | "completed" | "failed", result?: Record<string, unknown>) => {
@@ -5551,6 +5568,7 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
       // per planner attempt above.
       toolsFor: () => policyTools,
       maxSteps: 5,
+      wallClockMs: TURN_WALL_CLOCK_MS,
       resumeSteps: agentLoopResumeSteps,
       async onDecision(decision, index) {
         agentLoopDecisions.set(index, decision);
@@ -8289,6 +8307,7 @@ import { connectorWritePlan } from "../_shared/connector_write_approval.ts";
 import { readTavilyApiKey, runWebSearchOn, SEARCH_TIME_RANGES, windowDaysForRange } from "../_shared/tavily.ts";
 import { isolateDistributor } from "../_shared/request_distributor.ts";
 import { isConcreteSearchQuery } from "../_shared/search_intent.ts";
+import { TURN_WALL_CLOCK_MS } from "./agent/turn_budget.ts";
 import { appAskIn, connectionBlock, connectionCapabilities, connectionSnapshotFor, lastConnectionState, servicesNamedIn } from "./connection_context.ts";
 import { connectorReadLanded, sameServiceReadTool } from "./read_landed.ts";
 import { readConnectionState } from "./connection_state.ts";
