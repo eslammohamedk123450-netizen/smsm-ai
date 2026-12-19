@@ -6592,9 +6592,24 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
         // A numeric-only date is still stated, but flagged, because 01/12/2026
         // could be 1 December or 12 January.
         const arabic = /[\u0600-\u06FF]/.test(content);
+        // The date says where it came from. An index date presented as the page's date makes an
+        // unsourced claim look documented: measured 19 Dec, a turn said «بتاريخ ٢٠٢٦-٠٩-٢٠» about a shop
+        // page that prints no date at all, and the number was the search engine's index date.
+        const numeric = sourceDate.clear ? "" : arabic ? "، تاريخ رقمي قد يكون شهر/يوم" : ", numeric date that could be month/day";
+        // A date whose origin this turn cannot name is stated as an unsourced date, not as the page's:
+        // the one thing that must never happen is an index date wearing the page's authority.
+        const origin = (sourceDate as { origin?: "index" | "page" }).origin;
         const clause = arabic
-          ? `(تاريخ أحدث مصدر: ${sourceDate.date}${sourceDate.clear ? "" : "، تاريخ رقمي قد يكون شهر/يوم"})`
-          : `(Newest source dated ${sourceDate.date}${sourceDate.clear ? "" : ", numeric date that could be month/day"})`;
+          ? origin === "page"
+            ? `(تاريخ الصفحة: ${sourceDate.date}${numeric})`
+            : origin === "index"
+              ? `(تاريخ فهرس البحث: ${sourceDate.date} — الصفحة نفسها مالهاش تاريخ مكتوب${numeric})`
+              : `(تاريخ أحدث مصدر: ${sourceDate.date} — مصدر التاريخ مش معروف${numeric})`
+          : origin === "page"
+            ? `(Page dated ${sourceDate.date}${numeric})`
+            : origin === "index"
+              ? `(Search index date: ${sourceDate.date} — the page itself states no date${numeric})`
+              : `(Newest source dated ${sourceDate.date} — the date's origin is not known${numeric})`;
         content = `${content.trimEnd()}\n\n${clause}`;
       }
     }

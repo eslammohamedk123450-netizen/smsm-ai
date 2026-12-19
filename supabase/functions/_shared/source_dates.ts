@@ -7,7 +7,20 @@
 // "01/12/2026" can mean 1 December or 12 January, so it never outranks a clear
 // date and the digest says out loud that it is numeric-only.
 
-export type SourceDate = { date: string; clear: boolean };
+export type SourceDate = {
+  date: string;
+  clear: boolean;
+  /**
+   * Where the date came from, because the two are not the same fact.
+   *
+   * `index` is the search result's own `published_date` - the search engine's index date for the page,
+   * which the page itself need not print. `page` is a date the page's own title or text states. Owner's
+   * finding 19 Dec: a turn said «بتاريخ ٢٠٢٦-٠٩-٢٠» about a shop page that carries no date at all, so the
+   * number it called the source's date was the index's. A date whose origin is unknown, presented as the
+   * source's date, makes an unsourced claim look documented.
+   */
+  origin?: "index" | "page";
+};
 
 const AR_MONTHS: Record<string, string> = { "يناير": "01", "فبراير": "02", "مارس": "03", "أبريل": "04", "ابريل": "04", "مايو": "05", "يونيو": "06", "يوليو": "07", "أغسطس": "08", "اغسطس": "08", "سبتمبر": "09", "أكتوبر": "10", "اكتوبر": "10", "نوفمبر": "11", "ديسمبر": "12" };
 const EN_MONTH_NUMBER: Record<string, string> = { jan: "01", feb: "02", mar: "03", apr: "04", may: "05", jun: "06", jul: "07", aug: "08", sep: "09", oct: "10", nov: "11", dec: "12" };
@@ -45,8 +58,8 @@ function asRecord(value: unknown): Record<string, unknown> | null {
  * wins. Evidence entries are the tool results as the agent stored them.
  */
 export function newestEvidenceDateFromEvidence(entries: Array<{ result: string }>): SourceDate | null {
-  const clear: string[] = [];
-  const ambiguous: string[] = [];
+  const clear: SourceDate[] = [];
+  const ambiguous: SourceDate[] = [];
   for (const entry of entries) {
     let parsed: unknown = null;
     try { parsed = JSON.parse(entry.result); } catch { parsed = null; }
@@ -54,17 +67,24 @@ export function newestEvidenceDateFromEvidence(entries: Array<{ result: string }
     const results = Array.isArray(data?.results) ? data!.results as Array<Record<string, unknown>> : [];
     for (const item of results) {
       const published = typeof item.published_date === "string" && /^20\d{2}-\d{2}-\d{2}/.test(item.published_date) ? item.published_date.slice(0, 10) : "";
-      if (published) clear.push(published);
+      if (published) clear.push({ date: published, clear: true, origin: "index" });
       for (const found of collectSourceDates(`${typeof item.title === "string" ? item.title : ""} ${typeof item.content === "string" ? item.content.slice(0, 800) : ""}`)) {
-        (found.clear ? clear : ambiguous).push(found.date);
+        (found.clear ? clear : ambiguous).push({ ...found, origin: "page" });
       }
     }
     const answer = typeof data?.answer === "string" ? data.answer : "";
-    for (const found of collectSourceDates(answer)) (found.clear ? clear : ambiguous).push(found.date);
+    for (const found of collectSourceDates(answer)) (found.clear ? clear : ambiguous).push({ ...found, origin: "page" });
   }
-  const newestOf = (dates: string[]): string | null => dates.reduce<string | null>((best, date) => (!best || date > best ? date : best), null);
+  // A page's own date beats the index's on a tie: the page stating it is the stronger evidence of the
+  // page's date, and the index date is the weaker one that must be labelled as what it is.
+  const newestOf = (dates: SourceDate[]): SourceDate | null => dates.reduce<SourceDate | null>((best, found) => {
+    if (!best) return found;
+    if (found.date > best.date) return found;
+    if (found.date === best.date && best.origin === "index" && found.origin === "page") return found;
+    return best;
+  }, null);
   const clearNewest = newestOf(clear);
-  if (clearNewest) return { date: clearNewest, clear: true };
+  if (clearNewest) return clearNewest;
   const ambiguousNewest = newestOf(ambiguous);
-  return ambiguousNewest ? { date: ambiguousNewest, clear: false } : null;
+  return ambiguousNewest ?? null;
 }
