@@ -20,6 +20,12 @@
  * measured tonight.
  */
 
+/** The reason, in one line, whatever shape the error came in. */
+function errorMessage(error: unknown): string {
+  const message = (error as { message?: unknown })?.message;
+  return String(message ?? error ?? "unknown").slice(0, 200);
+}
+
 export interface StampStore {
   rpc?(name: string, params: Record<string, unknown>): Promise<{ data?: unknown; error?: unknown }>;
 }
@@ -49,10 +55,16 @@ export async function stampTurnMemory(
       p_source_ref: input.sourceRef,
       p_surface: input.surface ?? null,
     });
-    if (error) return { stampId: null, saved: false, attempted: true };
+    // A path that swallows its own errors leaves the next person inferring, which is how a read at
+    // 12s became "the insert fails for this account" on 19 Dec. One line, with the reason.
+    if (error) {
+      console.warn(JSON.stringify({ fn: "memory_stamp", insert_failed: errorMessage(error) }));
+      return { stampId: null, saved: false, attempted: true };
+    }
     const id = typeof data === "string" ? data : null;
     return { stampId: id, saved: id !== null, attempted: true };
-  } catch {
+  } catch (error) {
+    console.warn(JSON.stringify({ fn: "memory_stamp", insert_failed: errorMessage(error) }));
     return { stampId: null, saved: false, attempted: true };
   }
 }
