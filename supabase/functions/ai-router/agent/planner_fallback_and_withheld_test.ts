@@ -9,6 +9,7 @@
 import { assertEquals, assertStringIncludes } from "https://deno.land/std@0.224.0/assert/mod.ts";
 import { FALLBACK_SCHEMA_TOOLS, buildPlannerSchemaStep } from "./planner_prompt.ts";
 import { withheldText, WITHHELD_LINES } from "./reviewer_claims.ts";
+import { getAgentToolRegistry } from "./tool_registry.ts";
 import type { AgentTool } from "./orchestrator.ts";
 
 const tool = (name: string, schema: Record<string, unknown> | null): AgentTool =>
@@ -19,34 +20,24 @@ const tool = (name: string, schema: Record<string, unknown> | null): AgentTool =
     effect: "read",
   }) as unknown as AgentTool;
 
-const CATALOG: AgentTool[] = [
-  tool("web_search", { type: "object", properties: { query: { type: "string" } }, required: ["query"] }),
-  tool("document_read", { type: "object", properties: { url: { type: "string" } }, required: ["url"] }),
-  tool("calendar_manager", { type: "object", properties: { action: { type: "string" } }, required: ["action"] }),
-  tool("memory_search", { type: "object", properties: { query: { type: "string" } }, required: ["query"] }),
-];
-
-// The shape the live surface actually had on v577, and the reason the first version of this fallback
-// did nothing: the tool arrives from a database row with a name and a purpose and NO schema. A
-// fallback that looks for a schema-carrying tool finds nothing here, which is exactly what happened.
-const SURFACE_WITHOUT_SCHEMAS: AgentTool[] = [
-  tool("web_search", null),
-  tool("document_read", null),
-  tool("calendar_manager", { type: "object", properties: { action: { type: "string" } }, required: ["action"] }),
-];
+// The live surface, built from the registry the router actually uses, with the schemas stripped the
+// way a database row delivers them. Measured on v577/v578: the tool arrives as a name and a purpose
+// and nothing else, which is why a fallback that looked for a schema-carrying tool found nothing.
+const surfaceWithoutSchemas = (): AgentTool[] =>
+  getAgentToolRegistry().map((entry) => ({ ...entry, inputSchema: {} }) as unknown as AgentTool);
 
 Deno.test("an empty match still carries the general tools, with their schema", () => {
-  const { system, matched } = buildPlannerSchemaStep(CATALOG, []);
+  const { system, matched } = buildPlannerSchemaStep(surfaceWithoutSchemas(), []);
   assertEquals(matched, [...FALLBACK_SCHEMA_TOOLS]);
-  assertStringIncludes(system, 'web_search: {"type":"object"');
-  assertStringIncludes(system, 'document_read: {"type":"object"');
+  assertStringIncludes(system, 'web.search: {"type":"object"');
+  assertStringIncludes(system, 'reference.part: {"type":"object"');
 });
 
-Deno.test("a schema-less web_search still reaches the prompt with its fields", () => {
-  const { system, matched } = buildPlannerSchemaStep(SURFACE_WITHOUT_SCHEMAS, []);
-  assertEquals(matched.includes("web_search"), true, "web_search did not reach the shortlist");
+Deno.test("a schema-less web.search still reaches the prompt with its fields", () => {
+  const { system, matched } = buildPlannerSchemaStep(surfaceWithoutSchemas(), []);
+  assertEquals(matched.includes("web.search"), true, "web.search did not reach the shortlist");
   assertEquals(system.includes("Arguments (JSON Schema)"), true, "the schema section is still absent from the prompt");
-  const line = system.split("\n").find((entry) => entry.startsWith("web_search: ")) ?? "";
+  const line = system.split("\n").find((entry) => entry.startsWith("web.search: ")) ?? "";
   assertEquals(line.includes('"query"'), true, `web_search carries no query field: ${line.slice(0, 120)}`);
 });
 
@@ -55,19 +46,22 @@ Deno.test("source none means no family matched, not no schema", async () => {
   // carries the general tools' schemas, and the module says why in those words.
   const source = await Deno.readTextFile(new URL("./planner_prompt.ts", import.meta.url));
   assertStringIncludes(source, "It does not mean the turn");
-  const { system, matched } = buildPlannerSchemaStep(SURFACE_WITHOUT_SCHEMAS, []);
+  const { system, matched } = buildPlannerSchemaStep(surfaceWithoutSchemas(), []);
   assertEquals(matched.length > 0, true, "a turn whose words opened no family got no schema at all");
   assertStringIncludes(system, "Arguments (JSON Schema)");
 });
 
 Deno.test("a match is never widened by the fallback", () => {
-  const { matched } = buildPlannerSchemaStep(CATALOG, [CATALOG[2]]);
-  assertEquals(matched, ["calendar_manager"]);
+  const surface = surfaceWithoutSchemas();
+  const one = surface.find((tool) => tool.name === "web.search")!;
+  const { matched } = buildPlannerSchemaStep(surface, [{ ...one, inputSchema: { type: "object", properties: { query: {} } } } as AgentTool]);
+  assertEquals(matched, ["web.search"]);
 });
 
-Deno.test("a fallback tool that is not in the catalog is skipped, not invented", () => {
-  const { matched } = buildPlannerSchemaStep([CATALOG[0]], []);
-  assertEquals(matched, ["web_search"]);
+Deno.test("a fallback tool that is not on the surface is skipped, not invented", () => {
+  const only = surfaceWithoutSchemas().filter((tool) => tool.name === "reference.part");
+  const { matched } = buildPlannerSchemaStep(only, []);
+  assertEquals(matched, ["reference.part"]);
 });
 
 Deno.test("the withheld line says what happened, and it is not the same line every time", () => {

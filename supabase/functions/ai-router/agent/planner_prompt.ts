@@ -28,7 +28,7 @@ import { familySkillIds, plannerSkillTools } from "./skill_tools.ts";
 import type { AgentTool } from "./orchestrator.ts";
 import { DECISION_RULES } from "./planner_rules.ts";
 import { plannerPurposeFor } from "./tool_purposes_ar.ts";
-import { tools as TOOL_SCHEMAS } from "./tools.ts";
+import { getAgentToolRegistry } from "./tool_registry.ts";
 
 /** The rules that keep a step from going wrong, each one already paid for once. */
 /**
@@ -170,7 +170,7 @@ export function buildPlannerSystemPrompt(
  * not a case for one tool: it is what "no family matched" means, and it is why the fallback is named
  * for the state rather than for a question about prices.
  */
-export const FALLBACK_SCHEMA_TOOLS: readonly string[] = ["web_search", "document_read"];
+export const FALLBACK_SCHEMA_TOOLS: readonly string[] = ["web.search", "reference.part"];
 
 /**
  * The schema each fallback tool is called with, taken from the tool catalog itself.
@@ -179,13 +179,16 @@ export const FALLBACK_SCHEMA_TOOLS: readonly string[] = ["web_search", "document
  * without carrying its fields - measured 19 Dec on v577: `web_search` reached the planner as a name
  * and a line of purpose, the schema section was absent from the prompt entirely, and the turn
  * answered without searching. Falling back to a tool that also has no schema fixes nothing, so the
- * schema comes from the one place that has always had it: `agent/tools.ts`, the OpenAI-shaped catalog
- * the tools were defined in.
+ * schema comes from the surface's own registry, `agent/tool_registry.ts`, and the names are the
+ * surface's names. Measured 19 Dec, v579: the first version of this looked for `web_search` and
+ * `document_read` - names from `agent/tools.ts`, a catalog nothing builds the surface from - while the
+ * surface names the same tool `web.search` and carries its schema. The fallback returned nothing for a
+ * week of turns that needed it, and every test was green because the test used the wrong names too.
  */
 export const FALLBACK_SCHEMAS: Readonly<Record<string, Record<string, unknown>>> = Object.fromEntries(
-  TOOL_SCHEMAS
-    .map((entry) => [entry.function.name, entry.function.parameters] as const)
-    .filter(([name, schema]) => FALLBACK_SCHEMA_TOOLS.includes(name) && Boolean(schema)),
+  getAgentToolRegistry()
+    .filter((entry) => FALLBACK_SCHEMA_TOOLS.includes(entry.name))
+    .map((entry) => [entry.name, entry.inputSchema] as const),
 );
 
 export function buildPlannerSchemaStep(
