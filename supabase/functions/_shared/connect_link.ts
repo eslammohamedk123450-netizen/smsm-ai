@@ -64,7 +64,10 @@ export function notConnectedTurnReply(
 /** The link a person taps: our own page, which exchanges a single-use token for the vendor's sign-in
  *  URL and redirects. The vendor's domain never appears in the message he receives. */
 export function siteConnectUrl(toolkit: string, token: string): string {
-  return `https://solina.suly.cloud/connect/${encodeURIComponent(toolkit)}?t=${encodeURIComponent(token)}`;
+  // The page is served at the trailing-slash path and 301s without it: measured 19 Dec,
+  // /connect/gmail -> 301 -> /connect/gmail/ -> 200. A redirect on every connect is a hop the person
+  // does not need.
+  return `https://solina.suly.cloud/connect/${encodeURIComponent(toolkit)}/?t=${encodeURIComponent(token)}`;
 }
 
 /** Mints a single-use token for this user and app and returns the link that carries it, or null. */

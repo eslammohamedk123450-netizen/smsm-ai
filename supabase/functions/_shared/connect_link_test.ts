@@ -1,7 +1,7 @@
 // The connect link a turn hands back, tested at the one place that mints it.
 // Only the network is faked: no request reaches the provider.
 import { assert, assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
-import { connectReply, freshConnectLink, notConnectedTurnReply } from "./connect_link.ts";
+import { connectReply, freshConnectLink, notConnectedTurnReply, siteConnectUrl } from "./connect_link.ts";
 
 type Stub = (url: string, body: Record<string, unknown> | null) => Response | Promise<Response>;
 
@@ -118,3 +118,10 @@ Deno.test("notConnectedTurnReply: a skill sentence is sent only when every link 
   assertEquals(notConnectedTurnReply("github_not_connected", ourSentence), ourSentence);
 });
 
+
+Deno.test("the connect link is the page's own path, with the slash it is served at", () => {
+  // Measured 19 Dec: /connect/gmail -> 301 -> /connect/gmail/ -> 200. The link the person taps should
+  // be the page, not a redirect to it.
+  const url = siteConnectUrl("gmail", "tok");
+  assertEquals(url.startsWith("https://solina.suly.cloud/connect/gmail/?t="), true, url);
+});
