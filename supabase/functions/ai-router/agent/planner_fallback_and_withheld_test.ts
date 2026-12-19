@@ -50,6 +50,16 @@ Deno.test("a schema-less web_search still reaches the prompt with its fields", (
   assertEquals(line.includes('"query"'), true, `web_search carries no query field: ${line.slice(0, 120)}`);
 });
 
+Deno.test("source none means no family matched, not no schema", async () => {
+  // The rule, asserted where it can break: the shortlist for a turn that matched nothing still
+  // carries the general tools' schemas, and the module says why in those words.
+  const source = await Deno.readTextFile(new URL("./planner_prompt.ts", import.meta.url));
+  assertStringIncludes(source, "It does not mean the turn");
+  const { system, matched } = buildPlannerSchemaStep(SURFACE_WITHOUT_SCHEMAS, []);
+  assertEquals(matched.length > 0, true, "a turn whose words opened no family got no schema at all");
+  assertStringIncludes(system, "Arguments (JSON Schema)");
+});
+
 Deno.test("a match is never widened by the fallback", () => {
   const { matched } = buildPlannerSchemaStep(CATALOG, [CATALOG[2]]);
   assertEquals(matched, ["calendar_manager"]);

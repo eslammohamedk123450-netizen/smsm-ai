@@ -159,6 +159,17 @@ export function buildPlannerSystemPrompt(
  * general tools are what a turn with no words left still needs. This is a floor, not a second matcher:
  * when anything matched, nothing is added.
  */
+/**
+ * THE RULE: `route.source === "none"` means no family matched the words. It does not mean the turn
+ * has no schema. `schemaToolsFor` returns [] for it (agent/routing_policy.ts:495) before any matching
+ * runs, so before 19 Dec every ordinary question - the ones whose words open no family, which is most
+ * of them - reached the planner with no argument schema for any tool at all. Measured on v577: three
+ * live turns, `matched: []`, and the built prompt had no schema section whatsoever.
+ *
+ * So the empty shortlist is filled from here, with the schema taken from the catalog itself. This is
+ * not a case for one tool: it is what "no family matched" means, and it is why the fallback is named
+ * for the state rather than for a question about prices.
+ */
 export const FALLBACK_SCHEMA_TOOLS: readonly string[] = ["web_search", "document_read"];
 
 /**

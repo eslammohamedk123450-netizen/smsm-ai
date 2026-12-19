@@ -6302,6 +6302,50 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
       // where the reviewer approved carries no note, and neither does a turn where the review never
       // ran. A note on every answer would train him to ignore it.
       reviewUnavailable = record.unreviewed;
+      // A verdict that names a defect has to cost something, or the row says a repair happened and
+      // nothing did - measured 19 Dec, `fa38b6d2`: the reviewer wrote «Answer incorrectly claims a
+      // search was performed despite no evidence; rewrite without false claim.», the verdict was
+      // `retry`, and no line of code read it. The reply was served as written. So `retry` gets the
+      // same reader `rejected` has: the sentences the reviewer quoted are removed, and a retry that
+      // names a defect without quoting it withholds instead of serving a draft the reviewer refused.
+      // No second writer: this removes sentences and replaces a reply with the withheld line, and it
+      // never composes new prose.
+      if (reviewVerdict === "retry" && reviewFeedback.trim()) {
+        const refused = reviewFeedback.trim();
+        const quoted = content
+          .split(/(?<=[.!?؟\n])\s+/u)
+          .map((sentence) => sentence.trim())
+          .filter((sentence) => sentence.length >= 20 && refused.includes(sentence));
+        const repairedByReview = quoted.length > 0 ? stripClaimSentences(content, quoted) : "";
+        if (quoted.length > 0 && repairedByReview.trim()) {
+          await recordAnswerGate(
+            "reviewer_retry_stripped",
+            content,
+            repairedByReview,
+            `sentences=${quoted.length} feedback=${refused.slice(0, 160)}`,
+          );
+          content = repairedByReview;
+          reviewVerdict = "approved";
+        } else {
+          const withheld = withheldText(content);
+          withheldBy = "reviewer_retry";
+          await recordAnswerGate(
+            "reviewer_retry_withheld",
+            content,
+            withheld,
+            `quoted=${quoted.length} feedback=${refused.slice(0, 200)} line=${withheld.slice(0, 40)}`,
+          );
+          content = withheld;
+          await recordTurnFailure({
+            requestId: billingTaskId,
+            step: "verify",
+            reason: WITHHELD_CODES.reviewer,
+            modelIdentifier: reviewerCandidateUsed?.model.model_identifier ?? null,
+            detail: `retry_withheld feedback=${refused.slice(0, 300)}`,
+            rawExcerpt: content,
+          });
+        }
+      }
       if (reviewVerdict === "rejected") {
         // A rejection that quoted the sentence it refused is about content, not style: the reply is
         // not served as written. A claim was already handled above - it cost its sentence, not the

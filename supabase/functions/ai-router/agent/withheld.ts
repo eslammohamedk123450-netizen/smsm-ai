@@ -78,9 +78,13 @@ export const WITHHELD_CODES = {
   // and carried an identifier anyway. Filing that under the reviewer's code would say a model refused
   // a draft it had just approved.
   content_guard: "answer_leaked_identifier",
+  // Its own code, because its cause is its own: the reviewer did not refuse the draft, it named a
+  // defect and asked for a rewrite, and the defect could not be cut out of it. Filing that under the
+  // reviewer's code would say a model rejected a draft it only asked to have rewritten.
+  reviewer_retry: "review_retry_unrepairable",
 } as const;
 
-export type WithheldBy = "reviewer" | "figure_guard" | "evidence_denial" | "content_guard" | null;
+export type WithheldBy = "reviewer" | "reviewer_retry" | "figure_guard" | "evidence_denial" | "content_guard" | null;
 
 /** The reason code for the stage that withheld the answer. */
 export function withheldCode(by: Exclude<WithheldBy, null>): string {
