@@ -14,10 +14,20 @@ import { assert, assertEquals } from "https://deno.land/std@0.224.0/assert/mod.t
 const ROUTER = await Deno.readTextFile(new URL("../index.ts", import.meta.url));
 
 Deno.test("the freshness retry is only for a draft with no sources", () => {
-  assert(ROUTER.includes("const draftHasSources = evidenceRows().length > 0;"),
-    "the turn no longer asks whether the draft has sources behind it");
+  assert(ROUTER.includes("const draftHasSources = figureRows().length > 0 && figureGuard(content, figureRows()).refused !== true;"),
+    "the turn no longer asks whether the draft's numbers are backed by the rows");
   assert(ROUTER.includes("if (!draftHasSources && newest && daysBetween(newest.date, todayInCairo()) > 0 && claimsFreshWording(content)) {"),
     "the freshness retry runs on a sourced draft again, which is how a sourced answer became a refusal");
+});
+
+Deno.test("the condition is per claim, not per draft", () => {
+  // A draft-level test would skip the retry for a mixed draft - one backed number beside an unbacked
+  // one - and let the unbacked number ride through. The figure guard reads each figure against the
+  // rows, so an unbacked figure is refused there, per number, and the retry is not the guard for it.
+  assert(!ROUTER.includes("const draftHasSources = evidenceRows().length > 0;"),
+    "the condition went back to the whole draft, so a mixed draft skips the retry for its unbacked number");
+  assert(ROUTER.includes("figureGuard(content, figureRows()).refused !== true"),
+    "the condition no longer asks the figure guard whether the draft's numbers are backed");
 });
 
 Deno.test("a sourced draft still gets its date stated, in the clause beside it", () => {

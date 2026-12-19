@@ -6059,7 +6059,11 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
       // the date and said plainly it could not confirm today's, the reviewer's freshness retry was the
       // only writer left, and the person got «معنديش إجابة أضمنها» - a refusal instead of a sourced
       // answer. The retry is for a draft whose number stands on nothing.
-      const draftHasSources = evidenceRows().length > 0;
+      // The condition is per claim, not per draft: a draft whose numbers are all backed by the rows is
+      // published, and a number with no row behind it is refused by the figure guard - the check that
+      // reads each figure against the rows - instead of by this retry. A draft-level test would skip the
+      // retry for a mixed draft and let an unbacked number ride beside a backed one.
+      const draftHasSources = figureRows().length > 0 && figureGuard(content, figureRows()).refused !== true;
       if (!draftHasSources && newest && daysBetween(newest.date, todayInCairo()) > 0 && claimsFreshWording(content)) {
         freshnessPreRetry = true;
         freshnessOutcome = "retry_requested";
