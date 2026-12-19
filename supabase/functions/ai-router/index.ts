@@ -87,7 +87,7 @@ import { advanceProviderKey, keyFailureFromError, resolveProviderKeyForModel } f
 import { MAX_KEY_HOPS_PER_ATTEMPT } from "../_shared/provider_key_rotation.ts";
 import { parseAgentDecision, parseAgentProseAnswer, runAgentLoop, type AgentLoopResumeStep, type AgentLoopStep, type AgentTool, type AgentDecision } from "./agent/orchestrator.ts";
 import { guardSearchClaims, replaceDeniedSearchAnswer } from "./agent/search_answer.ts";
-import { REVIEW_WITHHELD_TEXT, feedbackQuotesDraft, stripClaimSentences, unsupportedActionClaims, verdictWithClaims } from "./agent/reviewer_claims.ts";
+import { REVIEW_WITHHELD_TEXT, feedbackQuotesDraft, stripClaimSentences, unsupportedActionClaims, verdictWithClaims, retryableClaim } from "./agent/reviewer_claims.ts";
 import { hasCapabilityEvidenceConflict, prioritizeModelCandidate, restrictModelsToAssignedRoute, type ModelCapabilityEvidence } from "./agent/model_routing.ts";
 import { isModelEligibleForRequest, modelSupportsRole as supportsModelRole } from "./agent/model_eligibility.ts";
 import { isKeyLevelFailure, recordKeyFailure, recordKeyTrouble, resolveModelKey, spreadToNextKey } from "./agent/provider_keys.ts";
@@ -5968,6 +5968,10 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
     let invalidReviewerVerdicts = 0;
     /** The review pass that produced the verdict the turn acted on, for the record. */
     let reviewPassUsed = 0;
+    // One attempt, counted: a claim about a read may be settled by doing the read, and only once per
+    // turn. Measured 19 Dec on the Wikipedia turn, the planner wrote «الأداة رجعت NO USABLE SOURCE»
+    // with no call in tool_execution_logs while the family was offered and the tool was on the surface.
+    let claimRetryUsed = 0;
     let reviewUnavailable = false;
     let freshnessOutcome: string | null = null;
     // Teeth on the wording: if the evidence is older than today and the draft
@@ -6129,7 +6133,30 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
             // evidence here. A claim with no trace costs its sentence, not the reply: the claim is a
             // defect in a sentence, and the sentence is what goes. Only a reply that was nothing but
             // claims cannot be served, and then the person gets one honest line.
-            const unsupported = unsupportedActionClaims(content, agentEvidence);
+            // A claim about a read can be settled by making the read, once. This is not the review
+            // pass that was removed on 17 Dec: that one rewrote every reply, this one fires only when
+            // the draft claims an act with no trace, and it adds a real tool result for the writer
+            // rather than a second writer. A claim about a send is never settled this way - calling a
+            // sender to prove a sentence sent it.
+            let unsupported = unsupportedActionClaims(content, agentEvidence);
+            const retryClaim = claimRetryUsed === 0 && unsupported.length > 0 ? retryableClaim(content, agentEvidence) : null;
+            if (retryClaim && retryClaim.kind === "read") {
+              const claimUrl = wantsLinkRead(latestUserMessage) ?? lastUrlInContext(preRouteContext);
+              if (claimUrl) {
+                claimRetryUsed += 1;
+                const claimRead = await runLinkRead(claimUrl, supabase, user.id);
+                await recordAnswerGate(
+                  claimRead.ok ? "claim_retried" : "claim_retry_failed",
+                  content,
+                  content,
+                  `kind=${retryClaim.kind} url=${claimUrl.slice(0, 120)} ok=${claimRead.ok ? "yes" : "no"}`,
+                );
+                if (claimRead.ok) {
+                  agentEvidence.push({ tool: "reading.link_summary", result: claimRead.text.slice(0, 8000) });
+                  unsupported = unsupportedActionClaims(content, agentEvidence);
+                }
+              }
+            }
             reviewVerdict = verdictWithClaims(parsed.verdict, unsupported);
             if (unsupported.length > 0) {
               const repaired = stripClaimSentences(content, unsupported);
