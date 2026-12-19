@@ -147,6 +147,19 @@ export function buildPlannerSystemPrompt(
 }
 
 /** One schema array feeds both the rendered prompt and the names written on the step row. */
+/**
+ * The tools that answer "a fact that changes", offered with their schema when the matcher found
+ * nothing to match.
+ *
+ * Measured 19 Dec, «بكام الدولار النهاردة؟»: `matched: []`, so `web_search` reached the planner as a
+ * name and one line of purpose with no argument schema, and the decision was to answer without it -
+ * «مقدرتش أجيب سعر الدولار النهاردة في اللفة دي». A name with no fields does not say how to call it.
+ * An empty match is not "nothing to be done": it is the matcher having no words to work with, and the
+ * general tools are what a turn with no words left still needs. This is a floor, not a second matcher:
+ * when anything matched, nothing is added.
+ */
+export const FALLBACK_SCHEMA_TOOLS: readonly string[] = ["web_search", "document_read"];
+
 export function buildPlannerSchemaStep(
   tools: readonly AgentTool[],
   schemaMatches: readonly AgentTool[],
@@ -154,9 +167,14 @@ export function buildPlannerSchemaStep(
   // nothing extra; it defaults to those names so an older caller keeps the shape it had.
   closest: readonly string[] = schemaMatches.map((tool) => tool.name),
 ): { system: string; matched: string[] } {
-  const schemaTools = schemaMatches.filter((tool) =>
-    tool.available !== false && tool.inputSchema && Object.keys(tool.inputSchema).length > 0
-  );
+  const usable = (tool: AgentTool): boolean =>
+    tool.available !== false && Boolean(tool.inputSchema) && Object.keys(tool.inputSchema ?? {}).length > 0;
+  const matched = schemaMatches.filter(usable);
+  const schemaTools = matched.length > 0
+    ? matched
+    : FALLBACK_SCHEMA_TOOLS
+      .map((name) => tools.find((tool) => tool.name === name))
+      .filter((tool): tool is AgentTool => Boolean(tool) && usable(tool as AgentTool));
   return {
     system: buildPlannerSystemPrompt(tools, { schemaTools, closest }),
     matched: schemaTools.map((tool) => tool.name),

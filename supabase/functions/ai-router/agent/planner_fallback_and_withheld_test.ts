@@ -1,0 +1,65 @@
+// The schema shortlist falls back instead of going empty, and the withheld line carries its reason.
+//
+// Both come from the same live turn on 19 Dec (`fa38b6d2`, «بكام الدولار النهاردة؟»): the planner was
+// offered 199 tools, every one of them a name and a line of purpose, and not one with an argument
+// schema - `matched: []` - so `web_search` arrived as a word with no fields and the turn answered
+// without it. And when a reply cannot be served as written, the person used to get one prepared line
+// every time, which reads as an answer and is not one.
+
+import { assertEquals, assertStringIncludes } from "https://deno.land/std@0.224.0/assert/mod.ts";
+import { FALLBACK_SCHEMA_TOOLS, buildPlannerSchemaStep } from "./planner_prompt.ts";
+import { withheldText, WITHHELD_LINES } from "./reviewer_claims.ts";
+import type { AgentTool } from "./orchestrator.ts";
+
+const tool = (name: string, schema: Record<string, unknown> | null): AgentTool =>
+  ({
+    name,
+    description: `${name} purpose`,
+    inputSchema: schema ?? {},
+    effect: "read",
+  }) as unknown as AgentTool;
+
+const CATALOG: AgentTool[] = [
+  tool("web_search", { type: "object", properties: { query: { type: "string" } }, required: ["query"] }),
+  tool("document_read", { type: "object", properties: { url: { type: "string" } }, required: ["url"] }),
+  tool("calendar_manager", { type: "object", properties: { action: { type: "string" } }, required: ["action"] }),
+  tool("memory_search", { type: "object", properties: { query: { type: "string" } }, required: ["query"] }),
+];
+
+Deno.test("an empty match still carries the general tools, with their schema", () => {
+  const { system, matched } = buildPlannerSchemaStep(CATALOG, []);
+  assertEquals(matched, [...FALLBACK_SCHEMA_TOOLS]);
+  assertStringIncludes(system, 'web_search: {"type":"object"');
+  assertStringIncludes(system, 'document_read: {"type":"object"');
+});
+
+Deno.test("a match is never widened by the fallback", () => {
+  const { matched } = buildPlannerSchemaStep(CATALOG, [CATALOG[2]]);
+  assertEquals(matched, ["calendar_manager"]);
+});
+
+Deno.test("a fallback tool that is not in the catalog is skipped, not invented", () => {
+  const { matched } = buildPlannerSchemaStep([CATALOG[0]], []);
+  assertEquals(matched, ["web_search"]);
+});
+
+Deno.test("the withheld line says what happened, and it is not the same line every time", () => {
+  const drafts = [
+    "قرأت الصفحة، والدولار 51.75 جنيه.",
+    "بحثت ومقدرتش أوصل لسعر النهاردة.",
+    "السعر 48.20 جنيه حسب المصري اليوم.",
+    "مش لاقي حاجة عن الموضوع ده.",
+    "النتيجة كانت 48.20 من المصري اليوم.",
+    "الملف فيه ثلاث صفحات.",
+  ];
+  const lines = new Set(drafts.map(withheldText));
+  assertEquals(lines.size > 1, true);
+  // One draft, one line: a test and a person can both rely on it.
+  assertEquals(withheldText(drafts[0]), withheldText(drafts[0]));
+  for (const line of lines) {
+    assertEquals(WITHHELD_LINES.includes(line), true);
+    assertEquals(/reviewer|guard|draft|policy/iu.test(line), false);
+    // It says the reply was stopped, not that the service failed.
+    assertEquals(/(مش هبعت|مش هقدر|وقفت|فيه حاجة|فيه جملة|فيه جزء)/u.test(line), true);
+  }
+});

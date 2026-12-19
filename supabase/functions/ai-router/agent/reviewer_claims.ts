@@ -221,8 +221,26 @@ export function feedbackQuotesDraft(feedback: string, content: string): boolean 
 /**
  * What a person reads when the reply cannot be served as written.
  *
- * Not «حصلت مشكلة»: that sentence hides. This one says what happened and what can be done, and it says
- * nothing about reviewers, guards or drafts.
+ * Not «حصلت مشكلة»: that sentence hides. It says what happened - a sentence in the reply could not be
+ * stood behind - and it says it in her voice, in the dialect, without naming reviewers, guards or
+ * drafts. On 19 Dec the owner's correction: a withheld reply that shows the same prepared line every
+ * time is the same defect as the fabricated sentence, because it reads as an answer and is not one.
+ * So the line is picked by the reply it replaces: the same draft always gets the same line (a test can
+ * assert it), and two different drafts do not get the same words.
  */
-export const REVIEW_WITHHELD_TEXT =
-  "مش هقدر أبعته بالشكل ده - فيه حاجة في الرد مش المفروض تظهر. لو تحب أعيده بصياغة تانية، قوللي وأنا أكتبه من جديد.";
+export const WITHHELD_LINES: readonly string[] = [
+  "مش هبعتهالك بالشكل ده - فيه جملة فيه مش مضمونة عندي، والأحسن أقولك إنها مش جاهزة بدل ما أبعتها على عماه.",
+  "الرد ده فيه حاجة مش متأكد منها، فوقفت عنده. لو تحب أكتبه تاني من غيرها، قوللي.",
+  "مش هقدر أبعته كده: فيه جزء مش مقدر أضمنه. قوللي أعيده وأنا أكتبه من جديد.",
+];
+
+/** The withheld line for this draft: stable for one draft, varied between drafts. */
+export function withheldText(content: string): string {
+  const source = String(content ?? "");
+  let hash = 0;
+  for (let index = 0; index < source.length; index += 1) hash = (hash * 31 + source.charCodeAt(index)) >>> 0;
+  return WITHHELD_LINES[hash % WITHHELD_LINES.length];
+}
+
+/** The line the rest of the code reaches for when it has no draft in hand. */
+export const REVIEW_WITHHELD_TEXT = WITHHELD_LINES[0];

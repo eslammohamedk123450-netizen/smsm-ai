@@ -87,7 +87,7 @@ import { advanceProviderKey, keyFailureFromError, resolveProviderKeyForModel } f
 import { MAX_KEY_HOPS_PER_ATTEMPT } from "../_shared/provider_key_rotation.ts";
 import { parseAgentDecision, parseAgentProseAnswer, runAgentLoop, type AgentLoopResumeStep, type AgentLoopStep, type AgentTool, type AgentDecision } from "./agent/orchestrator.ts";
 import { guardSearchClaims, replaceDeniedSearchAnswer } from "./agent/search_answer.ts";
-import { REVIEW_WITHHELD_TEXT, feedbackQuotesDraft, stripClaimSentences, ungroundedFigureSentences, unsupportedActionClaims, verdictWithClaims, retryableClaim } from "./agent/reviewer_claims.ts";
+import { feedbackQuotesDraft, stripClaimSentences, ungroundedFigureSentences, unsupportedActionClaims, verdictWithClaims, retryableClaim, withheldText } from "./agent/reviewer_claims.ts";
 import { hasCapabilityEvidenceConflict, prioritizeModelCandidate, restrictModelsToAssignedRoute, type ModelCapabilityEvidence } from "./agent/model_routing.ts";
 import { isModelEligibleForRequest, modelSupportsRole as supportsModelRole } from "./agent/model_eligibility.ts";
 import { isKeyLevelFailure, recordKeyFailure, recordKeyTrouble, resolveModelKey, spreadToNextKey } from "./agent/provider_keys.ts";
@@ -6166,7 +6166,7 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
                   const ungroundedFigures = ungroundedFigureSentences(content, claimRead.text);
                   if (ungroundedFigures.length > 0) {
                     const repairedFigures = stripClaimSentences(content, ungroundedFigures);
-                    const servedFigures = repairedFigures.trim() ? repairedFigures : REVIEW_WITHHELD_TEXT;
+                    const servedFigures = repairedFigures.trim() ? repairedFigures : withheldText(content);
                     await recordAnswerGate(
                       "claim_figure_stripped",
                       content,
@@ -6182,7 +6182,7 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
             reviewVerdict = verdictWithClaims(parsed.verdict, unsupported);
             if (unsupported.length > 0) {
               const repaired = stripClaimSentences(content, unsupported);
-              const served = repaired.trim() ? repaired : REVIEW_WITHHELD_TEXT;
+              const served = repaired.trim() ? repaired : withheldText(content);
               await recordAnswerGate(
                 "reviewer_claim_stripped",
                 content,
@@ -6307,8 +6307,12 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
         // not served as written. A claim was already handled above - it cost its sentence, not the
         // reply - so what reaches here is the kind a rewrite cannot fix in place.
         withheldBy = "reviewer";
-        await recordAnswerGate("reviewer_withheld", content, REVIEW_WITHHELD_TEXT, `feedback=${reviewFeedback.slice(0, 120)}`);
-        content = REVIEW_WITHHELD_TEXT;
+        // The line carries the reason it exists: a sentence in the reply could not be stood behind.
+        // The detailed reason is on the row; the person gets the fact, in her voice, and not the same
+        // prepared sentence every time.
+        const withheld = withheldText(content);
+        await recordAnswerGate("reviewer_withheld", content, withheld, `feedback=${reviewFeedback.slice(0, 200)} line=${withheld.slice(0, 40)}`);
+        content = withheld;
         await recordTurnFailure({
           requestId: billingTaskId,
           step: "verify",
