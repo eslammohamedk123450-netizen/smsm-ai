@@ -1965,19 +1965,15 @@ async function handleRequest(req: Request, turnClock: TurnClock = createTurnCloc
       // The row says the gate fired, why, and how much text it saw. It never carries the text: a gate
       // that refused to serve a credential must not store it instead. See answer_gate_row.ts.
       const row = await answerGateRow(gate, before, after, reason, billingTaskId ?? null);
-      // The row used to say how much text a gate saw and never what it was, so a reply that came out
-      // cut could not be traced to the gate that cut it. The owner asked for the text at each stage
-      // (17 Dec). A guard that withheld a leak still stores none of it: the withheld gates keep their
-      // shape and their digest only.
-      const withholdText = gate === "content_guard" || gate === "figure_guard";
-      const traced = withholdText ? row.args : JSON.stringify({
-        ...(typeof row.args === "string" ? JSON.parse(row.args) : row.args ?? {}),
-        before_head: before.slice(0, 240),
-        after_head: after.slice(0, 240),
-      });
+      // No stage of the gate carries the reply's text. It carried the first 240 characters of both
+      // sides between 17 and 19 Dec, at the owner's request, and he reversed it on 19 Dec: the table
+      // built to keep a reply's text out of the log was the one storing it, while this comment said
+      // it stored none. The row keeps the length, the keyed digest and the reason, and the reply
+      // itself is in the turn that produced it. The `answer_stage:` rows are a separate record and
+      // still carry their text; see recordAnswerStage below.
       await supabase.from("tool_execution_logs").insert({
         ...row,
-        args: traced,
+        args: row.args,
         user_id: user.id,
         created_at: new Date().toISOString(),
       });
