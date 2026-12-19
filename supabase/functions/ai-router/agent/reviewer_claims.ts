@@ -40,6 +40,12 @@ const CLAIM_FAMILIES: ReadonlyArray<{ readonly kind: string; readonly test: (sen
       // knew «بحثت» and «البحث اللي عملته» but not «البحث رجع», so the claim retry - the one path that
       // would have made the search and served the rate - never fired, and the reviewer withheld the turn.
       || /(?:^|\s)(?:ال)?بحث\s+(?:رجع|طلع|وصل|نزل|مالقاش|ملقاش|مرجعش|مجابش|جاب)/iu.test(sentence)
+      // The Egyptian negative has two shapes and the split one is how people write: «ما رجعش» is the
+      // same claim as «مرجعش», and «ما» before the verb with «ش» after it is the general form. Measured
+      // 19 Dec on v590: the draft said «البحث ما رجعش مصدر صالح», the pattern above missed it, and the
+      // turn was withheld instead of searched.
+      || /(?:^|\s)(?:ال)?بحث\s+ما\s*(?:رجع|لقى|لاقى|جاب|طلع|وصل|نزل)\S*ش/iu.test(sentence)
+      || /(?:^|\s)ما\s*(?:بحث|لقى|لاقى|جاب|رجع)\S*ش/iu.test(sentence)
       || /(?:^|\s)(?:ال)?مصادر\s+اللي\s+(?:جبتها|رجعتها|طلعتها)/iu.test(sentence),
     tools: ["web.search"],
   },

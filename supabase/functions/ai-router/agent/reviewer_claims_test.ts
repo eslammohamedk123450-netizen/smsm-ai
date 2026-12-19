@@ -110,3 +110,20 @@ Deno.test("«البحث رجع مفيش نتيجة» is a search claim, not a fa
   const backed = unsupportedActionClaims(said, [{ tool: "web.search", result: "{}" } as never]);
   assertEquals(backed.length, 0, "a search that ran still reads as an unbacked claim");
 });
+
+Deno.test("the split Egyptian negative is the same claim: «البحث ما رجعش»", () => {
+  // Measured 19 Dec on v590: the draft said «البحث ما رجعش مصدر صالح», the pattern knew «مرجعش» and not
+  // «ما رجعش», the claim retry never fired, and the turn was withheld instead of searched. «ما» before
+  // the verb and «ش» after it is how people write it.
+  const said = "البحث ما رجعش مصدر صالح يقدر يجاوب على السؤال، فمفيش رقم أقدر أقوله دلوقتي.";
+  assertEquals(unsupportedActionClaims(said, []).length, 1, "the split negative is still invisible");
+  assertEquals(unsupportedActionClaims("بحثت ما لقيتش حاجة عن السعر.", []).length <= 1, true, "the split negative over-fires");
+});
+
+Deno.test("the reviewer is told to search, never to accept the gap", async () => {
+  const ROUTER = await Deno.readTextFile(new URL("../index.ts", import.meta.url));
+  assert(ROUTER.includes("retry with feedback that tells the writer to call the search and answer from it"),
+    "the reviewer prompt no longer sends a gap a tool could fill back to the search");
+  assert(ROUTER.includes("never ask the answer to acknowledge its limits instead of searching"),
+    "the prompt that produced «acknowledge lack of real-time data» is back");
+});
