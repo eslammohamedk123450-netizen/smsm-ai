@@ -1829,6 +1829,25 @@ async function handleRequest(req: Request, turnClock: TurnClock = createTurnCloc
     const terminal = status === "completed" || status === "failed" || status === "cancelled";
     const { error } = await supabase.from("agent_workspaces").update({ status, ...(finalResult ? { final_result: finalResult } : {}), ...(terminal ? { completed_at: new Date().toISOString() } : {}), ...(status === "cancelled" ? { cancelled_at: new Date().toISOString() } : {}), updated_at: new Date().toISOString() }).eq("id", workspaceId);
     if (error) console.error("Could not update agent workspace:", error.message);
+    // A workspace that ends takes its open steps with it. Measured 19 Dec on workspace 50e92654: the
+    // workspace was closed by this code at 08:52:02 and agent-loop-step-0 was left `running` - the
+    // workspace said failed, the step under it said in flight, and a reader (or a benchmark, or the
+    // person's steps panel) sees work that ended two hours ago as work still happening. The sweeper
+    // closes the children of a workspace it strands; this closes the children of a workspace that ends
+    // in the code, which is the half the sweeper can never see.
+    if (terminal) {
+      const stamp = new Date().toISOString();
+      const { error: stepsError } = await supabase.from("agent_workspace_steps")
+        .update({
+          status: "failed",
+          completed_at: stamp,
+          error_message: "workspace closed by the turn; the step it was running never reported",
+          result: { closed_by: "code", reason: "workspace_closed" },
+        })
+        .eq("workspace_id", workspaceId)
+        .in("status", ["running", "reviewing", "waiting_approval", "retrying"]);
+      if (stepsError) console.error("Could not close the workspace's open steps:", stepsError.message);
+    }
   };
   const updateWorkspaceStep = async (stepKey: string, status: "pending" | "running" | "reviewing" | "waiting_approval" | "retrying" | "completed" | "failed", patch: Record<string, unknown> = {}) => {
     if (!workspaceId) return;
