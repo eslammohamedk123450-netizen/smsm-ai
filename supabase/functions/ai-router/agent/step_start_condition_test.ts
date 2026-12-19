@@ -1,11 +1,33 @@
 // A step does not start with less time than its kind needs.
 //
 // Measured 19 Dec on workspace e64fa0e0: step-2 started at 11:43:14.596 with 1.1 seconds left of a 45s
-// turn and a planner whose p50 is 28.8s, so it could only fail - and the answer the turn already had
-// (step-0 had written it) was never served.
+// turn, so it could only fail - and the answer the turn already had (step-0 had written it) was never
+// served.
+//
+// Measured again the same evening on the live rows: the rule was asking every step for the planner's
+// 28.8s, and 28.8s was never a call's time at all - it was the p50 of a whole turn. A turn whose planner
+// call took 11.9s had 20 seconds of its 45 left, the next step was refused, and eight turns that day
+// ended in turn_deadline at the act step with the answer already reachable. The case that failed is the
+// first test below, and it is the reason this file changed.
 
 import { assertEquals } from "jsr:@std/assert@1";
-import { canStartStep, PLANNER_TYPICAL_MS, TOOL_TYPICAL_MS, TURN_WALL_CLOCK_MS } from "./turn_budget.ts";
+import {
+  canStartStep,
+  PLANNER_TYPICAL_MS,
+  STEP_TYPICAL_MS,
+  TOOL_TYPICAL_MS,
+  TURN_WALL_CLOCK_MS,
+  typicalMsForStep,
+} from "./turn_budget.ts";
+
+Deno.test("the case that failed live: 20 seconds left of a 45s turn, an act step, and it must start", () => {
+  // The live turn: planner call 11.9s, 45s budget, so ~20s left when step 1 was about to start.
+  const remainingMs = TURN_WALL_CLOCK_MS - 25_000;
+  assertEquals(remainingMs, 20_000);
+  assertEquals(canStartStep({ remainingMs, typicalMs: typicalMsForStep(1), budgetMs: TURN_WALL_CLOCK_MS }), true);
+  // And the same twenty seconds were not enough for the old number, which is what made it fail.
+  assertEquals(canStartStep({ remainingMs, typicalMs: 28_800, budgetMs: TURN_WALL_CLOCK_MS }), false);
+});
 
 Deno.test("the step that measured this may not start", () => {
   assertEquals(canStartStep({ remainingMs: 1_100, typicalMs: PLANNER_TYPICAL_MS }), false);
@@ -28,8 +50,24 @@ Deno.test("an unknown duration never blocks a step", () => {
   assertEquals(canStartStep({ remainingMs: Number.POSITIVE_INFINITY, typicalMs: PLANNER_TYPICAL_MS }), true);
 });
 
-Deno.test("the numbers are the ones measured, and the turn cannot fit two planner calls", () => {
-  assertEquals(PLANNER_TYPICAL_MS, 28_800);
+Deno.test("the numbers are the ones measured on the call rows, not on the turn rows", () => {
+  assertEquals(TURN_WALL_CLOCK_MS, 45_000);
+  assertEquals(PLANNER_TYPICAL_MS, 8_300, "first call of a turn: p50 8,290ms, n=256");
+  assertEquals(STEP_TYPICAL_MS, 9_700, "a later step's call: p50 9,704ms, n=125");
   assertEquals(TOOL_TYPICAL_MS, 7_400);
-  assertEquals(TURN_WALL_CLOCK_MS < PLANNER_TYPICAL_MS * 2, true, "a 45s turn cannot fit two planner calls");
+  // The property the old number was chosen for, restated on the measured ones: a 45s turn fits the
+  // planning call and at least one later step, which is what a turn with a tool in it actually does.
+  assertEquals(TURN_WALL_CLOCK_MS > PLANNER_TYPICAL_MS + STEP_TYPICAL_MS, true, "a 45s turn fits a plan and a step");
+});
+
+Deno.test("the first step is planned at the planner's time and every later step at its own", () => {
+  assertEquals(typicalMsForStep(0), PLANNER_TYPICAL_MS);
+  assertEquals(typicalMsForStep(1), STEP_TYPICAL_MS);
+  assertEquals(typicalMsForStep(3), STEP_TYPICAL_MS);
+});
+
+Deno.test("the loop asks the rule for the step's own kind, not the planner's number for every step", async () => {
+  const source = await Deno.readTextFile(new URL("./orchestrator.ts", import.meta.url));
+  assertEquals(source.includes("typicalMs: typicalMsForStep(index)"), true, "the loop passes the step's own typical");
+  assertEquals(source.includes("typicalMs: PLANNER_TYPICAL_MS"), false, "no step is measured at the planner's number any more");
 });
