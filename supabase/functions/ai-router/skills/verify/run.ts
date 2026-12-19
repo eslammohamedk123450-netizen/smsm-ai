@@ -215,6 +215,10 @@ let output = "";
 let code = 0;
 let ms = 0;
 try {
+  // A generated file that changes size without saying so is how 18 Dec went wrong: the gate was
+  // rewritten from 2425 lines to 1374 and read as a result. The runner says what it did to the file,
+  // before and after, so the line is in the output of every run and a silent rewrite cannot happen.
+  console.log(`regenerated registry-gate: ${previousGate.split("\n").length} -> ${openGateSource().split("\n").length} lines (placeholder, run starting)`);
   Deno.writeTextFileSync(GATE_FILE, openGateSource());
   ({ cases, output, code, ms } = await runTests(files));
 } catch (error) {
@@ -400,6 +404,7 @@ Deno.writeTextFileSync(
 // possible. A hard kill between the bootstrap write and this line leaves it behind; `--check` and
 // skills_verify.ts both flag such a gate, and `git status` shows the generated file modified.
 Deno.writeTextFileSync(GATE_FILE, gateSource(gate));
+console.log(`regenerated registry-gate: ${previousGate.split("\n").length} -> ${gateSource(gate).split("\n").length} lines, ${verified.length} registered, ${refused.length} refused, ${gate.runMs} ms`);
 gateFile.settle();
 
 console.log(output.trimEnd());

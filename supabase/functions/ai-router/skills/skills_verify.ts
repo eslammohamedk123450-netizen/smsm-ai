@@ -58,6 +58,22 @@ check("every registered skill is on the planner surface", SKILLS.every((s) => is
 check("isSkillTool knows a registered skill and not a stranger", SKILLS.length > 0 && isSkillTool(SKILLS[0].id) && !isSkillTool("web.search"));
 check("catalog rows carry provenance", skillCatalog().every((row) => typeof row.source === "string" && String(row.source).length > 0));
 
+// The gate file is a RESULT, not the runner's placeholder.
+//
+// Measured 18 Dec: a gate run wrote registry-gate.ts from 2425 lines down to 1374 with runMs 0 and a
+// fresh generatedAt, and the file was committed as if it were a result - every skill present, none
+// proven. The runner writes exactly that placeholder before it starts, so the file it leaves behind
+// when it dies early is indistinguishable from a good one by eye. Two things tell them apart, and both
+// are checked here: a real run measured its time, and no entry still carries the bootstrap fingerprint.
+const gateRunMs = Number((SKILL_GATE as { runMs?: unknown }).runMs ?? 0);
+check("the gate on disk is a run, not the runner's placeholder", gateRunMs > 0, `runMs=${gateRunMs}`);
+const bootstrap = (SKILL_GATE as { verified?: Array<{ fingerprint?: string }> }).verified ?? [];
+check(
+  "no gate entry is still the bootstrap placeholder",
+  bootstrap.every((entry) => entry.fingerprint !== "bootstrap"),
+  `entries=${bootstrap.filter((entry) => entry.fingerprint === "bootstrap").length}`,
+);
+
 // 1b. The gate is fresh: what is registered is still the code that was tested.
 {
   const dir = new URL("./", import.meta.url);
