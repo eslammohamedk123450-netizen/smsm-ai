@@ -11,7 +11,7 @@
 // already delivered the answer, and this file never throws and never returns anything to act on.
 
 import { factKey, rememberAccountMemory, restatesTheTurn } from "./account_memory.ts";
-import { dropStampedMemory, settleStampedMemory } from "./memory_stamp.ts";
+import { settleStampedMemory } from "./memory_stamp.ts";
 import { transcriptOnly } from "./transcription.ts";
 
 /** One line of why something failed, for the log. Never thrown, never shown to him. */
@@ -661,10 +661,13 @@ export async function rememberWhatMatters(
       console.warn("memory_write_failed", errorMessage(error));
     }
   }
-  // A turn that taught nothing worth keeping leaves no row behind: the stamp was only ever a
-  // placeholder for a fact that turned out not to be one.
-  if (!stampSettled && typeof turn.stampId === "string" && turn.stampId.length > 0) {
-    await dropStampedMemory(store as never, { userId: turn.userId, stampId: turn.stampId });
-  }
+  // The stamp is not deleted, and that is the fix for the claim rather than a change of taste.
+  //
+  // It holds his own words, it is written before she speaks, and it is the row the reply's «سجّلت»
+  // rests on. Deleting it after the sentence made that sentence a lie: measured 19 Dec on his own
+  // account f980820b, a turn answered «تمام، سجّلت ده» and `agent_memories` had zero rows. A row the
+  // answer pointed at stays. When the judgement names nothing it stays a note, which is never read
+  // into context (`loads_into_context = false`), so it costs the block nothing and the next turn
+  // still sees an account that recorded what he said.
   return written;
 }
