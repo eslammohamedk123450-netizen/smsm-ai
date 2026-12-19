@@ -12,7 +12,7 @@
 // (foldPlannerNotes). This test pins both failure branches to it: the thrown-call branch and the
 // resumed-step branch, which take different paths through the loop.
 
-import { runAgentLoop, type AgentTool } from "./orchestrator.ts";
+import { runAgentLoop, siblingToolsFor, toolFailureNote, type AgentTool } from "./orchestrator.ts";
 import { foldPlannerNotes, plannerConversation } from "./planner_prompt.ts";
 
 const assert = (condition: unknown, message: string): void => { if (!condition) throw new Error(message); };
@@ -87,4 +87,55 @@ Deno.test("a resumed failed step says why on the same channel", async () => {
 
   const folded = foldPlannerNotes("", notes);
   assert(folded.includes("web_search_unavailable"), `the resumed failure's reason never reached the planner; notes were: ${JSON.stringify(notes)}`);
+});
+
+Deno.test("siblings of the failed tool are named, and the planner takes one", async () => {
+  // The design of 18 Dec had three parts: the real reason, the siblings still on the surface, and a ban
+  // on asking the person for a key or a setting. The reason alone makes a failure visible; the siblings
+  // are what make it recoverable, because a planner told only "this failed" has nowhere to go and writes
+  // a cause of its own - usually one of the person's settings.
+  const tools: AgentTool[] = [
+    { name: "web.search", description: "Search", effect: "read", available: true },
+    { name: "research.deep_search", description: "Search harder", effect: "read", available: true },
+    { name: "calendar.create_event", description: "Create an event", effect: "write", available: true },
+  ];
+  const notes: string[] = [];
+  const executed: string[] = [];
+  let plans = 0;
+  let foldedWhenItChoseTheSibling = "";
+
+  const result = await runAgentLoop({
+    messages: [{ role: "user", content: "سعر الدولار النهاردة بكام" }],
+    tools,
+    maxSteps: 4,
+    plannerNotes: (note) => notes.push(note),
+    plan: async () => {
+      plans += 1;
+      if (plans === 1) return { action: "tool", tool: "web.search", input: { query: "سعر الدولار" } };
+      if (plans === 2) {
+        foldedWhenItChoseTheSibling = foldPlannerNotes("", notes);
+        return { action: "tool", tool: "research.deep_search", input: { query: "سعر الدولار" } };
+      }
+      return { action: "respond", answer: "لقيت السعر." };
+    },
+    execute: async (name) => {
+      executed.push(name);
+      if (name === "web.search") throw new Error("web_search_empty");
+      return { rows: [{ title: "سعر الدولار", url: "https://example.invalid" }] };
+    },
+  });
+
+  assert(executed.includes("research.deep_search"), `the sibling was never called; executed: ${JSON.stringify(executed)}`);
+  assert(result.status === "completed", `the turn ended as ${result.status}`);
+  assert(foldedWhenItChoseTheSibling.includes("research.deep_search"), "the note the planner read did not name the sibling tool");
+  assert(!foldedWhenItChoseTheSibling.includes("calendar.create_event"), "the note named a tool of another family");
+  assert(/do not ask the person to change a setting or supply a key/i.test(foldedWhenItChoseTheSibling), "the note does not forbid asking for a key or a setting");
+});
+
+Deno.test("a tool with no sibling on the surface is told not to ask for a setting either", () => {
+  const lone = toolFailureNote("vault.list", "vault_unavailable");
+  assert(!lone.includes("Other tools of the same family"), "a lone tool should not be told it has siblings");
+  assert(/do not ask the person to change a setting or supply a key/i.test(lone), "the ban on asking for a key must hold with no siblings too");
+  assert(siblingToolsFor("vault.list", [{ name: "web.search", description: "", effect: "read", available: true }]).length === 0,
+    "a tool of another family was counted as a sibling");
 });

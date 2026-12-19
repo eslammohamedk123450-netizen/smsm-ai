@@ -136,10 +136,45 @@ export type AgentLoopResult =
  * a connectivity problem, and the planner has to be told that in those words or
  * it invents "no internet connection" as the reason.
  */
-export const toolFailureNote = (toolName: string, reason: string): string =>
-  toolName === "web.search"
-    ? `Agent tool web.search found no usable source for this question (${reason}). The platform has internet access; the search itself returned nothing usable. Tell the user that plainly and do not mention connectivity or live access. Do not claim the action succeeded.`
-    : `Agent tool ${toolName} failed with an operational error: ${reason}. Do not claim the action succeeded.`;
+/**
+ * The tools of the same family that are still on the surface, so a failed call has an alternative.
+ *
+ * The design of 18 Dec had three parts, not one: the real reason, the siblings still available, and a
+ * ban on asking the person for a key or a setting. Only the reason was ever written, so a planner told
+ * "this failed" had nowhere to go and invented a cause - usually one of the person's own settings. A
+ * family is the part of the name before the dot: web.search failing leaves research.deep_search if the
+ * surface offers it, and gmail.read failing leaves the other gmail tools.
+ */
+const TOOL_DOMAIN_ALIASES: ReadonlyArray<readonly string[]> = [
+  // Two names, one job: a search is a search. The catalog spells it both ways and a planner told
+  // "web.search found nothing" should be able to reach research.deep_search without being told its
+  // name in another sentence.
+  ["web", "research"],
+];
+
+const toolDomain = (name: string): readonly string[] => {
+  const prefix = String(name ?? "").split(".")[0];
+  if (!prefix) return [];
+  const alias = TOOL_DOMAIN_ALIASES.find((group) => group.includes(prefix));
+  return alias ?? [prefix];
+};
+
+export const siblingToolsFor = (failed: string, offered: readonly AgentTool[]): string[] => {
+  const domain = toolDomain(failed);
+  if (domain.length === 0) return [];
+  return offered
+    .filter((tool) => tool.available !== false && tool.name !== failed && toolDomain(tool.name).some((part) => domain.includes(part)))
+    .map((tool) => tool.name);
+};
+
+export const toolFailureNote = (toolName: string, reason: string, siblings: readonly string[] = []): string => {
+  const alternative = siblings.length > 0
+    ? ` Other tools of the same family are still on your surface: ${siblings.join(", ")}. Call one of them instead of stopping, and do not ask the person to change a setting or supply a key - if none of them can serve the request, say what could not be done and why.`
+    : " No other tool of the same family is on your surface, so do not ask the person to change a setting or supply a key: say what could not be done and why.";
+  return toolName === "web.search"
+    ? `Agent tool web.search found no usable source for this question (${reason}). The platform has internet access; the search itself returned nothing usable. Tell the user that plainly and do not mention connectivity or live access. Do not claim the action succeeded.${alternative}`
+    : `Agent tool ${toolName} failed with an operational error: ${reason}. Do not claim the action succeeded.${alternative}`;
+};
 
 /**
  * What the planner is told when it answers a tool-shaped request without calling a tool. It names
@@ -532,7 +567,7 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
         // drops every system message, so a failure written only there is invisible to the decision
         // that follows it, and the planner invents a cause - usually a setting of the person's own.
         // Measured 18 Dec and still open on 19 Dec. Same channel as the corrections above.
-        const failureNote = toolFailureNote(tool.name, safeReason);
+        const failureNote = toolFailureNote(tool.name, safeReason, siblingToolsFor(tool.name, toolsNow()));
         messages.push({ role: "system", content: failureNote });
         options.plannerNotes?.(failureNote);
       }
@@ -717,7 +752,7 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
         options.plannerNotes?.(correction);
         continue;
       }
-      const failureNote = `Agent tool ${tool.name} failed with an operational error: ${safeReason}. Do not claim the action succeeded.`;
+      const failureNote = toolFailureNote(tool.name, safeReason, siblingToolsFor(tool.name, toolsNow()));
       messages.push({ role: "system", content: failureNote });
       options.plannerNotes?.(failureNote);
       continue;
