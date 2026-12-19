@@ -10,7 +10,7 @@
 // came back empty, said plainly, is the truth about the turn - not a claim.
 
 import { assert, assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
-import { REVIEW_WITHHELD_TEXT, feedbackQuotesDraft, stripClaimSentences, unsupportedActionClaims, verdictWithClaims } from "./reviewer_claims.ts";
+import { REVIEW_WITHHELD_TEXT, WITHHELD_LINES, feedbackQuotesDraft, stripClaimSentences, unsupportedActionClaims, verdictWithClaims, withheldText } from "./reviewer_claims.ts";
 
 const CLAIM = "مش قادر أجهز الإيميل دلوقتي: البحث اللي عملته رجع من غير أي نتيجة أقدر أستخدمها.";
 
@@ -62,8 +62,14 @@ Deno.test("the five cases the design promised", () => {
   const onlyClaim = "بحثت ولقيت 54.19 جنيه.";
   const only = unsupportedActionClaims(onlyClaim, []);
   assertEquals(stripClaimSentences(onlyClaim, only).trim(), "", "an all-claim reply left text behind");
-  assert(REVIEW_WITHHELD_TEXT.includes("مش هقدر أبعته بالشكل ده"), "the withheld line does not say what happened");
-  assertEquals(/حصلت مشكلة/u.test(REVIEW_WITHHELD_TEXT), false, "the withheld line hides behind «حصلت مشكلة»");
+  // Changed 19 Dec on the owner's instruction: one prepared line served every time reads as an
+  // answer and is not one. Every line says the reply was stopped and why, none says the service failed.
+  assert(WITHHELD_LINES.length >= 3, "there is only one withheld line, so every withheld reply looks the same");
+  for (const line of WITHHELD_LINES) {
+    assertEquals(/حصلت مشكلة|فشل/u.test(line), false, `the withheld line hides behind a failure phrase: ${line}`);
+    assertEquals(/(مش هبعت|مش هقدر|وقفت|فيه جملة|فيه جزء|فيه حاجة)/u.test(line), true, `the withheld line does not say it was stopped: ${line}`);
+  }
+  assertEquals(withheldText("نص الرد") === withheldText("نص الرد"), true, "the same draft gets a different line twice");
 
   // 3. A rejection that names no sentence degrades to a repair: the reply is served.
   const sound = "أستاذ محمد، بخصوص البويلر، محتاج حد يبص عليه الأسبوع ده.";
@@ -86,5 +92,6 @@ Deno.test("the wiring: a claim costs its sentence, an unquoted rejection degrade
   assert(source.includes("reviewer_rejection_unquoted"), "an unquoted rejection is not recorded as degraded");
   assert(source.includes('reviewVerdict = "retry"'), "an unquoted rejection does not degrade to a repair");
   assert(source.includes('withheldBy = "reviewer"'), "a quoted rejection does not withhold the reply");
-  assert(source.includes("content = REVIEW_WITHHELD_TEXT"), "the withheld reply is not the honest line");
+  assert(source.includes("withheldText(content)"), "the withheld reply is not chosen for the draft it replaces");
+  assert(!source.includes("content = REVIEW_WITHHELD_TEXT"), "the one prepared withheld line is back on the claim path");
 });

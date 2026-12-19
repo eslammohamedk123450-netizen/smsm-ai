@@ -278,7 +278,8 @@ Deno.test("wiring: a rejected verdict is recorded and the draft is served", asyn
   //   * a rejection that quotes the sentence it refused is about content, and the reply is withheld;
   //   * a rejection that quotes nothing degrades to the repair, so a bad rejection costs a sentence.
   check(block.includes('withheldBy = "reviewer"'), "a quoted rejection no longer withholds the reply");
-  check(block.includes("content = REVIEW_WITHHELD_TEXT"), "the withheld reply is not the line that says what happened");
+  check(block.includes("withheldText(content)"), "the withheld reply is not chosen for the draft it replaces");
+  check(!block.includes("content = REVIEW_WITHHELD_TEXT"), "the one prepared withheld line is back on the rejection path");
   check(!block.includes("content = WITHHELD_TEXT"), "the reviewer still serves the old withheld sentence");
   check(block.includes("await recordTurnFailure({"), "a rejected draft leaves no row");
   check(text.includes("reviewer_rejection_unquoted"), "an unquoted rejection is not recorded as degraded");

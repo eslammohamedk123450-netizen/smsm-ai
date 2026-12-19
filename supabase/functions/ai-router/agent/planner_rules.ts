@@ -18,12 +18,11 @@
 // here - the planner does not write it, and every line here costs tokens on a prompt that was built
 // small because the fast models refuse 3,019 tokens of identity.
 export const DECISION_RULES: readonly string[] = [
-  // (0) A fact that changes and no source for it: search, or say you do not know. Written as a
-  // principle and not as a list of subjects on purpose - `floorFamilies` is word-driven and it is the
-  // thing that failed on 19 Dec («بكام الدولار النهاردة؟» opened no family, so nothing was offered
-  // and the turn answered from nothing). A second word list here would fail the same way on the next
-  // subject it has not seen.
-  "If the answer depends on a fact that changes - a price, a rate, a date, a score, who holds an office, whether something is open - and you have no source for it in this conversation, call the search tool. If you cannot get one, say plainly that you do not know. Never answer it from memory.",
+  // (0) A fact that changes with no source for it: search, or say you do not know. A principle and
+  // not a list of subjects - `floorFamilies` is word-driven, and on 19 Dec it opened nothing for
+  // «بكام الدولار النهاردة؟», so the turn answered from nothing. A second word list here would
+  // fail the same way on the next subject it has not seen.
+  "A fact that changes, no source here: search, or say you do not know. Never from memory.",
 
   // (1) The rule the landlord turn needed, and the one that keeps a draft coming with the question.
   // The landlord turn from the other side: with the person resolved and no address anywhere,

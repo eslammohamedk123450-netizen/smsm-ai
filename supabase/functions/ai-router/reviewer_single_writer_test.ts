@@ -52,7 +52,8 @@ Deno.test("a quoted rejection withholds, an unquoted one degrades to a repair", 
   if (at < 0) throw new Error("the rejection row is gone");
   const block = ROUTER.slice(at, at + 1400);
   assertEquals(block.includes('withheldBy = "reviewer"'), true, "a quoted rejection no longer withholds");
-  assertEquals(block.includes("content = REVIEW_WITHHELD_TEXT"), true, "the withheld reply is not the honest line");
+  assertEquals(block.includes("withheldText(content)"), true, "the withheld reply is not chosen for the draft it replaces");
+  assertEquals(block.includes("content = REVIEW_WITHHELD_TEXT"), false, "the one prepared withheld line is back on the rejection path");
   assertEquals(block.includes("content = WITHHELD_TEXT"), false, "the old withheld sentence is back on the rejection path");
   assertEquals(block.includes("recordTurnFailure"), true, "a rejected draft is no longer recorded");
   // The unquoted case is handled where the verdict is read, not here.
