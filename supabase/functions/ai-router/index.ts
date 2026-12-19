@@ -94,7 +94,7 @@ import { isKeyLevelFailure, recordKeyFailure, recordKeyTrouble, resolveModelKey,
 import { maxTokensForModel, outputFloorFor, REVIEWER_BUDGET } from "./agent/reasoning_budget.ts";
 import { carriesStage } from "./agent/model_output_caps.ts";
 import { AGENT_DECISION_SCHEMA, isStructuredOutputRejection, responseFormatFor, REVIEW_VERDICT_SCHEMA, structuredOutputModes, type ResponseSchema, type StructuredMode } from "./agent/structured_output.ts";
-import { buildPlannerSchemaStep, foldPlannerNotes, matchedTools, plannerConversation } from "./agent/planner_prompt.ts";
+import { buildPlannerSchemaStep, foldPlannerNotes, matchedTools, plannerConversation, plannerSchemaShortlist } from "./agent/planner_prompt.ts";
 import { evaluateUserBudget } from "./agent/user_request_budget.ts";
 import { resolveRoutingMode } from "./agent/routing_mode.ts";
 import { STAGED_TURN_ERROR, stagedLoopEnabled, stagedRequestOutcome, type StagedTurnStatus } from "./agent/staged_flag.ts";
@@ -127,6 +127,10 @@ import { buildModelLogRows, type ModelAttempt } from "./agent/model_log.ts";
 /** Fields that carry the content itself, which a person hands over rather than names. */
 const CONTENT_ARGUMENT_FIELDS = new Set([
   "text", "content", "body", "material", "source_text", "passage", "notes", "document", "raw_text",
+  // A picture is described in the person's own sentence, the same way a passage is. Measured 19 Dec:
+  // media.image_generate declares prompt required, and a planner that sent {} for it got
+  // «محتاج وصف واضح للصورة المطلوبة» for a sentence that already described the picture.
+  "prompt",
 ]);
 
 const SEARCH_SLOT_KEYS = new Set([
@@ -4540,12 +4544,11 @@ async function handleRequest(req: Request, turnClock: TurnClock = createTurnCloc
       // time anyone asked. A number that has to be rebuilt from a different source is a number that
       // disagrees with itself - today it read 1/5 once and 3/5 once for the same five sentences.
       // No route means no candidates: ten unrelated tools steer a decision more than none do.
-      const schemaMatches = schemaToolsFor(
+      const schemaMatches = plannerSchemaShortlist(
         latestUserMessage,
         policyTools.filter((tool) => tool.available !== false),
         routeDecision?.source,
         10,
-        matchedTools,
       );
       // The ranking does not go into the prompt: measured 18 Dec, the tool that carried the turn sat
       // at position 21277 while the eight ranked ones were unrelated, and what changed the behaviour

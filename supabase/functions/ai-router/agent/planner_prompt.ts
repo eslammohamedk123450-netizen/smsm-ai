@@ -23,7 +23,8 @@
 
 import { arabicCliticBase, foldArabicCliticSpelling } from "../../_shared/arabic_normalize.ts";
 import { explicitlyMentionedFamilies } from "./capability_door.ts";
-import { familySkillIds } from "./skill_tools.ts";
+import { schemaToolsFor } from "./routing_policy.ts";
+import { familySkillIds, plannerSkillTools } from "./skill_tools.ts";
 import type { AgentTool } from "./orchestrator.ts";
 import { DECISION_RULES } from "./planner_rules.ts";
 import { plannerPurposeFor } from "./tool_purposes_ar.ts";
@@ -234,6 +235,28 @@ export function selectTools<T extends { name: string; description: string; avail
   return matched.slice(0, limit).map((entry) => entry.tool);
 }
 
+/**
+ * The schema shortlist for one turn: the matcher's ten, plus the single skill the router offered and
+ * the matcher dropped.
+ *
+ * Measured 19 Dec on v574: «عايز صورة لبيت على البحر وقت الغروب» offered media.image_generate, and
+ * the matcher put it outside the ten - «صورة» scores the same for reading.ocr, design.image_prompt,
+ * content.image_brief and media.image_edit, and equal scores keep catalog order. One offered skill is
+ * the router's unambiguous reading of the message, and a tie over words must not erase it. Several
+ * offered skills are a family, not a decision, so nothing is forced in for them.
+ */
+export function plannerSchemaShortlist<T extends { name: string; description: string; available?: boolean }>(
+  message: string,
+  tools: readonly T[],
+  source: string | null | undefined,
+  limit = 10,
+): T[] {
+  const offered = plannerSkillTools(message).map((tool) => tool.name);
+  const ensure = offered.length === 1 ? offered : [];
+  return schemaToolsFor(message, tools, source, limit, (request, all, count) =>
+    matchedTools(request, all, count, ensure));
+}
+
 /** The shortest true sentence for a tool, for when the long one is all cost. */
 export function shortDescription(text: string, limit = 58): string {
   const flat = String(text ?? "").replace(/\s+/g, " ").trim();
@@ -252,6 +275,9 @@ export function matchedTools<T extends { name: string; description: string; avai
   request: string,
   tools: readonly T[],
   limit = 20,
+  // Names that must survive the cut. Used for the one skill the router itself offered: the lexical
+  // score is a tie-breaker over words, and a tie must not erase a decision the router already made.
+  ensure: readonly string[] = [],
 ): T[] {
   const usable = tools.filter((tool) => tool.available !== false);
   const words = new Set(
@@ -308,7 +334,35 @@ export function matchedTools<T extends { name: string; description: string; avai
       const ranked = [...slots].sort((a, b) => b.verbs - a.verbs);
       slots.forEach((slot, i) => { ordered[slot.index] = scored[ranked[i].index]; });
     }
-    return ordered.slice(0, limit).map((entry) => entry.tool);
+    return withEnsured(ordered, usable, limit, ensure);
   }
-  return scored.slice(0, limit).map((entry) => entry.tool);
+  return withEnsured(scored, usable, limit, ensure);
+}
+
+/**
+ * The scored list, cut to `limit`, with the ensured names kept.
+ *
+ * Membership only. The order the matcher computed is kept, and an ensured tool takes the last slot,
+ * because what a tool needs to be usable is its schema arriving, not its position in the block.
+ */
+function withEnsured<T extends { name: string }>(
+  scored: ReadonlyArray<{ tool: T; score: number }>,
+  usable: readonly T[],
+  limit: number,
+  ensure: readonly string[],
+): T[] {
+  const cut = scored.slice(0, limit).map((entry) => entry.tool);
+  const present = new Set(cut.map((tool) => tool.name));
+  for (const name of ensure) {
+    if (present.has(name)) continue;
+    const tool = usable.find((candidate) => candidate.name === name);
+    if (!tool) continue;
+    if (cut.length >= limit) {
+      const dropped = cut.pop();
+      if (dropped) present.delete(dropped.name);
+    }
+    cut.push(tool);
+    present.add(name);
+  }
+  return cut;
 }
