@@ -6044,6 +6044,9 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
     // Which stage withheld the draft, if any. Each stage reports its own reason code and the person
     // hears one sentence for both; this is the diagnostic that keeps the two causes apart in the log.
     let withheldBy: WithheldBy = null;
+    // True when the claim guard took the whole reply: the reviewer may have approved it, and the row
+    // has to say which of the two happened (measured 19 Dec 11:19Z, request 5ba2dd13).
+    let claimsEmptiedTheReply = false;
     // A reviewer that was asked and answered nothing usable leaves the draft unreviewed. That is
     // allowed, and the answer says so: a turn that implies it was checked when it was not is the one
     // lie this loop must never tell.
@@ -6368,6 +6371,7 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
               const withHonestSave = claimedSaved && repaired.trim()
                 ? `${repaired.trimEnd()}\n\nمش قادرة أحفظ ده دلوقتي.`
                 : repaired;
+              claimsEmptiedTheReply = !withHonestSave.trim();
               const served = withHonestSave.trim() ? withHonestSave : withheldText(content);
               await recordAnswerGate(
                 "reviewer_claim_stripped",
@@ -6536,7 +6540,9 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
         // A rejection that quoted the sentence it refused is about content, not style: the reply is
         // not served as written. A claim was already handled above - it cost its sentence, not the
         // reply - so what reaches here is the kind a rewrite cannot fix in place.
-        withheldBy = "reviewer";
+        // Two events reach here under one verdict: the reviewer refused the draft, or the claim guard
+        // forced the verdict because a sentence had nothing behind it. The row names which one.
+        withheldBy = claimsEmptiedTheReply ? "claim_stripped" : "reviewer";
         // The line carries the reason it exists: a sentence in the reply could not be stood behind.
         // The detailed reason is on the row; the person gets the fact, in her voice, and not the same
         // prepared sentence every time.
@@ -6546,9 +6552,11 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
         await recordTurnFailure({
           requestId: billingTaskId,
           step: "verify",
-          reason: WITHHELD_CODES.reviewer,
+          reason: withheldCodeFor("reviewer", claimsEmptiedTheReply),
           modelIdentifier: reviewerCandidateUsed?.model.model_identifier ?? null,
-          detail: `workspace=${workspaceId ?? "none"} ${reviewFeedback || ""}`.trim(),
+          detail: claimsEmptiedTheReply
+            ? `workspace=${workspaceId ?? "none"} reviewer=approved claims_emptied=yes`
+            : `workspace=${workspaceId ?? "none"} ${reviewFeedback || ""}`.trim(),
           rawExcerpt: content,
         });
       }
@@ -8462,7 +8470,7 @@ import { leakGuard, redactLeakedIdentifiers } from "./agent/leak_guard.ts";
 import { addressesIn } from "../_shared/account_masking.ts";
 import { dropSelfConversions } from "./agent/row_quality.ts";
 import { createTurnClock, type TurnClock } from "./agent/turn_phases.ts";
-import { deniesHeldEvidence, evidenceRetryMessages, EVIDENCE_RETRY_BUDGET_MS, reviewRecord, shouldRetryDeniedEvidence, shouldReviseAfterReview, turnStatusFields, WITHHELD_EVIDENCE_TEXT, WITHHELD_CODES, WITHHELD_TEXT, type WithheldBy, reviewSkipReason } from "./agent/withheld.ts";
+import { deniesHeldEvidence, evidenceRetryMessages, EVIDENCE_RETRY_BUDGET_MS, reviewRecord, shouldRetryDeniedEvidence, shouldReviseAfterReview, turnStatusFields, WITHHELD_EVIDENCE_TEXT, WITHHELD_CODES, WITHHELD_TEXT, withheldCodeFor, type WithheldBy, reviewSkipReason } from "./agent/withheld.ts";
 // The build id: the digest of the source this bundle was built from, injected by the bundling step
 // (see scripts/router-build-id.mjs). It answers "is the code that just answered me the code in this
 // tree" from the running function itself, not from a deploy log or a platform read.

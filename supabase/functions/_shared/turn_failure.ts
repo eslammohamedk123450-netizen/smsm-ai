@@ -42,6 +42,10 @@ export const FAILURE_SENTENCES: Readonly<Record<string, string>> = {
   stream_incomplete: "الرد اتقطع وأنا بكتبه، فمش هبعتلك نص ناقص.",
   stream_finalize_error: "الرد اتقطع وأنا ببعته، فمش هبعتلك نص ناقص.",
   review_rejected: "اللي اتكتب مكنش مبني على حاجة أتأكد منها، فمش هبعته.",
+  // The reviewer passed the draft and the claim guard still withheld it: a sentence claimed an act
+  // with nothing behind it, and taking that sentence out left nothing. Its own sentence, because the
+  // reviewer did not refuse this reply - saying it did is the row lying about its own cause.
+  claim_stripped_unrepaired: "الرد ده كان فيه كلام عن حاجة عملتها ومفيش حاجة تثبته، ولما شلته مبقاش فاضل رد أبعته.",
   answer_leaked_identifier: "اللي اتكتب كان فيه حاجة من حسابك مش المفروض تظهر، فمش هبعته.",
   repeated_tool: "لقيت نفسي بعيد نفس الخطوة من غير ما أتقدّم، فوقفت.",
   // A tool that needs the content itself arrived without it. Nothing was attempted, so the person is
@@ -73,6 +77,7 @@ export const LIVE_SOURCE_ENDING_CODES: ReadonlySet<string> = new Set([
   "agent_incomplete",
   // The answer stage refusing what was written
   "review_rejected",
+  "claim_stripped_unrepaired",
   "answer_leaked_identifier",
   "answer_denied_held_evidence",
   "evidence_denial",
@@ -121,6 +126,9 @@ export const PRESSURE_CODES: ReadonlySet<string> = new Set([
   // missing and offers the retry; the loop stops after naming the field once instead of re-firing it.
   "missing_required_input",
   "review_rejected",
+  // A draft the reviewer approved, withheld because a claim in it had nothing behind it and the claim
+  // took the whole reply. Same reason as review_rejected for the sentence: nothing the person did.
+  "claim_stripped_unrepaired",
   // A withheld draft that carried an account identifier or a credential. It shows the sentence for the
   // same reason a rejected review does: nothing the person did, and nothing they could act on if we
   // named it. The cause is written to the row instead.

@@ -82,13 +82,32 @@ export const WITHHELD_CODES = {
   // defect and asked for a rewrite, and the defect could not be cut out of it. Filing that under the
   // reviewer's code would say a model rejected a draft it only asked to have rewritten.
   reviewer_retry: "review_retry_unrepairable",
+  // Its own code, because its cause is its own: the reviewer approved, the claim guard found a
+  // sentence with no trace behind it, and stripping that sentence left nothing to serve. Measured
+  // 19 Dec 11:19Z (request 5ba2dd13): verdict approved with no feedback, the claim stripped, the
+  // remaining 54 characters withheld, and the row filed as review_rejected - a row that said a model
+  // refused a draft it had just approved. The row is read to answer "what happened", so it may not
+  // borrow another stage's name.
+  claim_stripped: "claim_stripped_unrepaired",
 } as const;
 
-export type WithheldBy = "reviewer" | "reviewer_retry" | "figure_guard" | "evidence_denial" | "content_guard" | null;
+export type WithheldBy = "reviewer" | "reviewer_retry" | "figure_guard" | "evidence_denial" | "content_guard" | "claim_stripped" | null;
 
 /** The reason code for the stage that withheld the answer. */
 export function withheldCode(by: Exclude<WithheldBy, null>): string {
   return WITHHELD_CODES[by];
+}
+
+/**
+ * The reason code for a withholding the claim guard caused.
+ *
+ * The reviewer's verdict is forced to `rejected` when a claim has no trace, so the rejected branch
+ * sees two different events under one name. `claimsEmptied` says which one this is: the claim took
+ * the whole reply, so nothing was left to serve. Kept here as a function so a test can feed the
+ * decision and read the code, instead of the answer being buried in the handler.
+ */
+export function withheldCodeFor(by: Exclude<WithheldBy, null>, claimsEmptied: boolean): string {
+  return by === "reviewer" && claimsEmptied ? WITHHELD_CODES.claim_stripped : withheldCode(by);
 }
 
 export type ReviewRevisionInput = {
