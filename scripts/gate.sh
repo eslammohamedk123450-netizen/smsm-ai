@@ -136,6 +136,80 @@ step "every rollback file is a closed statement" node scripts/check-rollbacks.mj
 step "model policy (no provider id in code)" node scripts/check-model-policy.mjs
 step "one bar, one sheet" node scripts/check-solina-nav.mjs
 step "skill gate is fresh" "$deno_bin" run --allow-env --allow-net --allow-read --node-modules-dir=auto supabase/functions/ai-router/skills/skills_verify.ts
+# The generated file has to be the one the generator writes.
+#
+# skills/registry-gate.ts says in its first line that it is generated, and skills/verify/run.ts writes
+# it from a real test run. `run.ts --check` answers a narrower question - are the committed entries
+# still the skills the code has - so a hand edit that keeps the entries passes it. This step regenerates
+# in the extracted tree and compares the file, with the values that change on every run masked
+# (generatedAt, runMs, and each skill's "at"): those are timings, not content. A stale or hand-edited
+# file fails with its line counts, which is the number that says how far off it is.
+#
+# It costs one more pass over the skill suite (about 20s on 40cc1906). VERIFY.md and QUEUE.md are
+# written by the same run and are not checked here: they carry their own timings, and masking those
+# needs their own rule rather than a guess.
+normalise_generated() {
+  sed -E \
+    -e 's/^([[:space:]]*"generatedAt":).*$/\1 "<masked>",/' \
+    -e 's/^([[:space:]]*"runMs":).*$/\1 0,/' \
+    -e 's/^([[:space:]]*"at":).*$/\1 "<masked>",/' \
+    "$1"
+}
+
+generated_gate_check() {
+  local path="supabase/functions/ai-router/skills/registry-gate.ts"
+  if [ ! -f "$path" ]; then
+    echo "the generated gate file is gone: $path"
+    return 1
+  fi
+  local log before_lines after_lines before after saved=""
+  log="$(mktemp)"
+  # In --worktree mode the tree is somebody's checkout, and the generator writes three files: keep their
+  # bytes so the comparison leaves the checkout as it found it. In a commit gate the tree is an
+  # extraction, and it is thrown away when the gate ends.
+  local written="$path supabase/functions/ai-router/skills/VERIFY.md supabase/functions/ai-router/skills/QUEUE.md"
+  local backup_dir=""
+  if [ "${mode:-}" = "worktree" ]; then
+    backup_dir="$(mktemp -d)"
+    local item
+    for item in $written; do
+      [ -f "$item" ] && cp "$item" "$backup_dir/$(basename "$item")"
+    done
+  fi
+  before_lines="$(wc -l < "$path" | tr -d ' ')"
+  before="$(normalise_generated "$path")"
+  if ! "$deno_bin" run --allow-env --allow-net --allow-read --allow-run --allow-write --node-modules-dir=auto \
+      supabase/functions/ai-router/skills/verify/run.ts > "$log" 2>&1; then
+    echo "the generator failed on this tree:"
+    tail -15 "$log"
+    rm -f "$log"
+    if [ -n "$backup_dir" ]; then
+      local item
+      for item in $written; do
+        [ -f "$backup_dir/$(basename "$item")" ] && cp "$backup_dir/$(basename "$item")" "$item"
+      done
+      rm -rf "$backup_dir"
+    fi
+    return 1
+  fi
+  rm -f "$log"
+  after_lines="$(wc -l < "$path" | tr -d ' ')"
+  after="$(normalise_generated "$path")"
+  if [ -n "$backup_dir" ]; then
+    local item
+    for item in $written; do
+      [ -f "$backup_dir/$(basename "$item")" ] && cp "$backup_dir/$(basename "$item")" "$item"
+    done
+    rm -rf "$backup_dir"
+  fi
+  if [ "$before" != "$after" ]; then
+    echo "$path is not the file the generator writes: $before_lines lines -> $after_lines lines"
+    diff <(printf '%s\n' "$before") <(printf '%s\n' "$after") | head -12
+    return 1
+  fi
+  echo "$path matches the generator ($before_lines lines)"
+}
+step "the generated gate file is the one the generator writes" generated_gate_check
 step "the gate file survives an independent read" "$deno_bin" test -A --node-modules-dir=auto supabase/functions/ai-router/skills/verify/gate_integrity_test.ts
 # --parallel is here for one reason: this step runs every test under supabase/functions, it takes
 # longer than a two-minute tool window when run file by file, and a gate that cannot print its sixth
