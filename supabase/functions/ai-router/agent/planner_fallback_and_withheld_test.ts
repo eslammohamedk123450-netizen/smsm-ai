@@ -26,11 +26,28 @@ const CATALOG: AgentTool[] = [
   tool("memory_search", { type: "object", properties: { query: { type: "string" } }, required: ["query"] }),
 ];
 
+// The shape the live surface actually had on v577, and the reason the first version of this fallback
+// did nothing: the tool arrives from a database row with a name and a purpose and NO schema. A
+// fallback that looks for a schema-carrying tool finds nothing here, which is exactly what happened.
+const SURFACE_WITHOUT_SCHEMAS: AgentTool[] = [
+  tool("web_search", null),
+  tool("document_read", null),
+  tool("calendar_manager", { type: "object", properties: { action: { type: "string" } }, required: ["action"] }),
+];
+
 Deno.test("an empty match still carries the general tools, with their schema", () => {
   const { system, matched } = buildPlannerSchemaStep(CATALOG, []);
   assertEquals(matched, [...FALLBACK_SCHEMA_TOOLS]);
   assertStringIncludes(system, 'web_search: {"type":"object"');
   assertStringIncludes(system, 'document_read: {"type":"object"');
+});
+
+Deno.test("a schema-less web_search still reaches the prompt with its fields", () => {
+  const { system, matched } = buildPlannerSchemaStep(SURFACE_WITHOUT_SCHEMAS, []);
+  assertEquals(matched.includes("web_search"), true, "web_search did not reach the shortlist");
+  assertEquals(system.includes("Arguments (JSON Schema)"), true, "the schema section is still absent from the prompt");
+  const line = system.split("\n").find((entry) => entry.startsWith("web_search: ")) ?? "";
+  assertEquals(line.includes('"query"'), true, `web_search carries no query field: ${line.slice(0, 120)}`);
 });
 
 Deno.test("a match is never widened by the fallback", () => {

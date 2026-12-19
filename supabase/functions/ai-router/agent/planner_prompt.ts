@@ -28,6 +28,7 @@ import { familySkillIds, plannerSkillTools } from "./skill_tools.ts";
 import type { AgentTool } from "./orchestrator.ts";
 import { DECISION_RULES } from "./planner_rules.ts";
 import { plannerPurposeFor } from "./tool_purposes_ar.ts";
+import { tools as TOOL_SCHEMAS } from "./tools.ts";
 
 /** The rules that keep a step from going wrong, each one already paid for once. */
 /**
@@ -160,6 +161,22 @@ export function buildPlannerSystemPrompt(
  */
 export const FALLBACK_SCHEMA_TOOLS: readonly string[] = ["web_search", "document_read"];
 
+/**
+ * The schema each fallback tool is called with, taken from the tool catalog itself.
+ *
+ * The surface a turn is offered is built from database rows and skills, and a row may name a tool
+ * without carrying its fields - measured 19 Dec on v577: `web_search` reached the planner as a name
+ * and a line of purpose, the schema section was absent from the prompt entirely, and the turn
+ * answered without searching. Falling back to a tool that also has no schema fixes nothing, so the
+ * schema comes from the one place that has always had it: `agent/tools.ts`, the OpenAI-shaped catalog
+ * the tools were defined in.
+ */
+export const FALLBACK_SCHEMAS: Readonly<Record<string, Record<string, unknown>>> = Object.fromEntries(
+  TOOL_SCHEMAS
+    .map((entry) => [entry.function.name, entry.function.parameters] as const)
+    .filter(([name, schema]) => FALLBACK_SCHEMA_TOOLS.includes(name) && Boolean(schema)),
+);
+
 export function buildPlannerSchemaStep(
   tools: readonly AgentTool[],
   schemaMatches: readonly AgentTool[],
@@ -170,11 +187,15 @@ export function buildPlannerSchemaStep(
   const usable = (tool: AgentTool): boolean =>
     tool.available !== false && Boolean(tool.inputSchema) && Object.keys(tool.inputSchema ?? {}).length > 0;
   const matched = schemaMatches.filter(usable);
+  // Nothing matched: the general tools carry their schema from the catalog, whether the surface's own
+  // row has one or not. A tool that is not on this surface is never invented.
   const schemaTools = matched.length > 0
     ? matched
     : FALLBACK_SCHEMA_TOOLS
-      .map((name) => tools.find((tool) => tool.name === name))
-      .filter((tool): tool is AgentTool => Boolean(tool) && usable(tool as AgentTool));
+      .map((name) => tools.find((tool) => tool.name === name && tool.available !== false))
+      .filter((tool): tool is AgentTool => Boolean(tool))
+      .map((tool) => (usable(tool) ? tool : ({ ...tool, inputSchema: FALLBACK_SCHEMAS[tool.name] ?? {} } as AgentTool)))
+      .filter(usable);
   return {
     system: buildPlannerSystemPrompt(tools, { schemaTools, closest }),
     matched: schemaTools.map((tool) => tool.name),
