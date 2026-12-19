@@ -386,12 +386,16 @@ export function withoutForeignLinks(body: unknown, hisMessage = "", hisWords = "
   // what she says about herself and about him, the links that are not ours, and the load excuse on a
   // turn that worked. The function takes text and returns text, so the guards are driven by a test with
   // real sentences rather than proven by a call site existing here.
-  const clean = finalizeReply(message.content, {
+  const guarded = finalizeReply(message.content, {
     hisMessage,
     hisWords,
     readWorked: readCompleted,
     storageHosts: storageHost,
   });
+  // The link guard takes a link out of «(https://...)» and leaves the brackets behind: measured 19 Dec,
+  // the reply the person read began «(). ومعرفتش أأكد رقم النهاردة.» - a place where a number used to
+  // be. The empty-frame cleanup runs before this guard, so it has to run again after it.
+  const clean = stripEmptyParens(guarded);
   if (clean === message.content) return body;
   return {
     ...record,
