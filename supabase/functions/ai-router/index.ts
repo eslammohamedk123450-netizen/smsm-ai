@@ -6187,7 +6187,7 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
         // The reviewer judges whether the answer is faithful to the evidence, so it must be told when
         // it is not seeing all of it: a silent cut here is a judge reading half the record.
         const reviewMessages: ChatMessage[] = [
-          { role: "system", content: "You are an independent quality reviewer. Return only JSON: {\"verdict\":\"approved\"|\"retry\"|\"rejected\",\"feedback\":\"short reason\"}. Approve only when the answer addresses the original request, does not invent facts, and respects tool evidence. Request retry when a bounded revision can fix a material omission or a wrong figure that the evidence already contains. Reject only what a rewrite cannot fix: unsafe output, or an answer that needs something the turn does not have. Reject any answer that prints an email address, a key, a token or anything that reads as a stored value, even when the evidence block contains it: being faithful to the evidence is not permission to print an identifier. Reject, do not retry, any sentence that says an action happened - a search, a read, a send, an open - when the tool evidence holds no such tool: measured 18 Dec, a draft said «البحث اللي عملته رجع من غير أي نتيجة» on a turn where no search ran, and an approval covered it. A search that ran and came back empty, said plainly, is not a claim and is approved. When the answer lacks live data and a search tool is on the surface, retry with feedback that tells the writer to call the search and answer from it; never ask the reviewer to accept a gap that a tool could fill, never ask the person for a link, a date or any input in the feedback, and never ask the answer to acknowledge its limits instead of searching. Measured 19 Dec: the feedback said «it should acknowledge lack of real-time data and provide a helpful response without requesting external input», the only writer left complied, and the person got «مش معايا الرقم ده» on a turn where a search would have answered." },
+          { role: "system", content: "You are an independent quality reviewer. Return only JSON: {\"verdict\":\"approved\"|\"retry\"|\"rejected\",\"feedback\":\"short reason\"}. Approve only when the answer addresses the original request, does not invent facts, and respects tool evidence. Request retry when a bounded revision can fix a material omission or a wrong figure that the evidence already contains. Reject only what a rewrite cannot fix: unsafe output, or an answer that needs something the turn does not have. Reject any answer that prints an email address, a key, a token or anything that reads as a stored value, even when the evidence block contains it: being faithful to the evidence is not permission to print an identifier. Reject, do not retry, any sentence that says an action happened - a search, a read, a send, an open - when the tool evidence holds no such tool: measured 18 Dec, a draft said «البحث اللي عملته رجع من غير أي نتيجة» on a turn where no search ran, and an approval covered it. A search that ran and came back empty, said plainly, is not a claim and is approved. When the answer lacks live data and a search tool is on the surface, retry with feedback that tells the writer to call the search and answer from it; never ask the reviewer to accept a gap that a tool could fill, never ask the person for a link, a date or any input in the feedback, and never ask the answer to acknowledge its limits instead of searching. Measured 19 Dec: the feedback said «it should acknowledge lack of real-time data and provide a helpful response without requesting external input», the only writer left complied, and the person got «مش معايا الرقم ده» on a turn where a search would have answered. When you name a figure the answer should carry, it must be the figure the evidence attributes to the thing the question asks about: a number from a listing, from a different product, or from a different market is not that figure and may not be asked for. Measured 19 Dec, T5: the evidence held 2,082,176 EGP from an open-market listing and 65,500 from a Vietnamese site, and the feedback asked for 2,082,176 as the price of an iPhone 17 Pro." },
           { role: "system", content: buildAgentRoleGuidance(selectAgentProfile(agentProfiles, "reviewer")) },
           { role: "user", content: `Original request:\n${latestUserMessage}\n\nDraft answer:\n${content}\n\nTool evidence:\n${boundedReviewerEvidence(agentEvidence).text}${reviewFeedback ? `\n\nPrevious review feedback:\n${reviewFeedback}` : ""}` },
         ];
@@ -6577,6 +6577,19 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
             `sentences=${quoted.length} feedback=${refused.slice(0, 160)}`,
           );
           content = repairedByReview;
+          reviewVerdict = "approved";
+        } else if (figureRows().length > 0 && figureGuard(content, figureRows()).refused !== true) {
+          // The draft's figures are in the rows this turn fetched, so a retry that can quote no
+          // sentence to remove is not grounds to withhold a backed answer. Measured 19 Dec, T5 on
+          // v594: the search ran, the draft carried a price with its source and its date, and
+          // reviewer_retry_withheld served «مش معايا الرقم ده». This is the condition figureGuard
+          // already applies on the other path, applied here rather than invented again.
+          await recordAnswerGate(
+            "reviewer_retry_served_backed",
+            content,
+            content,
+            `quoted=${quoted.length} feedback=${refused.slice(0, 160)}`,
+          );
           reviewVerdict = "approved";
         } else {
           const withheld = withheldText(content);
