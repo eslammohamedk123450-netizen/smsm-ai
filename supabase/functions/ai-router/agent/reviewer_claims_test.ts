@@ -96,3 +96,17 @@ Deno.test("the wiring: a claim costs its sentence, an unquoted rejection degrade
   assert(source.includes("withheldText(content)"), "the withheld reply is not chosen for the draft it replaces");
   assert(!source.includes("content = REVIEW_WITHHELD_TEXT"), "the one prepared withheld line is back on the claim path");
 });
+
+Deno.test("«البحث رجع مفيش نتيجة» is a search claim, not a fact about a search", () => {
+  // Measured 19 Dec on the dollar turn (v588, 12:45): the planner answered twice with no tool call, the
+  // second answer said «البحث رجع مفيش أي نتيجة», and unsupportedActionClaims returned [] - the family
+  // knew «بحثت» and «البحث اللي عملته» but not this shape. The claim retry, the one path that would have
+  // made the search and served the rate, never fired; the reviewer withheld the turn instead.
+  const said = "مش قادر أجاوب دلوقتي: البحث رجع مفيش أي نتيجة مفيهاش سعر قابل للاستخدام، فمفيش رقم أقدر أقوله على أساسه سعر النهاردة.";
+  const claims = unsupportedActionClaims(said, []);
+  assertEquals(claims.length, 1, `the shape is still invisible: ${JSON.stringify(claims)}`);
+
+  // With a search that ran, the same sentence is backed and must not be touched.
+  const backed = unsupportedActionClaims(said, [{ tool: "web.search", result: "{}" } as never]);
+  assertEquals(backed.length, 0, "a search that ran still reads as an unbacked claim");
+});

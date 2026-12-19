@@ -34,6 +34,12 @@ const CLAIM_FAMILIES: ReadonlyArray<{ readonly kind: string; readonly test: (sen
     test: (sentence) => claimsSearchRan(sentence)
       || /(?:^|\s)(?:ال)?بحث\s+اللي\s+(?:عملته|عملتها|شغلته|جريته|دورته)/iu.test(sentence)
       || /(?:^|\s)(?:ال)?نتايج\s+اللي\s+(?:رجعت|وصلت|طلعت|جت)/iu.test(sentence)
+      // «البحث رجع مفيش نتيجة» is the shape a model reaches for when it wants to sound like it looked.
+      // Measured 19 Dec on the dollar turn (v588, 12:45): the planner answered twice with no tool call,
+      // the second answer said «البحث رجع مفيش أي نتيجة», this function returned [] because the family
+      // knew «بحثت» and «البحث اللي عملته» but not «البحث رجع», so the claim retry - the one path that
+      // would have made the search and served the rate - never fired, and the reviewer withheld the turn.
+      || /(?:^|\s)(?:ال)?بحث\s+(?:رجع|طلع|وصل|نزل|مالقاش|ملقاش|مرجعش|مجابش|جاب)/iu.test(sentence)
       || /(?:^|\s)(?:ال)?مصادر\s+اللي\s+(?:جبتها|رجعتها|طلعتها)/iu.test(sentence),
     tools: ["web.search"],
   },
