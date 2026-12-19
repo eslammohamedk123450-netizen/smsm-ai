@@ -6050,7 +6050,7 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
     // The search the claim retry made, reachable from the review stage that runs after it: the
     // reviewer's request for a search has to make the same call, not a second copy of it.
     let searchAvailable = false;
-    let settleSearch: ((query: string) => Promise<{ ok: boolean; text: string; rows: Array<{ title?: unknown; url?: unknown; content?: unknown; published_date?: unknown }> }>) | null = null;
+    let settleSearch: ((query: string) => Promise<{ ok: boolean; text: string; rows: Array<{ title?: unknown; url?: unknown; content?: unknown; published_date?: unknown }>; newestDate: string }>) | null = null;
     // A reviewer that was asked and answered nothing usable leaves the draft unreviewed. That is
     // allowed, and the answer says so: a turn that implies it was checked when it was not is the one
     // lie this loop must never tell.
@@ -6271,8 +6271,36 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
                 );
                 rows = (Array.isArray(result.results) ? result.results : []) as typeof rows;
               } catch (_error) {
-                return { ok: false, text: "", rows };
+                return { ok: false, text: "", rows, newestDate: "" };
               }
+              // Which sources a price question may stand on. Measured 19 Dec, T5: an Egyptian iPhone
+              // price was answered by an opensooq listing, an instagram page and two Vietnamese sites,
+              // and the reviewer then asked for 2,082,176 EGP from the listing as the phone's price.
+              // The policy ranks and drops rows; the query is not its business.
+              const askedSubject: Subject = /(بكام|بكم|\bكام\b|سعر|أسعار|اسعار|price|rate|cost)/iu.test(latestUserMessage)
+                ? "price"
+                : /(أخبار|اخبار|news|آخر الأخبار)/iu.test(latestUserMessage) ? "news" : "local";
+              const policy = applySourcePolicy(
+                rows.map((row) => {
+                  const entry = row as { url?: unknown; title?: unknown; content?: unknown; snippet?: unknown; published_date?: unknown };
+                  return {
+                    url: String(entry.url ?? ""),
+                    title: entry.title ? String(entry.title) : null,
+                    published: entry.published_date ? String(entry.published_date) : null,
+                    text: String(entry.content ?? entry.snippet ?? ""),
+                  };
+                }),
+                { subject: askedSubject },
+              );
+              const keptUrls = new Set(policy.kept.map((verdict) => verdict.row.url));
+              const newestKeptDate = policy.kept.map((verdict) => String(verdict.row.pageDate ?? verdict.row.published ?? "").trim()).filter((value) => value.length > 0).sort().at(-1) ?? "";
+              rows = rows.filter((row) => keptUrls.has(String((row as { url?: unknown }).url ?? "")));
+              await recordAnswerGate(
+                "search_source_policy",
+                "",
+                "",
+                `subject=${askedSubject} kept=${policy.kept.length} dropped=${policy.dropped.length} page_date=${policy.kept.filter((v) => v.dateSource === "page").length} index_date=${policy.kept.filter((v) => v.dateSource === "index").length} why=${policy.dropped.map((v) => v.why).join("; ").slice(0, 300)}`,
+              );
               const text = rows
                 .slice(0, 5)
                 .map((row) => {
@@ -6298,7 +6326,7 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
               } catch (_logError) {
                 console.warn("web.search execution row was not written");
               }
-              return { ok: text.length > 0, text, rows };
+              return { ok: text.length > 0, text, rows, newestDate: newestKeptDate };
             };
             searchAvailable = searchOnSurface;
             settleSearch = settleSearchOnce;
@@ -6347,7 +6375,7 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
                         composed,
                         `kind=search rows=${searchedRows.length} query=${searchQuery.slice(0, 80)}`,
                       );
-                      content = composed;
+                      content = /\d/u.test(composed) ? `${composed.trimEnd()}\n\n${figureDateSentence(settled.newestDate ?? "")}` : composed;
                     }
                   }
                   unsupported = unsupportedActionClaims(content, agentEvidence);
@@ -6556,7 +6584,7 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
                 composed,
                 `rows=${settled.rows.length} query=${askedQuery.slice(0, 80)}`,
               );
-              content = composed;
+              content = /\d/u.test(composed) ? `${composed.trimEnd()}\n\n${figureDateSentence(settled.newestDate ?? "")}` : composed;
               reviewVerdict = "approved";
             }
           }
@@ -8511,6 +8539,7 @@ import { connectorWritePlan } from "../_shared/connector_write_approval.ts";
 import { readTavilyApiKey, runWebSearchOn, SEARCH_TIME_RANGES, windowDaysForRange } from "../_shared/tavily.ts";
 import { isolateDistributor } from "../_shared/request_distributor.ts";
 import { isConcreteSearchQuery, normalizeSearchQuery } from "../_shared/search_intent.ts";
+import { applySourcePolicy, figureDateSentence, type Subject } from "../_shared/source_policy.ts";
 import { TURN_WALL_CLOCK_MS } from "./agent/turn_budget.ts";
 import { appAskIn, connectionBlock, connectionCapabilities, connectionSnapshotFor, lastConnectionState, servicesNamedIn } from "./connection_context.ts";
 import { connectorReadLanded, sameServiceReadTool } from "./read_landed.ts";

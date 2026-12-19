@@ -92,7 +92,22 @@ export function stripForeignLinks(
 ): string {
   if (!hasForeignLink(text, extraHosts)) return text;
   const kept: string[] = [];
+  // The sources block is ours: we composed it, and every link in it points at a page the turn opened.
+  // Measured 19 Dec: 15 replies across six builds from v572 to v596 carried a sources list, and not one
+  // carried a link - this function took them all, because a source host is never a storage host, so
+  // every source was "foreign" by definition. A sources list without links is not a sources list.
+  let inSourcesBlock = false;
   for (const line of text.split("\n")) {
+    if (/^\s*المصادر\s*:/u.test(line)) {
+      inSourcesBlock = true;
+      kept.push(line);
+      continue;
+    }
+    if (inSourcesBlock) {
+      if (line.trim() === "") inSourcesBlock = false;
+      kept.push(line);
+      continue;
+    }
     const urls = line.match(URL_PATTERN) ?? [];
     if (urls.length === 0) {
       kept.push(line);
