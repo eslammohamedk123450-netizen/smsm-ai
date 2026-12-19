@@ -1,6 +1,6 @@
 # Failure matrix — one chat turn, from send to answer
 
-**Rows: 60. Proven by removal: 50. Test named, not yet proven by removal: 0. No test at all: 10.**
+**Rows: 61. Proven by removal: 50. Test named, not yet proven by removal: 1. No test at all: 10.**
 
 Checked against `release/v1` at `8e640218` on 13 Dec 2026, 17:45 EET.
 
@@ -156,6 +156,7 @@ a code added to `turn_failure.ts` cannot appear in the product without a row her
 | `turn_deadline` | row 58 |
 | `invalid_decision` | row 55 |
 | `daily_quota_unavailable` | row 56 |
+| 61 | Answer gate | The reviewer approved the draft and the claim guard emptied it: the row says the claim took the whole reply, not that a model refused it | claim_stripped_unrepaired | الرد ده كان فيه كلام عن حاجة عملتها ومفيش حاجة تثبته، ولما شلته مبقاش فاضل رد أبعته. | ai-router/agent/claim_stripped_code_test.ts::a reply the claim guard emptied is filed under its own code, not the reviewer's | TEST |
 
 ## The five lines that had no test, and what now holds them
 
