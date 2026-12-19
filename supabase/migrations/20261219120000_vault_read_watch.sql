@@ -66,8 +66,16 @@ comment on table public.vault_read_alerts is
 
 create index if not exists vault_read_alerts_recent on public.vault_read_alerts (detected_at desc);
 
-revoke all on table public.vault_read_state from public, anon, authenticated;
-revoke all on table public.vault_read_alerts from public, anon, authenticated;
+-- service_role is named here because it is not revoked by the line above it, and that is measured
+-- rather than assumed: on 19 Dec this migration ran, and service_role still held all seven privileges
+-- on both tables afterwards. The cause is in pg_default_acl for schema public -
+-- `{postgres=arwdDxtm/postgres,service_role=arwdDxtm/postgres}` - so every table created in public
+-- inherits full service_role rights from its grantor, postgres. Revoking them works because postgres
+-- is the grantor (unlike vault.decrypted_secrets, whose grant is held from supabase_admin and cannot
+-- be revoked here). Revoking only public, anon and authenticated leaves the two tables readable by
+-- the key that sits on the production path, which is the exact exposure this watch exists to notice.
+revoke all on table public.vault_read_state from public, anon, authenticated, service_role;
+revoke all on table public.vault_read_alerts from public, anon, authenticated, service_role;
 
 /**
  * The rule, alone and testable: given what a statement did since the last run, which alert - if any.

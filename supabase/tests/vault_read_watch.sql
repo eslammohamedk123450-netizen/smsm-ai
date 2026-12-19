@@ -15,6 +15,7 @@ begin;
 do $test$
 declare
   v text;
+  r record;
 begin
   if to_regclass('public.vault_read_state') is null then
     raise exception 'vault_read_state is missing: the watch migration is not applied';
@@ -69,6 +70,21 @@ begin
   -- No activity, no alert.
   v := public.suly_vault_read_rule('postgres', 0, 0, 'select name from vault.secrets order by name');
   if v is not null then raise exception 'a zero-delta statement alerted as %', v; end if;
+
+  -- The grants, asked of the database and not of the migration file. Measured 19 Dec: the file's
+  -- revoke named public, anon and authenticated only, service_role kept all seven privileges on both
+  -- tables because pg_default_acl for schema public grants them to every new table, and the file said
+  -- the tables were closed. A test that reads the file cannot catch that; this one reads the catalog.
+  for r in select unnest(array['anon', 'authenticated', 'service_role']) as role_name loop
+    if exists (
+      select 1 from information_schema.role_table_grants g
+       where g.table_schema = 'public'
+         and g.table_name in ('vault_read_state', 'vault_read_alerts')
+         and g.grantee = r.role_name
+    ) then
+      raise exception 'the vault watch tables are still granted to %', r.role_name;
+    end if;
+  end loop;
 
   raise notice 'vault watch rule: all cases pass';
 end;
