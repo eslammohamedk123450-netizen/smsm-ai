@@ -6158,6 +6158,70 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
             // sender to prove a sentence sent it.
             let unsupported = unsupportedActionClaims(content, agentEvidence);
             const retryClaim = claimRetryUsed === 0 && unsupported.length > 0 ? retryableClaim(content, agentEvidence) : null;
+            // A claim about a search is settled the same way a claim about a page is: by making the
+            // call the draft said it made. Measured 19 Dec on v580: the same question, the same prompt,
+            // the same model, two minutes apart - one turn answered «مش هأقولك حاجة مش متأكد منها» with
+            // web.search on the surface and never called, the next searched and answered with a rate
+            // and its source. The planner is probabilistic, so the guard is not a safety net here, it
+            // is what serves. This is still one writer: the call adds evidence, the claim stops being
+            // unbacked, and the figures the result does not carry are the only thing removed.
+            const searchOnSurface = policyTools.some((tool) => tool.name === "web.search" && tool.available !== false);
+            if (retryClaim && retryClaim.kind === "search" && searchOnSurface) {
+              const searchQuery = stripVoiceMarker(latestUserMessage).replace(/\s+/gu, " ").trim().slice(0, 200);
+              if (!isConcreteSearchQuery(searchQuery)) {
+                await recordAnswerGate("claim_retry_failed", content, content, "kind=search reason=query_not_concrete");
+              } else {
+                claimRetryUsed += 1;
+                let searched = { ok: false, text: "" };
+                try {
+                  const chain = await serviceKeyChain(supabase, user.id, SERVICE_SLOTS.search);
+                  const picked = await isolateDistributor.pick(chain);
+                  const retryKey = picked?.key ?? await readTavilyApiKey(supabase);
+                  const result = await runWebSearchOn(
+                    picked?.service ?? "tavily",
+                    retryKey,
+                    searchQuery,
+                    null,
+                    { news: false, domains: null, windowDays: null },
+                    fetch,
+                  );
+                  const rows = Array.isArray(result.results) ? result.results : [];
+                  const text = rows
+                    .slice(0, 5)
+                    .map((row) => {
+                      const entry = row as { title?: unknown; url?: unknown; content?: unknown; snippet?: unknown };
+                      return `${String(entry.title ?? "")} ${String(entry.url ?? "")} ${String(entry.content ?? entry.snippet ?? "")}`;
+                    })
+                    .join("\n")
+                    .trim();
+                  searched = { ok: text.length > 0, text };
+                } catch (_error) {
+                  searched = { ok: false, text: "" };
+                }
+                await recordAnswerGate(
+                  searched.ok ? "claim_retried" : "claim_retry_failed",
+                  content,
+                  content,
+                  `kind=search query=${searchQuery.slice(0, 120)} ok=${searched.ok ? "yes" : "no"}`,
+                );
+                if (searched.ok) {
+                  agentEvidence.push({ tool: "web.search", result: searched.text.slice(0, 8000) });
+                  const ungroundedFigures = ungroundedFigureSentences(content, searched.text);
+                  if (ungroundedFigures.length > 0) {
+                    const repairedFigures = stripClaimSentences(content, ungroundedFigures);
+                    const servedFigures = repairedFigures.trim() ? repairedFigures : withheldText(content);
+                    await recordAnswerGate(
+                      "claim_figure_stripped",
+                      content,
+                      servedFigures,
+                      `figures=${ungroundedFigures.length} source=search emptied=${repairedFigures.trim() ? "no" : "yes"}`,
+                    );
+                    content = servedFigures;
+                  }
+                  unsupported = unsupportedActionClaims(content, agentEvidence);
+                }
+              }
+            }
             if (retryClaim && retryClaim.kind === "read") {
               const claimUrl = wantsLinkRead(latestUserMessage) ?? lastUrlInContext(preRouteContext);
               if (claimUrl) {
