@@ -1,5 +1,5 @@
 import { ambiguousValueQuestion, fillEmptyQueryFromMessage, prefillRequiredFromMessage } from "./argument_prefill.ts";
-import { canStartStep, PLANNER_TYPICAL_MS } from "./turn_budget.ts";
+import { canStartStep, typicalMsForStep } from "./turn_budget.ts";
 export type AgentMessage = { role: string; content: string };
 
 export type AgentDecision =
@@ -437,7 +437,11 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
     // The deadline is checked before the step spends anything, so a step never starts with no time
     // left to finish. `turn_deadline` is its own reason: "max_steps" would say the model used up its
     // steps, which is a different fact and a different fix.
-    if (deadline > 0 && !canStartStep({ remainingMs: deadline - Date.now(), typicalMs: PLANNER_TYPICAL_MS, budgetMs: options.wallClockMs ?? 0 })) {
+    // The typical time is the step's own kind, not the planner's for every step: measured 19 Dec, a turn
+    // whose planner call took 11.9s had 20 seconds left and the next step was refused because the rule
+    // asked it for 28.8 - eight turns that day ended in turn_deadline at the act step with the answer
+    // already reachable. The first call plans; every later one acts on what the earlier ones produced.
+    if (deadline > 0 && !canStartStep({ remainingMs: deadline - Date.now(), typicalMs: typicalMsForStep(index), budgetMs: options.wallClockMs ?? 0 })) {
       return { status: "failed", reason: "turn_deadline", steps };
     }
     let offeredTools = toolsNow();
