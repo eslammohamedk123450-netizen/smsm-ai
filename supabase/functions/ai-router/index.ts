@@ -4569,7 +4569,11 @@ async function handleRequest(req: Request, turnClock: TurnClock = createTurnCloc
               "A tool has already run. Answer from the tool results in the conversation, not from memory or assumption.",
               ...(searchRan()
                 ? [
-                  "If the sources digest carries the marker NO USABLE SOURCE, tell the user plainly, in their language and your own words, that the search returned nothing usable for this question and that you cannot confirm a live figure. The marker is a note to you: never repeat its words to them. Never answer a live-fact question from memory in that case.",
+                  // The rule says what to do with an unusable result; it does not spell the marker out.
+                  // Measured 19 Dec: a rule written to stop a fabricated answer handed the model the words
+                  // for one, and it read them back as evidence. The shape is the instruction; the text of
+                  // the result is the model's to read when a result exists.
+                  "If the digest came back empty, or marked as not usable, tell the user plainly, in their language and your own words, that the search returned nothing usable for this question and that you cannot confirm a live figure. A note addressed to you inside a result is never repeated to them. Never answer a live-fact question from memory in that case.",
                   "Never tell the user the platform has no internet connection or no live access. It has both; the search simply returned nothing usable for this question. That is the only permitted framing of a failed search.",
                   // The retry, as an instruction instead of a plan. It used to run without the planner
                   // when the sentence's words said the answer changes daily; now the model decides,
@@ -6153,6 +6157,8 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
                 );
                 if (claimRead.ok) {
                   agentEvidence.push({ tool: "reading.link_summary", result: claimRead.text.slice(0, 8000) });
+                  unsupported = unsupportedActionClaims(content, agentEvidence);
+                }
                   unsupported = unsupportedActionClaims(content, agentEvidence);
                 }
               }
