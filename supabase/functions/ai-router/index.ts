@@ -87,6 +87,7 @@ import { advanceProviderKey, keyFailureFromError, resolveProviderKeyForModel } f
 import { MAX_KEY_HOPS_PER_ATTEMPT } from "../_shared/provider_key_rotation.ts";
 import { parseAgentDecision, parseAgentProseAnswer, runAgentLoop, type AgentLoopResumeStep, type AgentLoopStep, type AgentTool, type AgentDecision } from "./agent/orchestrator.ts";
 import { guardSearchClaims, replaceDeniedSearchAnswer } from "./agent/search_answer.ts";
+import { agentStepRow } from "./agent/step_row.ts";
 import { claimsSaved, feedbackQuotesDraft, stripClaimSentences, ungroundedFigureSentences, unsupportedActionClaims, verdictWithClaims, retryableClaim, withheldText } from "./agent/reviewer_claims.ts";
 import { hasCapabilityEvidenceConflict, prioritizeModelCandidate, restrictModelsToAssignedRoute, type ModelCapabilityEvidence } from "./agent/model_routing.ts";
 import { isModelEligibleForRequest, modelSupportsRole as supportsModelRole } from "./agent/model_eligibility.ts";
@@ -5610,25 +5611,20 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
         // The step row is the only place a finished turn can be explained after the fact, and a
         // planner that answers instead of calling a tool is only diagnosable if we know which
         // tools it was actually offered.
+        // Built by agentStepRow so the row can be handed a decision and read as an object: the
+        // question "did the tool this request needed arrive with its fields" is answerable from this
+        // row alone, months later, and the wiring test asks the function instead of the source text.
         await persistAgentLoopStep(index, "running", {
-          result: {
+          result: agentStepRow({
             decision,
-            tools_offered: policyTools.filter((tool) => tool.available !== false).map((tool) => tool.name),
-            // The ten that carried an argument schema, in the order the prompt listed them. The
-            // question "did the tool this request needed arrive with its fields" is answerable from
-            // this row alone, months later, without rebuilding the prompt from any other source.
-            matched: plannerSchemaTools,
+            offeredTools: policyTools.filter((tool) => tool.available !== false).map((tool) => tool.name),
             schemaTools: plannerSchemaTools,
             schemaChars: plannerSchemaChars,
             routeSource: plannerRouteSource,
-            // Why the surface was the size it was: model_unmeasured means the tools were offered
-            // and the row is missing, which is the count that finds the gaps.
             gate: gateForStep,
-            // What the routing decided, and which half of it did the deciding: the words (floor), the
-            // model (door), or both. A turn that opens nothing while the person asked for work is the
-            // row this log exists to make findable.
-            route: routeDecisionRecord(routeDecision, { door_calls: doorCalls.length }),
-          },
+            route: routeDecision,
+            doorCalls: doorCalls.length,
+          }),
         });
       },
       confirmedWrite,
