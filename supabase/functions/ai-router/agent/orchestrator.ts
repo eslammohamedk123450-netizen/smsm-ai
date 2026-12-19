@@ -437,7 +437,7 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
     // The deadline is checked before the step spends anything, so a step never starts with no time
     // left to finish. `turn_deadline` is its own reason: "max_steps" would say the model used up its
     // steps, which is a different fact and a different fix.
-    if (deadline > 0 && !canStartStep({ remainingMs: deadline - Date.now(), typicalMs: PLANNER_TYPICAL_MS })) {
+    if (deadline > 0 && !canStartStep({ remainingMs: deadline - Date.now(), typicalMs: PLANNER_TYPICAL_MS, budgetMs: options.wallClockMs ?? 0 })) {
       return { status: "failed", reason: "turn_deadline", steps };
     }
     let offeredTools = toolsNow();

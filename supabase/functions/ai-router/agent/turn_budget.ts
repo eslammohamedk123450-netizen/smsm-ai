@@ -31,9 +31,20 @@ export const TURN_WALL_CLOCK_MS = 45_000;
 export const PLANNER_TYPICAL_MS = 28_800;
 export const TOOL_TYPICAL_MS = 7_400;
 
-/** Whether a step of this kind may start with this much time left. */
-export function canStartStep(input: { remainingMs: number; typicalMs: number }): boolean {
+/**
+ * Whether a step of this kind may start with this much time left.
+ *
+ * `budgetMs` is the turn's whole budget, and it is what keeps the rule from swallowing a short turn: when
+ * one typical call is longer than the entire budget, no step could ever start, so the rule degrades to
+ * the old check - any time left at all - and the race that cuts the call at the deadline still holds.
+ * A short turn cannot be planned around; it can only be cut.
+ */
+export function canStartStep(input: { remainingMs: number; typicalMs: number; budgetMs?: number }): boolean {
   if (!Number.isFinite(input.remainingMs)) return true;
   if (!Number.isFinite(input.typicalMs) || input.typicalMs <= 0) return true;
+  const budget = input.budgetMs;
+  if (typeof budget === "number" && Number.isFinite(budget) && budget > 0 && input.typicalMs >= budget) {
+    return input.remainingMs > 0;
+  }
   return input.remainingMs > input.typicalMs;
 }

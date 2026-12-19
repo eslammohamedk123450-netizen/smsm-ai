@@ -18,6 +18,11 @@ Deno.test("a step with its typical time in hand may start", () => {
   assertEquals(canStartStep({ remainingMs: TOOL_TYPICAL_MS + 1, typicalMs: TOOL_TYPICAL_MS }), true);
 });
 
+Deno.test("a turn whose whole budget is shorter than one call is not swallowed by the rule", () => {
+  assertEquals(canStartStep({ remainingMs: 4_000, typicalMs: PLANNER_TYPICAL_MS, budgetMs: 5_000 }), true);
+  assertEquals(canStartStep({ remainingMs: 0, typicalMs: PLANNER_TYPICAL_MS, budgetMs: 5_000 }), false);
+});
+
 Deno.test("an unknown duration never blocks a step", () => {
   assertEquals(canStartStep({ remainingMs: 500, typicalMs: 0 }), true);
   assertEquals(canStartStep({ remainingMs: Number.POSITIVE_INFINITY, typicalMs: PLANNER_TYPICAL_MS }), true);
