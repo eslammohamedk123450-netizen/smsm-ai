@@ -50,6 +50,36 @@ function subjectTokens(query: string): string[] {
  * True when the query names something to search for: at least one word that is neither a particle
  * nor a generic request word, or a news request (which is a question about the day).
  */
+/**
+ * The query a search should get, taken from the sentence the person typed.
+ *
+ * Measured 19 Dec: «الدولار بكام النهاردة» was sent as written, and the five rows that came back were
+ * all titled «بكام النهاردة؟.. سعر الدولار اليوم ...» from March, April and November - the search
+ * matched the question's own words as if they were the subject. Question words are not search words:
+ * «بكام» asks for a price, «النهاردة» asks for now, «إيه» asks what. Taking them out leaves the
+ * subject, and the two that carry meaning become the words a search index actually holds.
+ *
+ * This changes only the query. Whether the answer is allowed to be old is a different question, and
+ * it is not answered here.
+ */
+export function normalizeSearchQuery(message: string): string {
+  const raw = String(message ?? "").replace(/[؟?]/gu, " ");
+  const asksPrice = /(بكام|بكم|\bكام\b|سعر|أسعار|اسعار)/u.test(raw);
+  const wantsToday = /(النهاردة|اليوم|دلوقتي|دلوقت|حالياً|حاليا|\bnow\b|\btoday\b)/iu.test(raw);
+  const subject = raw
+    .replace(/(بكام|بكم|\bكام\b|سعر|أسعار|اسعار|السعر)/gu, " ")
+    .replace(/(النهاردة|اليوم|دلوقتي|دلوقت|حالياً|حاليا)/gu, " ")
+    .replace(/(إيه|ايه|أيه|عبارة عن|من فضلك|لو سمحت)/gu, " ")
+    .replace(/\b(now|today|please|what|what's|is|the)\b/giu, " ")
+    .replace(/\s+/gu, " ")
+    .trim();
+  const parts = [asksPrice ? "سعر" : "", subject, wantsToday ? "اليوم" : ""].filter((part) => part.length > 0);
+  const built = parts.join(" ").replace(/\s+/gu, " ").trim();
+  // A sentence that was only question words keeps its original words: an empty query searches nothing.
+  if (subject.length === 0) return raw.replace(/\s+/gu, " ").trim().slice(0, 200);
+  return built.slice(0, 200);
+}
+
 export function isConcreteSearchQuery(query: string): boolean {
   const tokens = subjectTokens(query);
   if (tokens.length === 0) return false;

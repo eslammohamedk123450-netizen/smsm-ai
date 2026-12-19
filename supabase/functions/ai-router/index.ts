@@ -6256,6 +6256,7 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
             // would be the one nobody measured.
             const settleSearchOnce = async (query: string) => {
               let rows: Array<{ title?: unknown; url?: unknown; content?: unknown; published_date?: unknown }> = [];
+              const startedAt = Date.now();
               try {
                 const chain = await serviceKeyChain(supabase, user.id, SERVICE_SLOTS.search);
                 const picked = await isolateDistributor.pick(chain);
@@ -6280,12 +6281,29 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
                 })
                 .join("\n")
                 .trim();
+              // The search ran, so the log says a search ran. Measured 19 Dec: the retry searched and
+              // answered from five rows, and tool_execution_logs held reviewer_retry_searched and
+              // reviewer_retry_answered - no row named web.search, so anyone counting tool calls
+              // (the reviewer included) read the turn as one where no search happened.
+              try {
+                await supabase.from("tool_execution_logs").insert({
+                  tool_name: "web.search",
+                  args: JSON.stringify({ query: query.slice(0, 200) }),
+                  result: JSON.stringify({ rows: rows.length, chars: text.length }),
+                  status: text.length > 0 ? "applied" : "empty",
+                  latency_ms: Date.now() - startedAt,
+                  user_id: user.id,
+                  created_at: new Date().toISOString(),
+                });
+              } catch (_logError) {
+                console.warn("web.search execution row was not written");
+              }
               return { ok: text.length > 0, text, rows };
             };
             searchAvailable = searchOnSurface;
             settleSearch = settleSearchOnce;
             if (retryClaim && retryClaim.kind === "search" && searchOnSurface) {
-              const searchQuery = stripVoiceMarker(latestUserMessage).replace(/\s+/gu, " ").trim().slice(0, 200);
+              const searchQuery = normalizeSearchQuery(stripVoiceMarker(latestUserMessage));
               if (!isConcreteSearchQuery(searchQuery)) {
                 await recordAnswerGate("claim_retry_failed", content, content, "kind=search reason=query_not_concrete");
               } else {
@@ -6519,7 +6537,7 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
       // from the rows it got - the same writer the claim retry uses, not a second one.
       if (reviewVerdict === "retry" && reviewFeedback.trim() && searchAvailable && settleSearch &&
         asksForASearch(reviewFeedback) && !agentEvidence.some((entry) => entry.tool === "web.search")) {
-        const askedQuery = stripVoiceMarker(latestUserMessage).replace(/\s+/gu, " ").trim().slice(0, 200);
+        const askedQuery = normalizeSearchQuery(stripVoiceMarker(latestUserMessage));
         if (isConcreteSearchQuery(askedQuery)) {
           const settled = await settleSearch(askedQuery);
           await recordAnswerGate(
@@ -8479,7 +8497,7 @@ import { type ApprovedWrite, writeApprovalReply, writeApprovalVerdict } from "./
 import { connectorWritePlan } from "../_shared/connector_write_approval.ts";
 import { readTavilyApiKey, runWebSearchOn, SEARCH_TIME_RANGES, windowDaysForRange } from "../_shared/tavily.ts";
 import { isolateDistributor } from "../_shared/request_distributor.ts";
-import { isConcreteSearchQuery } from "../_shared/search_intent.ts";
+import { isConcreteSearchQuery, normalizeSearchQuery } from "../_shared/search_intent.ts";
 import { TURN_WALL_CLOCK_MS } from "./agent/turn_budget.ts";
 import { appAskIn, connectionBlock, connectionCapabilities, connectionSnapshotFor, lastConnectionState, servicesNamedIn } from "./connection_context.ts";
 import { connectorReadLanded, sameServiceReadTool } from "./read_landed.ts";
