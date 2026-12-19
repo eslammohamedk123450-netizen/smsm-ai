@@ -61,6 +61,8 @@ export interface ReplyContext {
    * answer that did not equal the JSON answer. The gate shares one set across every sentence.
    */
   appliedGuards?: Set<ReplyGuard>;
+  /** Set once the stream has entered a sources block: those links are ours, and are not foreign. */
+  inSourcesBlock?: boolean;
 }
 
 /**
@@ -108,7 +110,11 @@ export function finalizeReply(text: string, ctx: ReplyContext = {}): string {
   out = step("greeting", out, (t) => keepGreetingWarm(t, hisMessage, undefined, ctx.seed ?? seedOf(text)));
   out = step("attribution", out, (t) => stripUnsupportedAttribution(t, hisWords));
   out = step("identity", out, (t) => stripUnsolicitedIdentity(t, hisMessage));
-  out = step("links", out, (t) => stripForeignLinks(t, ctx.storageHosts ?? []));
+  // A streamed answer is finalised one sentence at a time, so a source line arrives with no
+  // «المصادر:» header in front of it: measured 19 Dec, the whole-text guard keeps the block and the
+  // sentence gate still stripped every link in it, which is why v598's fix changed nothing live. Inside
+  // the block the links are ours; before it they are still taken.
+  if (!ctx.inSourcesBlock) out = step("links", out, (t) => stripForeignLinks(t, ctx.storageHosts ?? []));
   out = step("loadExcuse", out, (t) => guardLoadExcuse(t));
   return out;
 }
@@ -144,7 +150,8 @@ export function createSentenceGate(ctx: ReplyContext = {}, options: { maxHold?: 
   let pendingGap = "";
   const applied: Set<ReplyGuard> = ctx.appliedGuards ?? new Set<ReplyGuard>();
   const shared: ReplyContext = { ...ctx, appliedGuards: applied };
-  const finalise = (text: string) => (text ? finalizeReply(text, shared) : "");
+  let inSourcesBlock = false;
+  const finalise = (text: string) => (text ? finalizeReply(text, { ...shared, inSourcesBlock }) : "");
   // A greeting turn is held whole. The greeting guard answers a greeting by replacing the answer with
   // one warm line - a decision about the answer, not about a sentence - so a gate that released the
   // first sentence and then replaced the second would send two greetings, and a different answer from
@@ -165,6 +172,8 @@ export function createSentenceGate(ctx: ReplyContext = {}, options: { maxHold?: 
         pendingGap = "";
       }
       buffer += text;
+      // The block header may arrive in the same chunk as the first source line or in the one before it.
+      if (!inSourcesBlock && buffer.includes("المصادر:")) inSourcesBlock = true;
       if (holdWhole) return { emitText: "" };
       let boundary = -1;
       for (const mark of SENTENCE_END) boundary = Math.max(boundary, buffer.lastIndexOf(mark));

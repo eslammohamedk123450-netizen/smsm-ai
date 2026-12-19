@@ -47,3 +47,18 @@ Deno.test("the sources block survives the exit guard that removes foreign links"
   assertEquals(served.includes("https://fawsil.com/2026/12/x.html"), true, "the sources block lost its link again");
   assertEquals(served.includes("()"), false, "the guard left empty parentheses where a link was");
 });
+
+Deno.test("a streamed answer keeps the sources block, sentence by sentence", async () => {
+  // Measured 19 Dec: the JSON exit kept the block and the live reply still lost every link, because the
+  // sentence gate finalises one sentence at a time and a source line arrives with no header in front of
+  // it. This is the shape that failed: body first, then the block, one release at a time.
+  const { createSentenceGate } = await import("./reply_finalize.ts");
+  const gate = createSentenceGate({ storageHosts: ["razvryvazmqvvqkzetuo.supabase.co"] });
+  const body = "السعر 86,420 جنيه. شوف https://example.com/random لو تحب.\n";
+  const block = sourcesBlock([{ title: "فوسيل", url: "https://fawsil.com/2026/12/x.html", index: 1 }]) + "\n";
+  let served = gate.push(body).emitText;
+  served += gate.push(block).emitText;
+  served += gate.finish().emitText;
+  assertEquals(served.includes("https://example.com"), false, "a link the model wrote survived the stream");
+  assertEquals(served.includes("https://fawsil.com/2026/12/x.html"), true, `the streamed sources block lost its link: ${served}`);
+});
