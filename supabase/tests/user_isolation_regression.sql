@@ -110,12 +110,14 @@ begin
         join information_schema.columns col on col.table_schema = 'public' and col.table_name = c.relname and col.column_name = 'workspace_id'
         where n.nspname = 'public' and c.relkind = 'r' and has_table_privilege('authenticated', c.oid, 'select')
     )
-    -- Usage tables are admin-gated, not owner-owned, and are asserted on their own below. The only
-    -- policy on ai_model_attempt_logs is "Admins read model attempt logs", and suly_ai_request_events
-    -- has RLS on with no policy at all - so "a non-admin owner sees their own rows" is the wrong
-    -- question to ask of them, and asking it made a real product property look like a broken policy.
+    -- ai_model_attempt_logs is admin-gated, not owner-owned, and is asserted on its own below: its
+    -- only policy is "Admins read model attempt logs", so "a non-admin owner sees their own rows" is
+    -- the wrong question to ask of it, and asking it made a real product property look like a broken
+    -- policy. suly_ai_request_events used to be in this list for the same reason - it had RLS on and
+    -- no policy at all - until 19 Dec 2026, when it got an owner-select policy and became a table a
+    -- signed-in user really can read.
     select distinct relname, col from cols
-     where relname not in ('ai_model_attempt_logs', 'suly_ai_request_events')
+     where relname not in ('ai_model_attempt_logs')
      order by relname, col
   loop
     -- How many rows of this shape does the owner actually have? Counted as the table owner, so
@@ -365,14 +367,36 @@ begin
   execute 'set local role authenticated';
   perform set_config('request.jwt.claims', json_build_object('sub', v_stranger, 'role', 'authenticated')::text, true);
   execute 'select count(*) from public.ai_model_attempt_logs where user_id = $1' into v_foreign using v_admin;
-  execute 'select count(*) from public.suly_ai_request_events where user_id = $1' into v_own using v_admin;
   execute 'reset role';
   if v_foreign > 0 then
     raise exception 'ai_model_attempt_logs: a non-admin read % of the admin''s rows', v_foreign;
   end if;
-  if v_own > 0 then
-    raise exception 'suly_ai_request_events: a non-admin read % of the admin''s rows', v_own;
+  -- suly_ai_request_events is not readable by a signed-in user at all: the grant was revoked on
+  -- 19 Dec 2026 (migration 20261219130000). The old assertion here counted rows and expected zero,
+  -- which passed for the wrong reason - it tested the absent policy, not the grant that had no
+  -- business existing. Now the privilege itself is checked, from the catalogue.
+  if has_table_privilege('authenticated', 'public.suly_ai_request_events', 'insert,update,delete') then
+    raise exception 'suly_ai_request_events: authenticated still holds a write privilege';
   end if;
+
+  -- suly_ai_request_events is read the way the screen reads it: an unfiltered select as the owner.
+  -- Every row it returns has to be theirs. A count comparison catches a policy that leaks one row
+  -- of somebody else's, which "the owner sees something" does not.
+  begin
+    execute 'set local role authenticated';
+    perform set_config('request.jwt.claims', json_build_object('sub', v_owner, 'role', 'authenticated')::text, true);
+    execute 'select count(*) from public.suly_ai_request_events where user_id is distinct from $1' into v_foreign using v_owner;
+    execute 'select count(*) from public.suly_ai_request_events where user_id = $1' into v_own using v_owner;
+    execute 'reset role';
+    if v_foreign > 0 then
+      raise exception 'suly_ai_request_events: an unfiltered owner read returned % rows that are not theirs', v_foreign;
+    end if;
+    if v_own = 0 then
+      raise exception 'suly_ai_request_events: the owner cannot see their own rows (0 of them)';
+    end if;
+  exception when insufficient_privilege then
+    raise exception 'suly_ai_request_events: a signed-in user is denied the request log entirely';
+  end;
 end;
 $usage_tables$;
 

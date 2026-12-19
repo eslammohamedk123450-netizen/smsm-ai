@@ -1,0 +1,1 @@
+drop policy if exists suly_ai_request_events_owner_select on public.suly_ai_request_events;
