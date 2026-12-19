@@ -45,12 +45,29 @@ const CLAIM_FAMILIES: ReadonlyArray<{ readonly kind: string; readonly test: (sen
     tools: ["reading.", "device.", "document.", "files.", "gmail.", "drive."],
   },
   {
+    // A sentence that says the turn saved something to memory. Measured 19 Dec, T2: the reply said
+    // «تمام، سجّلت ده: أختك منة، ساكنة في إسكندرية» and agent_memories held zero rows for that account.
+    // A claim that a write happened is the one claim a person cannot check without asking again, and
+    // finding it forgotten is how they learn the reply lied. The tool family is the memory tools: a
+    // save that ran is in the evidence, and a save that did not run cannot be dressed as one.
+    kind: "saved",
+    test: (sentence) => /(?:سجّلت|سجلت|حفظت|خزّنت|خزنت|دوّنت|دونت)\s+(?:ده|دي|كده|كدا|المعلومة|الحاجة|الاسم|الرقم|إن|ان|انك|أنك|انه|أنه)/u.test(sentence)
+      || /\bI(?:'ve| have)?\s+(?:saved|stored|noted)\b/iu.test(sentence),
+    tools: ["memory."],
+  },
+  {
     kind: "sent",
     test: (sentence) => /(?:بعتت|أرسلت|ارسلت)\s+(?:الإيميل|الايميل|الرسالة|الميل)/u.test(sentence)
       || /\bI\s+(?:sent|emailed)\b/iu.test(sentence),
     tools: ["gmail.", "slack.", "telegram."],
   },
 ];
+
+/** True when this sentence claims something was saved to memory. Used to say the truth in its place. */
+export function claimsSaved(sentence: string): boolean {
+  const family = CLAIM_FAMILIES.find((entry) => entry.kind === "saved");
+  return family ? family.test(String(sentence ?? "")) : false;
+}
 
 /** A sentence is a claim only when it does not also say the act came back empty. */
 const DENIAL = /(?:مفيش|مش لاقي|ملقيتش|مافيش|من غير أي نتيجة|رجعت فاضية|فشل|مقدرتش|ما بحثتش|لم أجد)/u;

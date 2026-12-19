@@ -87,7 +87,7 @@ import { advanceProviderKey, keyFailureFromError, resolveProviderKeyForModel } f
 import { MAX_KEY_HOPS_PER_ATTEMPT } from "../_shared/provider_key_rotation.ts";
 import { parseAgentDecision, parseAgentProseAnswer, runAgentLoop, type AgentLoopResumeStep, type AgentLoopStep, type AgentTool, type AgentDecision } from "./agent/orchestrator.ts";
 import { guardSearchClaims, replaceDeniedSearchAnswer } from "./agent/search_answer.ts";
-import { feedbackQuotesDraft, stripClaimSentences, ungroundedFigureSentences, unsupportedActionClaims, verdictWithClaims, retryableClaim, withheldText } from "./agent/reviewer_claims.ts";
+import { claimsSaved, feedbackQuotesDraft, stripClaimSentences, ungroundedFigureSentences, unsupportedActionClaims, verdictWithClaims, retryableClaim, withheldText } from "./agent/reviewer_claims.ts";
 import { hasCapabilityEvidenceConflict, prioritizeModelCandidate, restrictModelsToAssignedRoute, type ModelCapabilityEvidence } from "./agent/model_routing.ts";
 import { isModelEligibleForRequest, modelSupportsRole as supportsModelRole } from "./agent/model_eligibility.ts";
 import { isKeyLevelFailure, recordKeyFailure, recordKeyTrouble, resolveModelKey, spreadToNextKey } from "./agent/provider_keys.ts";
@@ -6324,12 +6324,21 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
             reviewVerdict = verdictWithClaims(parsed.verdict, unsupported);
             if (unsupported.length > 0) {
               const repaired = stripClaimSentences(content, unsupported);
-              const served = repaired.trim() ? repaired : withheldText(content);
+              // A claim that something was saved is the one claim the person cannot check without
+              // asking again, and finding it forgotten is how they learn the reply lied. Deleting the
+              // sentence leaves a reply that says nothing about the thing they just told her, so the
+              // truth takes its place: measured 19 Dec, T2, where the reply said «سجّلت ده» with zero
+              // rows in agent_memories for that account.
+              const claimedSaved = unsupported.some((sentence) => claimsSaved(sentence));
+              const withHonestSave = claimedSaved && repaired.trim()
+                ? `${repaired.trimEnd()}\n\nمش قادرة أحفظ ده دلوقتي.`
+                : repaired;
+              const served = withHonestSave.trim() ? withHonestSave : withheldText(content);
               await recordAnswerGate(
                 "reviewer_claim_stripped",
                 content,
                 served,
-                `claims=${unsupported.length} emptied=${repaired.trim() ? "no" : "yes"} tools=${agentEvidence.map((entry) => entry.tool).join(",") || "none"}`,
+                `claims=${unsupported.length} saved_claim=${claimedSaved ? "yes" : "no"} emptied=${repaired.trim() ? "no" : "yes"} tools=${agentEvidence.map((entry) => entry.tool).join(",") || "none"}`,
               );
               content = served;
             } else if (parsed.verdict === "rejected" && !feedbackQuotesDraft(reviewFeedback, content)) {
