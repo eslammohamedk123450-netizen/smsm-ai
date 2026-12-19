@@ -186,6 +186,17 @@ export const LIVE_SOURCE_ANSWER =
   "مش قادرة أشوف المواعيد الحية دلوقتي، ومش هخترعلك ميعاد. أقدر أقولك المصادر الرسمية اللي تتأكد منها، أو ابعتلي لينك أو جدول وأنا أقراه وألخصهولك.";
 
 /**
+ * The same answer for the one question that has a named official source: trains.
+ *
+ * Moved out of the branch on 19 Dec at the owner's instruction, with the text unchanged byte for byte:
+ * a sentence the service says on its own belongs in the table every canned sentence is read from
+ * (docs/voice/canned-lines.md), not inside the function that picks it. Moving it and rewording it in
+ * one step would have made "is this the same behaviour?" a question with no answer.
+ */
+export const TRAIN_SOURCE_ANSWER =
+  "مش قادرة أشوف مواعيد القطارات الحية دلوقتي، ومش هخترعلك ميعاد. المواعيد الرسمية على موقع هيئة السكك الحديدية المصرية: https://www.enr.gov.eg/En/TrainSchedule.aspx — تختار محطة القيام والوصول والتاريخ، وتشوف الأوقات المتاحة. ولو بعتلي صورة الجدول أو اللينك، أقراه وألخصهولك.";
+
+/**
  * The same answer, with the place the answer actually lives named for the question asked.
  *
  * He asked for a train time three times on 13 Dec and got a sentence about her own limits. A refusal
@@ -196,7 +207,7 @@ export const LIVE_SOURCE_ANSWER =
 export function liveSourceAnswer(question: string): string {
   const asked = String(question ?? "");
   if (/قطار|قطارات|سكة\s*حديد|سكه\s*حديد|محطة|محطه|train/i.test(asked)) {
-    return "مش قادرة أشوف مواعيد القطارات الحية دلوقتي، ومش هخترعلك ميعاد. المواعيد الرسمية على موقع هيئة السكك الحديدية المصرية: https://www.enr.gov.eg/En/TrainSchedule.aspx — تختار محطة القيام والوصول والتاريخ، وتشوف الأوقات المتاحة. ولو بعتلي صورة الجدول أو اللينك، أقراه وألخصهولك.";
+    return TRAIN_SOURCE_ANSWER;
   }
   return LIVE_SOURCE_ANSWER;
 }

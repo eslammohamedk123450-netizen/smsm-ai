@@ -9,7 +9,7 @@
 // It also holds the rule the fourth column exists for: every row states the fact the sentence tells
 // the person. A row with an empty fourth column is a sentence nobody could say why we send.
 
-import { FAILURE_SENTENCES, LIVE_SOURCE_ANSWER, OWNED_SENTENCES, PRESSURE_ANSWER } from "../_shared/turn_failure.ts";
+import { FAILURE_SENTENCES, LIVE_SOURCE_ANSWER, liveSourceAnswer, OWNED_SENTENCES, PRESSURE_ANSWER, TRAIN_SOURCE_ANSWER } from "../_shared/turn_failure.ts";
 import { WITHHELD_LINES } from "./agent/reviewer_claims.ts";
 
 const assert = (condition: unknown, message: string): void => { if (!condition) throw new Error(message); };
@@ -19,6 +19,7 @@ const DOC = await Deno.readTextFile(new URL("../../../docs/voice/canned-lines.md
 const inCode = new Set<string>([
   PRESSURE_ANSWER,
   LIVE_SOURCE_ANSWER,
+  TRAIN_SOURCE_ANSWER,
   ...Object.values(FAILURE_SENTENCES),
   ...Object.values(OWNED_SENTENCES),
   ...WITHHELD_LINES,
@@ -56,4 +57,12 @@ Deno.test("every row says when it appears and the fact it tells the person", () 
     seen.add(key);
   }
   assert(duplicates.length === 0, `the same sentence is listed twice for the same place: ${JSON.stringify(duplicates)}`);
+});
+
+Deno.test("moving the train sentence into a constant changed no behaviour", () => {
+  // It was returned from inside the branch; it is returned from a named constant now. Same words, same
+  // branch, same question.
+  assert(liveSourceAnswer("مواعيد القطارات من طنطا للقاهرة") === TRAIN_SOURCE_ANSWER, "the train question no longer gets the train sentence");
+  assert(liveSourceAnswer("سعر الدولار") === LIVE_SOURCE_ANSWER, "an unnamed question now gets the wrong sentence");
+  assert(TRAIN_SOURCE_ANSWER.includes("enr.gov.eg"), "the named official source fell out of the sentence");
 });
