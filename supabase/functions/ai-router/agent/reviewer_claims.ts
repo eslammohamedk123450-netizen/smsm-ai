@@ -84,6 +84,55 @@ export function unsupportedActionClaims(content: string, evidence: readonly Evid
   return unsupported;
 }
 
+/**
+ * The families a draft claims with no trace behind them, and whether calling one would be safe.
+ *
+ * `unsupportedActionClaims` answers "which sentences", which is what the strip needs. This answers
+ * "which act, and may the turn perform it", which is what the retry needs: a claim about a search or
+ * a page read can be settled by doing the read, and a claim about a sent email or a published page
+ * cannot - calling a write tool to prove a sentence would send the email to prove it was sent.
+ *
+ * Measured 19 Dec, the Wikipedia turn: the planner wrote «الأداة رجعت NO USABLE SOURCE» with no call
+ * in the row. The tool was on the surface and the family was offered, so the honest repair is to call
+ * it and let the draft be rewritten from the result - not to delete the sentence.
+ */
+export type UnbackedClaim = {
+  readonly sentence: string;
+  readonly kind: string;
+  readonly tools: readonly string[];
+  /** True when calling a tool of this family would act on the world: never done to settle a claim. */
+  readonly acts: boolean;
+};
+
+/** Families whose tools change something outside the conversation. */
+const ACTING_KINDS: ReadonlySet<string> = new Set(["sent"]);
+
+export function unbackedClaimFamilies(content: string, evidence: readonly EvidenceEntry[]): UnbackedClaim[] {
+  const text = String(content ?? "");
+  if (!text.trim()) return [];
+  const ranTools = evidence.map((entry) => String(entry.tool ?? "").trim()).filter(Boolean);
+  const backed = (families: readonly string[]): boolean =>
+    ranTools.some((tool) => families.some((family) => (family.endsWith(".") ? tool.startsWith(family) : tool === family)));
+  const found: UnbackedClaim[] = [];
+  for (const sentence of text.split(/(?<=[.!?؟\n])\s+/u)) {
+    const clean = sentence.trim();
+    if (!clean) continue;
+    for (const family of CLAIM_FAMILIES) {
+      if (!family.test(clean)) continue;
+      if (backed(family.tools)) continue;
+      if (DENIAL.test(clean) && ranTools.length > 0) continue;
+      found.push({ sentence: clean, kind: family.kind, tools: family.tools, acts: ACTING_KINDS.has(family.kind) });
+      break;
+    }
+  }
+  return found;
+}
+
+/** The one claim a retry may try to settle by calling a tool, or null when none is safe to call. */
+export function retryableClaim(content: string, evidence: readonly EvidenceEntry[]): UnbackedClaim | null {
+  return unbackedClaimFamilies(content, evidence).find((claim) => !claim.acts) ?? null;
+}
+
 /** The verdict a claim with no trace forces, whatever the reviewer said. */
 export function verdictWithClaims(verdict: "approved" | "retry" | "rejected", claims: readonly string[]): "approved" | "retry" | "rejected" {
   return claims.length > 0 ? "rejected" : verdict;
