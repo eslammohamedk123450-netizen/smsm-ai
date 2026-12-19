@@ -6053,7 +6053,14 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
       // The row the draft used decides the date, not the newest page in the pile: a today-dated page
       // about the dollar must not license "today" for a rate the rows date to a month ago.
       const newest = answerFreshnessDate(content, evidenceRows(), newestEvidenceDate());
-      if (newest && daysBetween(newest.date, todayInCairo()) > 0 && claimsFreshWording(content)) {
+      // Owner's rule, 19 Dec 12:28: a draft that carries its sources is published, and the date is
+      // stated in a clause beside it. Withholding is for a claim with nothing behind it. Measured on
+      // the 12:19 benchmark, T5: a search returned a price with its source and a date, the draft named
+      // the date and said plainly it could not confirm today's, the reviewer's freshness retry was the
+      // only writer left, and the person got «معنديش إجابة أضمنها» - a refusal instead of a sourced
+      // answer. The retry is for a draft whose number stands on nothing.
+      const draftHasSources = evidenceRows().length > 0;
+      if (!draftHasSources && newest && daysBetween(newest.date, todayInCairo()) > 0 && claimsFreshWording(content)) {
         freshnessPreRetry = true;
         freshnessOutcome = "retry_requested";
         reviewVerdict = "retry";
