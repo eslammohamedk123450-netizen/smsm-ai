@@ -61,7 +61,9 @@ Deno.test("a request that needs the mailbox with nothing linked comes back with 
     assertEquals(out.refused, "gmail_not_connected");
     // Our own page, carrying a single-use token. The vendor's sign-in address is plumbing and never
     // reaches him: it landed in his chat as connect.composio.dev on 13 Dec, which is why this holds.
-    assert(out.text.includes("https://solina.suly.cloud/connect/gmail?t=tok-1"), out.text);
+    // 19 Dec: the page is served at the trailing-slash path and 301s without it, so the link now carries
+    // the slash. The property is unchanged: our own page, with a single-use token, and no vendor domain.
+    assert(out.text.includes("https://solina.suly.cloud/connect/gmail/?t=tok-1"), out.text);
     assert(!out.text.includes("composio"), "no vendor domain in the sentence");
     assert(out.text.includes("مش مربوط"), "the reply still says the account is not linked");
     assert(out.text.includes("صفحة الربط"), "the reply says what to open");
