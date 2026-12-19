@@ -138,6 +138,54 @@ export function verdictWithClaims(verdict: "approved" | "retry" | "rejected", cl
   return claims.length > 0 ? "rejected" : verdict;
 }
 
+/**
+ * The numbers in a piece of text, in the shape a rate, a price or a total takes: a decimal, or a
+ * thousands group. A bare small integer is not a figure - "3 sources" is a count, not a claim about
+ * the world that a page can contradict.
+ */
+const FIGURE_TOKEN = /(?:\d{1,3}(?:[,\u066C]\d{3})+(?:[.\u066B]\d+)?|\d+[.\u066B]\d+)/gu;
+
+const ARABIC_DIGIT_MAP: Readonly<Record<string, string>> = {
+  "\u0660": "0", "\u0661": "1", "\u0662": "2", "\u0663": "3", "\u0664": "4",
+  "\u0665": "5", "\u0666": "6", "\u0667": "7", "\u0668": "8", "\u0669": "9",
+  "\u06F0": "0", "\u06F1": "1", "\u06F2": "2", "\u06F3": "3", "\u06F4": "4",
+  "\u06F5": "5", "\u06F6": "6", "\u06F7": "7", "\u06F8": "8", "\u06F9": "9",
+};
+
+/** Every figure in the text, as it was written. */
+export function figuresIn(text: string): string[] {
+  return [...new Set(String(text ?? "").match(FIGURE_TOKEN) ?? [])];
+}
+
+/** The digits of a figure, with the separator and the digit shape taken out, so 48.20 and 48,20 meet. */
+const figureDigits = (value: string): string =>
+  String(value ?? "")
+    .replace(/[\u0660-\u0669\u06F0-\u06F9]/gu, (digit) => ARABIC_DIGIT_MAP[digit] ?? digit)
+    .replace(/\D+/gu, "");
+
+/**
+ * The sentences carrying a figure the page does not contain.
+ *
+ * A call settles a claim about reading. It does not settle the numbers the claim was built on: on
+ * 19 Dec a draft could say "I read the page, the rate is 48.20" and the retry would make that true
+ * about the reading and false about the rate. This is the other half, and it is checked on the text
+ * rather than trusted to the prompt for the same reason the quoted-span guard is.
+ */
+export function ungroundedFigureSentences(content: string, pageText: string): string[] {
+  const text = String(content ?? "");
+  if (!text.trim()) return [];
+  const page = figureDigits(pageText);
+  const found: string[] = [];
+  for (const sentence of text.split(/(?<=[.!?\u061F\n])\s+/u)) {
+    const clean = sentence.trim();
+    if (!clean) continue;
+    const figures = figuresIn(clean).map(figureDigits).filter(Boolean);
+    if (figures.length === 0) continue;
+    if (figures.some((figure) => !page.includes(figure))) found.push(clean);
+  }
+  return found;
+}
+
 /** The reply without the sentences the evidence does not back. */
 export function stripClaimSentences(content: string, claims: readonly string[]): string {
   const drop = new Set(claims.map((claim) => claim.trim()));

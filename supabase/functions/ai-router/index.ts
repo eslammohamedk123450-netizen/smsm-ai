@@ -87,7 +87,7 @@ import { advanceProviderKey, keyFailureFromError, resolveProviderKeyForModel } f
 import { MAX_KEY_HOPS_PER_ATTEMPT } from "../_shared/provider_key_rotation.ts";
 import { parseAgentDecision, parseAgentProseAnswer, runAgentLoop, type AgentLoopResumeStep, type AgentLoopStep, type AgentTool, type AgentDecision } from "./agent/orchestrator.ts";
 import { guardSearchClaims, replaceDeniedSearchAnswer } from "./agent/search_answer.ts";
-import { REVIEW_WITHHELD_TEXT, feedbackQuotesDraft, stripClaimSentences, unsupportedActionClaims, verdictWithClaims, retryableClaim } from "./agent/reviewer_claims.ts";
+import { REVIEW_WITHHELD_TEXT, feedbackQuotesDraft, stripClaimSentences, ungroundedFigureSentences, unsupportedActionClaims, verdictWithClaims, retryableClaim } from "./agent/reviewer_claims.ts";
 import { hasCapabilityEvidenceConflict, prioritizeModelCandidate, restrictModelsToAssignedRoute, type ModelCapabilityEvidence } from "./agent/model_routing.ts";
 import { isModelEligibleForRequest, modelSupportsRole as supportsModelRole } from "./agent/model_eligibility.ts";
 import { isKeyLevelFailure, recordKeyFailure, recordKeyTrouble, resolveModelKey, spreadToNextKey } from "./agent/provider_keys.ts";
@@ -6157,8 +6157,24 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
                 );
                 if (claimRead.ok) {
                   agentEvidence.push({ tool: "reading.link_summary", result: claimRead.text.slice(0, 8000) });
-                  unsupported = unsupportedActionClaims(content, agentEvidence);
-                }
+                  // The read makes the claim true; it does not make the numbers inside it true. A
+                  // sentence that says "I read the page, the rate is 48.20" is settled by the call in
+                  // its first half only, and the number is the half a person acts on. So the sentence
+                  // keeps its place and loses the figure the page does not carry - otherwise the retry
+                  // repairs the lie about itself and leaves the lie inside it, which is worse than the
+                  // sentence it started from.
+                  const ungroundedFigures = ungroundedFigureSentences(content, claimRead.text);
+                  if (ungroundedFigures.length > 0) {
+                    const repairedFigures = stripClaimSentences(content, ungroundedFigures);
+                    const servedFigures = repairedFigures.trim() ? repairedFigures : REVIEW_WITHHELD_TEXT;
+                    await recordAnswerGate(
+                      "claim_figure_stripped",
+                      content,
+                      servedFigures,
+                      `figures=${ungroundedFigures.length} url=${claimUrl.slice(0, 120)} emptied=${repairedFigures.trim() ? "no" : "yes"}`,
+                    );
+                    content = servedFigures;
+                  }
                   unsupported = unsupportedActionClaims(content, agentEvidence);
                 }
               }
