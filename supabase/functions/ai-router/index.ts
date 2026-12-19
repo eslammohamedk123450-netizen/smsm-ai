@@ -88,7 +88,7 @@ import { MAX_KEY_HOPS_PER_ATTEMPT } from "../_shared/provider_key_rotation.ts";
 import { parseAgentDecision, parseAgentProseAnswer, runAgentLoop, type AgentLoopResumeStep, type AgentLoopStep, type AgentTool, type AgentDecision } from "./agent/orchestrator.ts";
 import { guardSearchClaims, replaceDeniedSearchAnswer } from "./agent/search_answer.ts";
 import { agentStepRow } from "./agent/step_row.ts";
-import { answerDeniesSearchRan, composeSearchAnswer } from "./agent/search_answer.ts";
+import { answerDeniesSearchRan, asksForASearch, composeSearchAnswer } from "./agent/search_answer.ts";
 import { claimsSaved, feedbackQuotesDraft, stripClaimSentences, ungroundedFigureSentences, unsupportedActionClaims, verdictWithClaims, retryableClaim, withheldText } from "./agent/reviewer_claims.ts";
 import { hasCapabilityEvidenceConflict, prioritizeModelCandidate, restrictModelsToAssignedRoute, type ModelCapabilityEvidence } from "./agent/model_routing.ts";
 import { isModelEligibleForRequest, modelSupportsRole as supportsModelRole } from "./agent/model_eligibility.ts";
@@ -6047,6 +6047,10 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
     // True when the claim guard took the whole reply: the reviewer may have approved it, and the row
     // has to say which of the two happened (measured 19 Dec 11:19Z, request 5ba2dd13).
     let claimsEmptiedTheReply = false;
+    // The search the claim retry made, reachable from the review stage that runs after it: the
+    // reviewer's request for a search has to make the same call, not a second copy of it.
+    let searchAvailable = false;
+    let settleSearch: ((query: string) => Promise<{ ok: boolean; text: string; rows: Array<{ title?: unknown; url?: unknown; content?: unknown; published_date?: unknown }> }>) | null = null;
     // A reviewer that was asked and answered nothing usable leaves the draft unreviewed. That is
     // allowed, and the answer says so: a turn that implies it was checked when it was not is the one
     // lie this loop must never tell.
@@ -6247,40 +6251,48 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
             // is what serves. This is still one writer: the call adds evidence, the claim stops being
             // unbacked, and the figures the result does not carry are the only thing removed.
             const searchOnSurface = policyTools.some((tool) => tool.name === "web.search" && tool.available !== false);
+            // One place that makes the search, so the claim retry and the reviewer's request run the
+            // same call through the same key chain. Two copies would drift, and the copy that drifted
+            // would be the one nobody measured.
+            const settleSearchOnce = async (query: string) => {
+              let rows: Array<{ title?: unknown; url?: unknown; content?: unknown; published_date?: unknown }> = [];
+              try {
+                const chain = await serviceKeyChain(supabase, user.id, SERVICE_SLOTS.search);
+                const picked = await isolateDistributor.pick(chain);
+                const retryKey = picked?.key ?? await readTavilyApiKey(supabase);
+                const result = await runWebSearchOn(
+                  picked?.service ?? "tavily",
+                  retryKey,
+                  query,
+                  null,
+                  { news: false, domains: null, windowDays: null },
+                  fetch,
+                );
+                rows = (Array.isArray(result.results) ? result.results : []) as typeof rows;
+              } catch (_error) {
+                return { ok: false, text: "", rows };
+              }
+              const text = rows
+                .slice(0, 5)
+                .map((row) => {
+                  const entry = row as { title?: unknown; url?: unknown; content?: unknown; snippet?: unknown };
+                  return `${String(entry.title ?? "")} ${String(entry.url ?? "")} ${String(entry.content ?? entry.snippet ?? "")}`;
+                })
+                .join("\n")
+                .trim();
+              return { ok: text.length > 0, text, rows };
+            };
+            searchAvailable = searchOnSurface;
+            settleSearch = settleSearchOnce;
             if (retryClaim && retryClaim.kind === "search" && searchOnSurface) {
               const searchQuery = stripVoiceMarker(latestUserMessage).replace(/\s+/gu, " ").trim().slice(0, 200);
               if (!isConcreteSearchQuery(searchQuery)) {
                 await recordAnswerGate("claim_retry_failed", content, content, "kind=search reason=query_not_concrete");
               } else {
                 claimRetryUsed += 1;
-                let searched = { ok: false, text: "" };
-                let searchedRows: Array<{ title?: unknown; url?: unknown; content?: unknown; published_date?: unknown }> = [];
-                try {
-                  const chain = await serviceKeyChain(supabase, user.id, SERVICE_SLOTS.search);
-                  const picked = await isolateDistributor.pick(chain);
-                  const retryKey = picked?.key ?? await readTavilyApiKey(supabase);
-                  const result = await runWebSearchOn(
-                    picked?.service ?? "tavily",
-                    retryKey,
-                    searchQuery,
-                    null,
-                    { news: false, domains: null, windowDays: null },
-                    fetch,
-                  );
-                  const rows = Array.isArray(result.results) ? result.results : [];
-                  searchedRows = rows as typeof searchedRows;
-                  const text = rows
-                    .slice(0, 5)
-                    .map((row) => {
-                      const entry = row as { title?: unknown; url?: unknown; content?: unknown; snippet?: unknown };
-                      return `${String(entry.title ?? "")} ${String(entry.url ?? "")} ${String(entry.content ?? entry.snippet ?? "")}`;
-                    })
-                    .join("\n")
-                    .trim();
-                  searched = { ok: text.length > 0, text };
-                } catch (_error) {
-                  searched = { ok: false, text: "" };
-                }
+                const settled = await settleSearchOnce(searchQuery);
+                const searched = { ok: settled.ok, text: settled.text };
+                const searchedRows = settled.rows;
                 await recordAnswerGate(
                   searched.ok ? "claim_retried" : "claim_retry_failed",
                   content,
@@ -6500,6 +6512,38 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
       // names a defect without quoting it withholds instead of serving a draft the reviewer refused.
       // No second writer: this removes sentences and replaces a reply with the withheld line, and it
       // never composes new prose.
+      // The reviewer asked for a search and none ran. Measured 19 Dec 11:06Z: feedback "Please run a
+      // search for today's USD exchange rate and provide the result with a source", the draft quoted
+      // nothing, the retry had no way to make the call, and the person got the withheld line while
+      // web.search was on the surface. The revision makes the call the reviewer asked for and answers
+      // from the rows it got - the same writer the claim retry uses, not a second one.
+      if (reviewVerdict === "retry" && reviewFeedback.trim() && searchAvailable && settleSearch &&
+        asksForASearch(reviewFeedback) && !agentEvidence.some((entry) => entry.tool === "web.search")) {
+        const askedQuery = stripVoiceMarker(latestUserMessage).replace(/\s+/gu, " ").trim().slice(0, 200);
+        if (isConcreteSearchQuery(askedQuery)) {
+          const settled = await settleSearch(askedQuery);
+          await recordAnswerGate(
+            settled.ok ? "reviewer_retry_searched" : "reviewer_retry_search_failed",
+            content,
+            content,
+            `query=${askedQuery.slice(0, 120)} ok=${settled.ok ? "yes" : "no"}`,
+          );
+          if (settled.ok) {
+            agentEvidence.push({ tool: "web.search", result: settled.text.slice(0, 8000) });
+            const composed = composeSearchAnswer(settled.rows, /[\u0600-\u06FF]/.test(latestUserMessage));
+            if (composed) {
+              await recordAnswerGate(
+                "reviewer_retry_answered",
+                content,
+                composed,
+                `rows=${settled.rows.length} query=${askedQuery.slice(0, 80)}`,
+              );
+              content = composed;
+              reviewVerdict = "approved";
+            }
+          }
+        }
+      }
       if (reviewVerdict === "retry" && reviewFeedback.trim()) {
         const refused = reviewFeedback.trim();
         const quoted = content

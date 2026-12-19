@@ -130,3 +130,17 @@ export function replaceDeniedSearchAnswer(
   const composed = composeSearchAnswer(rows, isArabic);
   return composed ? { content: composed, replaced: true } : { content, replaced: false };
 }
+
+/**
+ * Whether the reviewer's feedback asks for a search.
+ *
+ * Narrow on purpose: a revision that searches on any mention of "find" turns the reviewer into a
+ * search trigger for questions that need none. Measured 19 Dec 11:06Z, feedback: "Please run a search
+ * for today's USD exchange rate and provide the result with a source" - the retry had no way to make
+ * the call, so it rewrote the draft around the gap and the person got the withheld line.
+ */
+export function asksForASearch(feedback: string): boolean {
+  const text = String(feedback ?? "");
+  if (/\b(run|do|make|perform)\s+(a\s+)?search\b|\bsearch\s+(the\s+)?(web|internet|online)\b|\blook\s+(it\s+)?up\b|\bsearch\s+for\b/i.test(text)) return true;
+  return /ابحث|دوّر|دور على|بحث على/.test(text);
+}
