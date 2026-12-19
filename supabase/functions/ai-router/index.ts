@@ -88,6 +88,7 @@ import { MAX_KEY_HOPS_PER_ATTEMPT } from "../_shared/provider_key_rotation.ts";
 import { parseAgentDecision, parseAgentProseAnswer, runAgentLoop, type AgentLoopResumeStep, type AgentLoopStep, type AgentTool, type AgentDecision } from "./agent/orchestrator.ts";
 import { guardSearchClaims, replaceDeniedSearchAnswer } from "./agent/search_answer.ts";
 import { agentStepRow } from "./agent/step_row.ts";
+import { answerDeniesSearchRan, composeSearchAnswer } from "./agent/search_answer.ts";
 import { claimsSaved, feedbackQuotesDraft, stripClaimSentences, ungroundedFigureSentences, unsupportedActionClaims, verdictWithClaims, retryableClaim, withheldText } from "./agent/reviewer_claims.ts";
 import { hasCapabilityEvidenceConflict, prioritizeModelCandidate, restrictModelsToAssignedRoute, type ModelCapabilityEvidence } from "./agent/model_routing.ts";
 import { isModelEligibleForRequest, modelSupportsRole as supportsModelRole } from "./agent/model_eligibility.ts";
@@ -6233,6 +6234,7 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
               } else {
                 claimRetryUsed += 1;
                 let searched = { ok: false, text: "" };
+                let searchedRows: Array<{ title?: unknown; url?: unknown; content?: unknown; published_date?: unknown }> = [];
                 try {
                   const chain = await serviceKeyChain(supabase, user.id, SERVICE_SLOTS.search);
                   const picked = await isolateDistributor.pick(chain);
@@ -6246,6 +6248,7 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
                     fetch,
                   );
                   const rows = Array.isArray(result.results) ? result.results : [];
+                  searchedRows = rows as typeof searchedRows;
                   const text = rows
                     .slice(0, 5)
                     .map((row) => {
@@ -6277,6 +6280,25 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
                       `figures=${ungroundedFigures.length} source=search emptied=${repairedFigures.trim() ? "no" : "yes"}`,
                     );
                     content = servedFigures;
+                  }
+                  // The search ran and returned rows, and the draft still says it did not - the same
+                  // sentence, now false, in front of evidence that contradicts it. Measured 19 Dec on
+                  // v591: `claim_retried ... ok=yes`, the text came back byte for byte unchanged, the
+                  // reviewer asked for a search that had already run, and the person got the withheld
+                  // line while the rows sat in the turn. The rows make the answer here - one writer,
+                  // the same one the denied-search path already uses.
+                  const stillClaims = unsupportedActionClaims(content, agentEvidence).length > 0 || answerDeniesSearchRan(content);
+                  if (stillClaims) {
+                    const composed = composeSearchAnswer(searchedRows, /[\u0600-\u06FF]/.test(latestUserMessage));
+                    if (composed) {
+                      await recordAnswerGate(
+                        "claim_retry_answered",
+                        content,
+                        composed,
+                        `kind=search rows=${searchedRows.length} query=${searchQuery.slice(0, 80)}`,
+                      );
+                      content = composed;
+                    }
                   }
                   unsupported = unsupportedActionClaims(content, agentEvidence);
                 }
