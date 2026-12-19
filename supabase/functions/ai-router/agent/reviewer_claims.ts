@@ -229,9 +229,13 @@ export function feedbackQuotesDraft(feedback: string, content: string): boolean 
  * assert it), and two different drafts do not get the same words.
  */
 export const WITHHELD_LINES: readonly string[] = [
-  "مش هبعتهالك بالشكل ده - فيه جملة فيه مش مضمونة عندي، والأحسن أقولك إنها مش جاهزة بدل ما أبعتها على عماه.",
-  "الرد ده فيه حاجة مش متأكد منها، فوقفت عنده. لو تحب أكتبه تاني من غيرها، قوللي.",
-  "مش هقدر أبعته كده: فيه جزء مش مقدر أضمنه. قوللي أعيده وأنا أكتبه من جديد.",
+  // Rewritten 19 Dec on the owner's instruction. The first set read like a system message - «فيه جزء
+  // مش مقدر أضمنه»، «قوللي أعيده»، «مش هبعتهالك» - and a person asking «بكام الدولار» got an apology
+  // about our own machinery instead of an answer. The line has to read as an answer: what is not
+  // known, that it will not be invented, and what would settle it. No «جزء», no «أبعته», no «أعيده».
+  "مش معايا الرقم ده بشكل أقدر أضمنه، ومش هألفه. لو تبعتلي مصدر أقراه، أقولك على طول.",
+  "معنديش إجابة أضمنها للسؤال ده. ابعتلي لينك أو ملف وأنا أقراه وأرد عليك باللي فيه.",
+  "مش هأقولك حاجة مش متأكد منها. لو معاك المصدر اللي بيتكلم عن ده، ابعتهولي وأنا أشوفه.",
 ];
 
 /** The withheld line for this draft: stable for one draft, varied between drafts. */

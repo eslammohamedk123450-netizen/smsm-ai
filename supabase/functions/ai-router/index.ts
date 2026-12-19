@@ -4272,6 +4272,12 @@ async function handleRequest(req: Request, turnClock: TurnClock = createTurnCloc
      * prompt is built inside the plan attempt: the same fact has to reach both.
      */
     let plannerSchemaTools: string[] = [];
+    // The measurement the owner asked for on 19 Dec, taken where the prompt is built and written on
+    // the step row: what the shortlist returned, how long the schema section in the built prompt is,
+    // and what route.source said at that moment. Three numbers answer "was the list empty, was it
+    // filled and not written, or was nothing called" without another guess.
+    let plannerSchemaChars = 0;
+    let plannerRouteSource = "none";
     /**
      * What this turn's routing decided, and what the door opened while it ran.
      *
@@ -4556,6 +4562,11 @@ async function handleRequest(req: Request, turnClock: TurnClock = createTurnCloc
       // carry a schema - that is where it pays - and it stays out of the list itself.
       const { system: plannerSystem, matched: matchedForStep } = buildPlannerSchemaStep(policyTools, schemaMatches);
       plannerSchemaTools = matchedForStep;
+      plannerSchemaChars = (() => {
+        const at = plannerSystem.indexOf("Arguments (JSON Schema):");
+        return at < 0 ? 0 : plannerSystem.length - at;
+      })();
+      plannerRouteSource = String(routeDecision?.source ?? "none");
       // Everything that varies with the step, in one message at the end.
       const blockedNote = blockedCapabilityNotes(blockedCapabilities);
       const plannerStepNote = [
@@ -5554,6 +5565,9 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
             // question "did the tool this request needed arrive with its fields" is answerable from
             // this row alone, months later, without rebuilding the prompt from any other source.
             matched: plannerSchemaTools,
+            schemaTools: plannerSchemaTools,
+            schemaChars: plannerSchemaChars,
+            routeSource: plannerRouteSource,
             // Why the surface was the size it was: model_unmeasured means the tools were offered
             // and the row is missing, which is the count that finds the gaps.
             gate: gateForStep,

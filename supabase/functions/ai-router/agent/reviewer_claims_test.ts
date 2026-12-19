@@ -67,7 +67,8 @@ Deno.test("the five cases the design promised", () => {
   assert(WITHHELD_LINES.length >= 3, "there is only one withheld line, so every withheld reply looks the same");
   for (const line of WITHHELD_LINES) {
     assertEquals(/حصلت مشكلة|فشل/u.test(line), false, `the withheld line hides behind a failure phrase: ${line}`);
-    assertEquals(/(مش هبعت|مش هقدر|وقفت|فيه جملة|فيه جزء|فيه حاجة)/u.test(line), true, `the withheld line does not say it was stopped: ${line}`);
+    assertEquals(/(مش معايا|معنديش|مش هأقولك|مش هألفه)/u.test(line), true, `the withheld line does not read as an answer: ${line}`);
+    assertEquals(/(جزء|هبعته|أبعته|أعيده)/u.test(line), false, `the withheld line reads like machinery: ${line}`);
   }
   assertEquals(withheldText("نص الرد") === withheldText("نص الرد"), true, "the same draft gets a different line twice");
 

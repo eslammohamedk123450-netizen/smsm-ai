@@ -86,7 +86,9 @@ Deno.test("the withheld line says what happened, and it is not the same line eve
   for (const line of lines) {
     assertEquals(WITHHELD_LINES.includes(line), true);
     assertEquals(/reviewer|guard|draft|policy/iu.test(line), false);
-    // It says the reply was stopped, not that the service failed.
-    assertEquals(/(مش هبعت|مش هقدر|وقفت|فيه حاجة|فيه جملة|فيه جزء)/u.test(line), true);
+    // It reads as an answer, not as a system message: no «جزء», no «أبعته», no «أعيده», and no
+    // mention of the machinery that stopped the reply.
+    assertEquals(/(جزء|هبعته|أبعته|أعيده|الرد ده|مش هقدر أبعته)/u.test(line), false, `the withheld line reads like machinery: ${line}`);
+    assertEquals(/(مش معايا|معنديش|مش هأقولك|مش هألفه)/u.test(line), true, `the withheld line does not read as an answer: ${line}`);
   }
 });
