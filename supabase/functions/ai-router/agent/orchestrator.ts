@@ -528,7 +528,13 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
         const step: AgentLoopStep = { index, kind: "tool", tool: tool.name, status: "failed", error: safeReason, ...(searchInputDigest(tool.name, decision.input) ? { search_input: searchInputDigest(tool.name, decision.input) } : {}) };
         steps.push(step);
         await options.onStep?.(step);
-        messages.push({ role: "system", content: toolFailureNote(tool.name, safeReason) });
+        // The reason has to reach the planner, and a system message does not: plannerConversation
+        // drops every system message, so a failure written only there is invisible to the decision
+        // that follows it, and the planner invents a cause - usually a setting of the person's own.
+        // Measured 18 Dec and still open on 19 Dec. Same channel as the corrections above.
+        const failureNote = toolFailureNote(tool.name, safeReason);
+        messages.push({ role: "system", content: failureNote });
+        options.plannerNotes?.(failureNote);
       }
       if (await options.isCancelled?.()) return { status: "cancelled", steps };
       continue;
@@ -711,7 +717,9 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
         options.plannerNotes?.(correction);
         continue;
       }
-      messages.push({ role: "system", content: `Agent tool ${tool.name} failed with an operational error: ${safeReason}. Do not claim the action succeeded.` });
+      const failureNote = `Agent tool ${tool.name} failed with an operational error: ${safeReason}. Do not claim the action succeeded.`;
+      messages.push({ role: "system", content: failureNote });
+      options.plannerNotes?.(failureNote);
       continue;
     }
 
