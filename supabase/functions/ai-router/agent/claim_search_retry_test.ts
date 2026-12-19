@@ -21,12 +21,21 @@ Deno.test("the search retry exists, is guarded by the surface, and spends one at
   assert(ROUTER.includes('"claim_retry_failed"'), "a failed retry leaves no row");
 });
 
-Deno.test("the retry adds evidence and measures the reply, it does not rewrite it", () => {
+Deno.test("the retry adds evidence, measures the reply, and answers from the rows - never by a second model", () => {
   assert(ROUTER.includes('agentEvidence.push({ tool: "web.search"'), "the search result never reaches the evidence");
   assert(ROUTER.includes("ungroundedFigureSentences(content, searched.text)"), "the reply is not measured against the search result");
-  // The only thing that removes text is the sentence remover the claim guard already used.
+  // Changed 19 Dec: the retry used to add evidence and measure, and nothing else - measured on v591,
+  // that served the same sentence after the search had run, the reviewer asked for a search that had
+  // already happened, and the person got the withheld line with the rows in hand. The retry now writes
+  // the answer from those rows too. The property this test has always held is that no second MODEL
+  // writes the reply; a composer over rows is code, and it is the writer the denied-search path already
+  // uses. So the assertion names the two writers allowed and forbids a third.
   const block = ROUTER.slice(ROUTER.indexOf('retryClaim.kind === "search"'), ROUTER.indexOf('retryClaim.kind === "read"'));
-  assertEquals(/content\s*=\s*(?!servedFigures)/.test(block.replace(/content = servedFigures;/, "")), false, "the retry writes new prose");
+  const writers = [...block.matchAll(/content\s*=\s*([A-Za-z_][A-Za-z0-9_]*)\s*;/g)].map((match) => match[1]);
+  const unexpected = writers.filter((name) => !["servedFigures", "composed", "served"].includes(name));
+  assertEquals(unexpected, [], `the retry writes the reply from something else: ${JSON.stringify(unexpected)}`);
+  assertEquals(/complete\(|askModel|modelCall|providerCall/i.test(block), false, "the retry asks a model to write the reply");
+  assert(ROUTER.includes("composeSearchAnswer(searchedRows,"), "the retry no longer composes the answer from the rows it fetched");
 });
 
 Deno.test("a query that is not concrete is a failed retry, not a search", () => {
