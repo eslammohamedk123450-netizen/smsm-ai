@@ -42,3 +42,26 @@ export function repairedAnswerMayBeServed(input: {
   if (input.figureRefused) return false;
   return true;
 }
+
+/**
+ * Whether a rejection buys the one repair step.
+ *
+ * Two kinds of rejection reach the same branch and need opposite handling. One quotes the sentence it
+ * refused: the problem is in that sentence, so it is removed or the reply is withheld, and rewriting is
+ * the wrong tool. The other quotes nothing and asks for something concrete - "Provide a complete email
+ * draft ... without requesting additional info" - and that is the same situation the retry branch
+ * repairs. Measured 20 Dec: every refusal the day produced arrived as `rejected`, so a repair wired to
+ * `retry` alone covered none of them.
+ *
+ * A reply the claim guard already emptied is not repairable here: there is nothing left to repair, and
+ * the withhold says the true thing.
+ */
+export function rejectionBuysARepair(input: {
+  feedback: string;
+  quotesTheDraft: boolean;
+  claimsEmptiedTheReply: boolean;
+}): boolean {
+  if (input.claimsEmptiedTheReply) return false;
+  if (!String(input.feedback ?? "").trim()) return false;
+  return !input.quotesTheDraft;
+}

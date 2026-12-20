@@ -6774,6 +6774,27 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
         // reply - so what reaches here is the kind a rewrite cannot fix in place.
         // Two events reach here under one verdict: the reviewer refused the draft, or the claim guard
         // forced the verdict because a sentence had nothing behind it. The row names which one.
+        // A rejection that quotes the sentence it refused is about that sentence: it is removed or the
+        // reply is withheld, and a rewrite is the wrong tool. A rejection that quotes nothing but asks
+        // for something concrete is the same situation the retry branch repairs. Measured 20 Dec,
+        // `20c9adf7`: "Provide a complete email draft confirming Thursday maintenance ... without
+        // requesting additional info", served to the person as a failure line over a draft that was
+        // one step away. Every refusal I could produce that day arrived as `rejected`, so the repair
+        // covered none of them until this branch had it too.
+        const rejectedFeedback = reviewFeedback.trim();
+        const quotesTheDraft = rejectedFeedback.length > 0 && feedbackQuotesDraft(rejectedFeedback, content);
+        const repairedRejection = rejectionBuysARepair({ feedback: rejectedFeedback, quotesTheDraft, claimsEmptiedTheReply })
+          ? await reviewRepairOnce(rejectedFeedback)
+          : null;
+        if (repairedRejection) {
+          await recordAnswerGate(
+            "reviewer_rejected_replanned",
+            content,
+            repairedRejection,
+            `feedback=${rejectedFeedback.slice(0, 200)} the reviewer quoted no sentence and asked for something concrete, and one step back to the planner produced an answer`,
+          );
+          content = repairedRejection;
+        } else {
         withheldBy = claimsEmptiedTheReply ? "claim_stripped" : "reviewer";
         // The line carries the reason it exists: a sentence in the reply could not be stood behind.
         // The detailed reason is on the row; the person gets the fact, in her voice, and not the same
@@ -6791,6 +6812,7 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
             : `workspace=${workspaceId ?? "none"} ${reviewFeedback || ""}`.trim(),
           rawExcerpt: content,
         });
+        }
       }
     }
     // A price answer's number and its link are one sentence. The block gives every line a URL and says
@@ -8711,7 +8733,7 @@ import { isConcreteSearchQuery, normalizeSearchQuery } from "../_shared/search_i
 import { applySourcePolicy, figureDateSentence, type Subject } from "../_shared/source_policy.ts";
 import { TURN_WALL_CLOCK_MS, clampedCallTimeout } from "./agent/turn_budget.ts";
 import { runInTurn, turnDeadlineAtMs } from "./agent/turn_clock.ts";
-import { repairedAnswerMayBeServed, reviewRepairIsWorthATry } from "./agent/review_repair.ts";
+import { rejectionBuysARepair, repairedAnswerMayBeServed, reviewRepairIsWorthATry } from "./agent/review_repair.ts";
 import { appAskIn, connectionBlock, connectionCapabilities, connectionSnapshotFor, lastConnectionState, servicesNamedIn } from "./connection_context.ts";
 import { connectorReadLanded, sameServiceReadTool } from "./read_landed.ts";
 import { readConnectionState } from "./connection_state.ts";

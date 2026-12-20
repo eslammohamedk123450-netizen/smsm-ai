@@ -5,7 +5,7 @@
 // ended with the reviewer's request unexecuted.
 
 import { assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
-import { repairedAnswerMayBeServed, REVIEW_REPAIR_MAX_CORRECTIONS, REVIEW_REPAIR_MIN_MS, reviewRepairIsWorthATry } from "./review_repair.ts";
+import { rejectionBuysARepair, repairedAnswerMayBeServed, REVIEW_REPAIR_MAX_CORRECTIONS, REVIEW_REPAIR_MIN_MS, reviewRepairIsWorthATry } from "./review_repair.ts";
 
 Deno.test("a turn with no room left does not start a repair it cannot finish", () => {
   assertEquals(reviewRepairIsWorthATry({ remainingMs: REVIEW_REPAIR_MIN_MS - 1, correctionsUsed: 0 }), false);
@@ -28,4 +28,14 @@ Deno.test("a repaired answer carrying a figure the turn cannot back is withheld,
   assertEquals(repairedAnswerMayBeServed({ ...good, figureRefused: true }), false);
   assertEquals(repairedAnswerMayBeServed({ ...good, deniesHeldEvidence: true }), false);
   assertEquals(repairedAnswerMayBeServed({ ...good, answer: "   " }), false);
+});
+
+Deno.test("a rejection that quotes the sentence is withheld, one that asks for something is repaired", () => {
+  // Measured 20 Dec, `20c9adf7`: "Provide a complete email draft ... without requesting additional
+  // info" arrived as `rejected` and was served as a failure line.
+  const asked = { feedback: "Provide a complete email draft without requesting additional info.", quotesTheDraft: false, claimsEmptiedTheReply: false };
+  assertEquals(rejectionBuysARepair(asked), true);
+  assertEquals(rejectionBuysARepair({ ...asked, quotesTheDraft: true }), false, "a rejection about a quoted sentence was sent back for a rewrite");
+  assertEquals(rejectionBuysARepair({ ...asked, claimsEmptiedTheReply: true }), false, "an emptied reply was sent back for a repair");
+  assertEquals(rejectionBuysARepair({ ...asked, feedback: "   " }), false, "a rejection with nothing named bought a step");
 });
