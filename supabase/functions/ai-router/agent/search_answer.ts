@@ -141,6 +141,15 @@ export function replaceDeniedSearchAnswer(
  */
 export function asksForASearch(feedback: string): boolean {
   const text = String(feedback ?? "");
+  // Measured 20 Dec, turn 5048ba97: the reviewer wrote «Use the search tool to retrieve the current
+  // price of the iPhone 17 Pro 256 GB in Egypt and provide that price in the answer.» (read from
+  // tool_execution_logs, answer_stage:reviewer_verdict, answer_gate:reviewer_retry_withheld). Every
+  // pattern below missed it: "search" was followed by "tool", not by "for" or "the web", so the
+  // branch that makes the call never ran and the retry was withheld instead.
+  //
+  // The imperative is matched, not the noun: «use the search tool» is a request, «used the search
+  // tool» is a reviewer praising a draft, and `\buse\s` cannot reach the past tense.
+  if (/\buse\s+the\s+search(?:\s+tool)?\b/i.test(text)) return true;
   if (/\b(run|do|make|perform)\s+(a\s+)?search\b|\bsearch\s+(the\s+)?(web|internet|online)\b|\blook\s+(it\s+)?up\b|\bsearch\s+for\b/i.test(text)) return true;
   return /ابحث|دوّر|دور على|بحث على/.test(text);
 }
