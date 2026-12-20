@@ -105,8 +105,17 @@ if [ -f "$shas_file" ]; then
         echo "  $fn: recorded at $deployed, which this checkout does not have; the verified equivalent $equivalent is used instead ($(note_for "$deployed"))"
         deployed="$equivalent"
       else
-        echo "$fn is recorded as deployed at $deployed ($shas_file), a commit this checkout does not have - refusing rather than passing blind"
-        exit 1
+        # The claim in the message is "not in the repo or on origin", so origin is asked before the claim
+        # is made. One fetch, only on the failure path: GitHub answers for a commit reachable from some ref
+        # and fails for a commit that was never pushed, which is the case this names.
+        git -C "$repo" fetch -q origin "$deployed" 2>/dev/null || true
+        if git -C "$repo" cat-file -e "$deployed^{commit}" 2>/dev/null; then
+          echo "  $fn: recorded at $deployed was not in this clone; fetched it from origin"
+        else
+          echo "$fn is recorded at $deployed, which is not in the repo or on origin, and no verified equivalent exists"
+          echo "  the record is $shas_file; a line in scripts/deploy-equivalents.txt with the measurement is how this door reopens"
+          exit 1
+        fi
       fi
     fi
     checked=$((checked + 1))

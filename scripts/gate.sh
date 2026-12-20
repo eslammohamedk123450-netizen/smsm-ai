@@ -21,6 +21,11 @@
 #                                   function's deployed sha, not every function's
 #   scripts/gate.sh --branch <name> also compare that branch's base with the live tip (origin/<name>)
 #   scripts/gate.sh --worktree      gate the working tree as it stands, for a run before committing
+#   scripts/gate.sh --rev <rev> --function <name> --rollback
+#                                   a rollback: the commit is allowed to be outside dev when its tree is a
+#                                   point deploy_log records as having served that function. Both halves
+#                                   are required - a recorded point and a publish that says it is a
+#                                   rollback - so the door is narrow and the reason is in the record.
 #
 # On green it writes .git/gate/<sha>.txt. scripts/deploy-functions.sh refuses to deploy a function
 # without that file for the commit it is deploying, so the record is the only thing that unlocks a
@@ -38,6 +43,9 @@ gate_function="${GATE_FUNCTION:-}"
 # have no branch at all; without it the step compares release/v1 with itself, which is a no-op and says
 # so by printing the same sha twice.
 branch_name=""
+# A rollback is the one publish that may come from outside dev, and it has to say so: the flag is the
+# publisher's claim, and the tree comparison is the evidence.
+rollback_flag=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --rev) mode="commit"; rev="${2:?usage: gate.sh --rev <rev>}"; shift 2;;
@@ -45,9 +53,18 @@ while [ $# -gt 0 ]; do
     --worktree) mode="worktree"; shift;;
     --function) gate_function="${2:?usage: gate.sh --function <name>}"; shift 2;;
     "") shift;;
-    *) echo "usage: gate.sh [--rev <rev>] [--branch <name>] [--worktree] [--function <name>]" >&2; exit 2;;
+    *) echo "usage: gate.sh [--rev <rev>] [--branch <name>] [--worktree] [--function <name>] [--rollback]" >&2; exit 2;;
   esac
 done
+
+if [ "$rollback_flag" = "1" ] && [ -z "$gate_function" ]; then
+  echo "gate: --rollback is a rollback of one function, so it needs --function <name>" >&2
+  exit 2
+fi
+if [ "$rollback_flag" = "1" ] && [ "$mode" = "worktree" ]; then
+  echo "gate: --rollback on a working tree is not a publish; gate the commit that will be published" >&2
+  exit 2
+fi
 
 # Deno is on PATH in CI (setup-deno puts it there) and usually not on a developer's; a gate that
 # fails with "command not found" is a gate people stop running.
@@ -137,6 +154,15 @@ live_tip_check() {
   fi
 }
 
+# Step 1 reads what is deployed per function from .git/deploy-shas.txt. Measured 20 Dec: that file was
+# twelve hours old and named ai-router at 1c37ded9 while cbad816b was serving, so the step compared a
+# truth older than the thing it guards and would have passed a change that reverts newer live work. The
+# file is refreshed here, from deploy_log, in the repo (not in the extracted tree this step stands in).
+# No token, or a log that cannot be read, is red: a cache of unknown age is the failure, not the fallback.
+refresh_deployed() {
+  sh "$repo_root/scripts/refresh-deployed-shas.sh" "$repo_root"
+}
+step "what is deployed is read from the log, not a cache" refresh_deployed
 step "the change contains the live tip" live_tip_check "$live_tip_target"
 # The branch going to publish has to sit on the live tip. On 17 Dec three branches reached publish
 # with a base older than the tip; the last would have dropped 280 lines of that day's work and no test
@@ -182,17 +208,32 @@ step "the tree carries every commit the branch carried" lane_carry
 # head, and a rule in a head holds until the first person forgets. A step holds: publishing from a branch
 # that is not in dev is refused, and the refusal is measured on a fixture repository, in all three
 # directions, by exit code (supabase/functions/ai-router/dev_branch_check_test.ts).
+rollback_points_file=""
 dev_branch() {
   if [ "$mode" = "worktree" ]; then
     echo "a working-tree gate is not a commit gate: the branch's relation to dev is not compared"
     return 0
   fi
+  local points=""
+  if [ "$rollback_flag" = "1" ]; then
+    rollback_points_file="$(mktemp)"
+    if ! bash "$repo_root/scripts/rollback_points.sh" --slug "$gate_function" --repo "$repo_root" \
+        > "$rollback_points_file" 2>&1; then
+      echo "the recorded rollback points for $gate_function could not be read, so a rollback cannot be"
+      echo "verified against one - refusing:"
+      cat "$rollback_points_file"
+      return 1
+    fi
+    echo "recorded points for $gate_function ($(grep -c . "$rollback_points_file") comparable):"
+    sed 's/^/  /' "$rollback_points_file"
+    points="$rollback_points_file"
+  fi
   if [ -n "$branch_name" ]; then
     sh "$repo_root/scripts/dev_branch_check.sh" --repo "$repo_root" --rev "$sha" \
-      --dev "${DEV_REF:-origin/dev}" --branch "origin/${branch_name}"
+      --dev "${DEV_REF:-origin/dev}" --branch "origin/${branch_name}" ${points:+--rollback-points "$points"}
   else
     sh "$repo_root/scripts/dev_branch_check.sh" --repo "$repo_root" --rev "$sha" \
-      --dev "${DEV_REF:-origin/dev}"
+      --dev "${DEV_REF:-origin/dev}" ${points:+--rollback-points "$points"}
   fi
 }
 step "the publish comes from a branch that is in dev" dev_branch
@@ -373,5 +414,13 @@ if [ -n "$record" ]; then
   # The names on a second line: the count alone says ten steps ran, not which ten. A wrapper that
   # reads this file matches on the first line, so this line is evidence and not a format change.
   printf 'STEPS %s: %s\n' "$steps_run" "$(printf '%s' "$step_names" | tr '\n' '|' | sed 's/|$//')" >> "$record"
+  # A rollback says so on its own line: the wrapper matches the first line and the STEPS line, so this
+  # is evidence added beside them, not a change to their shape.
+  if [ "$rollback_flag" = "1" ]; then
+    rb_tree="$(git -C "$repo_root" rev-parse "$sha^{tree}" 2>/dev/null || echo '?')"
+    rb_point="$(awk -v t="$rb_tree" '$1 == t { print; exit }' "$rollback_points_file" 2>/dev/null || true)"
+    printf 'ROLLBACK %s tree=%s point=%s\n' "$gate_function" "$rb_tree" "${rb_point:-<none>}" >> "$record"
+  fi
+  [ -n "$rollback_points_file" ] && rm -f "$rollback_points_file"
   printf '== record written: %s\n' "$record"
 fi
