@@ -352,12 +352,16 @@ function hostIn(host: string, entries: readonly string[]): boolean {
 const SOCIAL_HOSTS: readonly string[] = [
   "youtube.com", "youtu.be", "tiktok.com", "facebook.com", "fb.com", "instagram.com",
   "twitter.com", "x.com", "threads.net", "t.me", "telegram.me", "reddit.com", "pinterest.com",
-  "linkedin.com",
+  "linkedin.com", "snapchat.com",
 ];
 /** A platform that hosts other people's listings is not the seller, and its price is not the price. */
 const MARKETPLACE_HOSTS: readonly string[] = [
   "alibaba.com", "aliexpress.", "amazon.", "ebay.", "jumia.", "noon.", "olx.", "dubizzle.",
   "opensooq.", "souq.com", "etsy.com", "carousell.",
+  // Listings a price question actually gets back: property portals and car classifieds publish a seller's
+  // asking price. The policy already refused them while this list called them "unknown", which means
+  // "primary". Found by the domain diff on 20 Dec.
+  "aqarmap.com", "bayut.com", "propertyfinder.eg", "mls.com.eg", "contactcars.com", "hatla2ee.com",
 ];
 /** A page that collects other pages' prices and publishes none of its own. */
 const AGGREGATOR_HOSTS: readonly string[] = [

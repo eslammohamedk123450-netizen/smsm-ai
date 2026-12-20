@@ -20,6 +20,7 @@
 // It reads rows and returns a verdict per row with the reason in words, because the reason is what the
 // benchmark lane prints when it measures this on the live provider.
 
+import { classifyPriceSource } from "./egypt_grounding.ts";
 export type PolicyRow = {
   url: string;
   title?: string | null;
@@ -45,6 +46,21 @@ export type PolicyVerdict = {
 };
 
 /** Classifieds and marketplaces: the number is a seller's asking price, not a market price. */
+/**
+ * The refusal half of this file derives from the grounding's classification, because a marketplace does not
+ * stop being one when its domain ends in .eg. Found by the domain diff on 20 Dec: `jumia.com.eg` and
+ * `noon.com.eg` were refused by the grounding and kept here, and YouTube was kept in news mode because the
+ * only rule refusing it was "not Egyptian". The lists below stay as the names this file knows on its own;
+ * they no longer decide alone.
+ */
+const NON_SOURCE_KINDS = new Set(["social", "marketplace", "aggregator"]);
+
+const WHY_NOT_A_SOURCE: Record<string, string> = {
+  social: "صفحة سوشيال: مش مصدر لرقم",
+  marketplace: "إعلان مبيعات: الرقم سعر بائع مش سعر سوق",
+  aggregator: "مجمّع أسعار: بيجمع أسعار غيره ومش بينشر سعر",
+};
+
 const CLASSIFIEDS = new Set([
   "opensooq.com", "eg.opensooq.com", "dubizzle.com", "dubizzle.com.eg", "olx.com.eg", "olx.com",
   "hatla2ee.com", "contactcars.com", "aqarmap.com", "propertyfinder.eg", "bayut.com", "mls.com.eg",
@@ -65,6 +81,10 @@ const EGYPTIAN_HOSTS = new Set([
   // Measured 19 Dec on real Tavily rows: fawsil.com was dropped as foreign on the very question the
   // map names it for. An Egyptian source is not a domain suffix.
   "fawsil.com",
+  // Egyptian outlets that carry no .eg suffix. They were refused as foreign until the domain diff of 20 Dec,
+  // which is the one thing that rule could not see: it decided foreignness by absence from this list.
+  "shorouknews.com", "elbalad.news", "alborsanews.com", "amwalalghad.com", "masr360.com",
+  "mobtada.com", "dostor.org", "alwafd.news", "aitnews.com", "enterprise.press",
 ]);
 
 /**
@@ -133,6 +153,11 @@ export function applySourcePolicy(
     };
     if (!host) {
       verdict(false, 99, "رابط مش مقروء: مش عارف النطاق");
+      continue;
+    }
+    const kind = classifyPriceSource(row.url);
+    if (NON_SOURCE_KINDS.has(kind)) {
+      verdict(false, 99, WHY_NOT_A_SOURCE[kind] ?? "الصفحة دي مش مصدر لرقم");
       continue;
     }
     if (CLASSIFIEDS.has(host) || [...CLASSIFIEDS].some((known) => host.endsWith(`.${known}`))) {
