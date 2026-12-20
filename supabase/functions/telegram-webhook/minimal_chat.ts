@@ -27,7 +27,7 @@ import { enqueueMemoryJudgement, finishMemoryWrite, keepAlive, memoryBlockForTur
 import { stampTurnMemory } from "../_shared/memory_stamp.ts";
 import { readPage, safeHttpUrl } from "../ai-router/skills/lib/web.ts";
 import { carriesLink, firstLink, pageNote, type PageReading } from "./link_turn.ts";
-import { currentDateLine, todayIso } from "../_shared/current_date.ts";
+import { DEFAULT_TURN_TIMEZONE, currentDateLine, todayIso } from "../_shared/current_date.ts";
 import { gmailReadTool } from "../_shared/gmail_read.ts";
 import { calendarReadTool } from "../_shared/calendar_read.ts";
 import { driveReadTool } from "../_shared/drive_read.ts";
@@ -58,6 +58,8 @@ import {
   recordDirectStep,
   writeDirectResume,
 } from "../_shared/direct_loop_store.ts";
+import { publishedDate } from "../_shared/egypt_grounding.ts";
+import { priceDateClause } from "../_shared/source_quality.ts";
 
 /**
  * The persona he approved, character for character as the minimal-chat lane measured it
@@ -1067,6 +1069,31 @@ export function sourcesLineFor(rows: readonly { url?: string | null; title?: str
   })));
 }
 
+/**
+ * The sentence a price answer owes when its newest price is older than its subject allows - on this door too.
+ *
+ * Measured on v607: «الدولار بكام النهاردة» answered from a page dated 2026-09-30 beside the word «النهاردة».
+ * The router's digest has carried this sentence since the window landed; this door did not, so the same
+ * question could be dated on one door and undated on the other. The date is what stops an old number from
+ * reading as a current one, so it cannot live on one door only.
+ *
+ * It says nothing about removing the row: the old price is real information, and the sources line below
+ * still carries its url and its date.
+ */
+export function priceDateSentenceFor(
+  rows: readonly { published?: string | null }[],
+  question: string,
+  now: Date = new Date(),
+): string | null {
+  const dates = rows
+    .map((row) => publishedDate(String(row.published ?? "")) ?? "")
+    .filter((date) => date.length > 0)
+    .sort();
+  const newest = dates.at(-1) ?? "";
+  const sentence = priceDateClause(newest, todayIso(now, DEFAULT_TURN_TIMEZONE), String(question ?? ""));
+  return sentence.length > 0 ? sentence : null;
+}
+
 export function workSentenceFor(steps: readonly { tool: string; status: string }[]): string | null {
   const done = steps.filter((step) => step.status === "ok");
   if (done.length === 0) return null;
@@ -1838,8 +1865,12 @@ async function askMinimalChatTurn(
     // The sources line is written here, from the rows the turn opened, and not by her: measured on
     // T6, the rows carried a url and a date and the answer carried neither. Appended after her words
     // so nothing she wrote can remove it, and empty when the turn searched nothing.
-    const sources = sourcesLineFor(searchRowsFrom(loop.evidence));
-    const delivered = [spoken, workLine, sources].filter((part) => part && part.length > 0).join("\n\n");
+    const rows = searchRowsFrom(loop.evidence);
+    const sources = sourcesLineFor(rows);
+    // The date before the list: a number whose source is old is dated in the sentence and still linked in
+    // the list, the same shape the router's digest produces for the same question.
+    const priceDated = priceDateSentenceFor(rows, input.message);
+    const delivered = [spoken, workLine, priceDated, sources].filter((part) => part && part.length > 0).join("\n\n");
     // An empty answer is not a success. Until 16 Dec this row was written as "success" before the
     // sentence was even chosen, so a third of the direct path's turns failed while its own record said
     // they had succeeded - and the only trace was a sentence that never reached the table. The status
