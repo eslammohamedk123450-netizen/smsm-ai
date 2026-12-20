@@ -297,6 +297,14 @@ step "no rollback file in migrations" rollback_check
 # A rollback that cannot run is worse than one that is missing: it reads as an escape hatch and is
 # not one. The check above looks at where the files must NOT be; this one opens where they are.
 step "every rollback file is a closed statement" node scripts/check-rollbacks.mjs
+# The step above opens the rollback files that exist. It cannot see a migration that has none: on 20 Dec
+# three landed with no rollback and the gate was green, because nothing asked the question. This asks it,
+# against a committed list whose header may only shrink - a migration added to that list has to lower the
+# number in the same edit, which is a diff a reviewer sees.
+migration_rollbacks() {
+  bash "$repo_root/scripts/migration_rollbacks.sh" --repo "$repo_root"
+}
+step "every migration has a way back, or is on the list" migration_rollbacks
 step "model policy (no provider id in code)" node scripts/check-model-policy.mjs
 step "one bar, one sheet" node scripts/check-solina-nav.mjs
 step "skill gate is fresh" "$deno_bin" run --allow-env --allow-net --allow-read --node-modules-dir=auto supabase/functions/ai-router/skills/skills_verify.ts
