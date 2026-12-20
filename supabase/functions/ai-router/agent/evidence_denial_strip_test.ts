@@ -9,7 +9,7 @@
 // answers anyway, and a draft whose whole body is the denial.
 
 import { assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
-import { deniesHeldEvidence, reviewerApprovedTheDraft, reviewVerdictRow, stripDenyingSentences, verdictContradictsItsFeedback } from "./withheld.ts";
+import { deniesHeldEvidence, feedbackNamesADefect, reviewerApprovedTheDraft, reviewVerdictRow, stripDenyingSentences, verdictContradictsItsFeedback } from "./withheld.ts";
 
 const MAIL_ROWS = [{ tool: "gmail.search", result: JSON.stringify([{ subject: "الصيانة اتأجلت للخميس", from: "landlord@example.test" }]) }];
 
@@ -136,5 +136,26 @@ Deno.test("a clean approval is not a contradiction", () => {
     "The draft says you confirmed receipt of the report, but the request asks for a reply stating the report is ready and attached. Rewrite the response to say the report is prepared and attached.",
   ]) {
     assertEquals(verdictContradictsItsFeedback({ verdict: "approved", feedback }), false);
+  }
+});
+
+Deno.test("an objection that names no defect does not buy a repair step", () => {
+  // The measured shape, 20 Dec `37f3d1b3`: `rejected` beside a sentence that only praises. There is
+  // nothing in it to repair, and the owner's rule is that this shape is withheld or served as
+  // review_unavailable, never sent to the planner.
+  assertEquals(
+    feedbackNamesADefect(
+      "The answer correctly explains the lack of email-sending capability, provides a suitable email draft, and does not expose any private data.",
+    ),
+    false,
+  );
+  // The shape that does buy the step: the objection names what is wrong.
+  for (const feedback of [
+    "The draft says you confirmed receipt of the report, but the request asks for a reply stating the report is ready and attached.",
+    "The price comes from another market, which is wrong for Egypt.",
+    "الرد بيقول إنه بعت الإيميل، بس مفيش أداة إرسال اشتغلت.",
+    "السعر ده من سوق تاني، وده غلط لمصر.",
+  ]) {
+    assertEquals(feedbackNamesADefect(feedback), true);
   }
 });

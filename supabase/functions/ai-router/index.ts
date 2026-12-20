@@ -6229,6 +6229,8 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
     // with no call in tool_execution_logs while the family was offered and the tool was on the surface.
     let claimRetryUsed = 0;
     let reviewUnavailable = false;
+    // A contradiction whose objection names no defect: nothing to repair, so it does not buy a step.
+    let contradictionWithoutDefect = false;
     let freshnessOutcome: string | null = null;
     // Teeth on the wording: if the evidence is older than today and the draft
     // still calls the figure today's or the latest, it goes back once with the
@@ -6606,11 +6608,24 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
               );
               reviewerVerdictParsed = false;
               reviewUnavailable = true;
-              // Not approved. A contradiction is "no verdict", so the draft is not served on it: it goes
-              // to the one repair step with the feedback as the objection, and what comes back is
-              // verified by quoteProvesTheVerdict. If the repair does not stand, the rejection path
-              // withholds - which is the safe direction when nobody actually judged the draft.
+              // Not approved. A contradiction is "no verdict", so the draft is not served on it. Whether
+              // it buys the repair step depends on whether the sentence names anything wrong: an
+              // objection with a defect in it gives the repair something to fix, and an objection that
+              // is all praise gives it nothing. Measured 20 Dec, `37f3d1b3`: "The answer correctly
+              // explains ... and does not expose any private data" as the feedback beside `rejected` -
+              // paying a planner step for that is the cost this turn is trying not to spend. So the
+              // no-defect shape is withheld with the row saying nobody judged it, and only the shape
+              // that names a defect is repaired and then verified by quoteProvesTheVerdict.
+              contradictionWithoutDefect = !feedbackNamesADefect(reviewFeedback);
               reviewVerdict = "rejected";
+              if (contradictionWithoutDefect) {
+                await recordAnswerGate(
+                  "reviewer_contradiction_no_defect",
+                  content,
+                  content,
+                  `feedback=${reviewFeedback.slice(0, 180)} the objection names no defect, so no repair step is bought`,
+                );
+              }
             }
             if (unsupported.length > 0) {
               const repaired = stripClaimSentences(content, unsupported);
@@ -6636,7 +6651,7 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
                 `claims=${unsupported.length} saved_claim=${claimedSaved ? "yes" : "no"} emptied=${repaired.trim() ? "no" : "yes"} tools=${agentEvidence.map((entry) => entry.tool).join(",") || "none"}`,
               );
               content = served;
-            } else if (parsed.verdict === "rejected" && !feedbackQuotesDraft(reviewFeedback, content)) {
+            } else if (parsed.verdict === "rejected" && !contradictionWithoutDefect && !feedbackQuotesDraft(reviewFeedback, content)) {
               // A rejection that names no sentence is a verdict the draft cannot act on. It used to
               // cost the person a good reply - T7, 18 Dec: a sound draft, rejected, feedback that named
               // no defect. It degrades to a repair instead, and the row says why.
@@ -6879,7 +6894,7 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
       // additional info", served to the person as a failure line over a draft that was one step away.
       // Every refusal that day arrived as `rejected`, so the repair covered none of them until this
       // branch had it too.
-      const rejectedRepair = reviewVerdict === "rejected" && rejectionBuysARepair({
+      const rejectedRepair = reviewVerdict === "rejected" && !contradictionWithoutDefect && rejectionBuysARepair({
         feedback: reviewFeedback,
         quotesTheDraft: reviewFeedback.trim().length > 0 && feedbackQuotesDraft(reviewFeedback, content),
         claimsEmptiedTheReply,
@@ -8874,7 +8889,7 @@ import { leakGuard, redactLeakedIdentifiers } from "./agent/leak_guard.ts";
 import { addressesIn } from "../_shared/account_masking.ts";
 import { dropSelfConversions } from "./agent/row_quality.ts";
 import { createTurnClock, type TurnClock } from "./agent/turn_phases.ts";
-import { deniesHeldEvidence, evidenceRetryMessages, EVIDENCE_RETRY_BUDGET_MS, reviewRecord, reviewerApprovedTheDraft, shouldRetryDeniedEvidence, shouldReviseAfterReview, stripDenyingSentences, turnStatusFields, withheldEvidenceText, WITHHELD_CODES, WITHHELD_TEXT, withheldCodeFor, type WithheldBy, reviewSkipReason, reviewVerdictRow, verdictContradictsItsFeedback } from "./agent/withheld.ts";
+import { deniesHeldEvidence, evidenceRetryMessages, EVIDENCE_RETRY_BUDGET_MS, reviewRecord, reviewerApprovedTheDraft, shouldRetryDeniedEvidence, shouldReviseAfterReview, stripDenyingSentences, turnStatusFields, withheldEvidenceText, WITHHELD_CODES, WITHHELD_TEXT, withheldCodeFor, type WithheldBy, reviewSkipReason, reviewVerdictRow, verdictContradictsItsFeedback, feedbackNamesADefect } from "./agent/withheld.ts";
 // The build id: the digest of the source this bundle was built from, injected by the bundling step
 // (see scripts/router-build-id.mjs). It answers "is the code that just answered me the code in this
 // tree" from the running function itself, not from a deploy log or a platform read.

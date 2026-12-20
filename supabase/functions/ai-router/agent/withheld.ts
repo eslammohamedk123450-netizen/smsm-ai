@@ -445,7 +445,33 @@ const NAMES_AN_INSTRUCTION = /\bshould\b|\bmust\b|\bremove\b|\binstead\b|asks th
  * first and the instruction was phrased as a defect rather than an order. A guard that reads shape
  * instead of meaning catches the good rejection and the bad one with the same efficiency.
  */
-const CONTRASTS = /\bbut\b|\bhowever\b|\bexcept\b|\balthough\b|\bwhile\b|\u0628\u0633\b|\u0644\u0643\u0646|\u0628\u0633 \u0627\u0646|\u0645\u0627 \u0639\u062f\u0627|\u064a\u0639\u064a\u0628|\u063a\u0644\u0637|\u0645\u0634 \u0645\u0636\u0628\u0648\u0637|\u0645\u0634 \u0645\u0648\u062c\u0648\u062f|\u0645\u0646 \u0633\u0648\u0642|\u0642\u062f\u064a\u0645|\u0645\u0634 \u0645\u062a\u0623\u0643\u062f/iu;
+// Arabic is not made of word characters, so `\b` never fires beside it: the v635 pattern carried
+// `بس\b` and could not match the most common Arabic contrast there is. Boundaries are written out.
+const AR = "\u0621-\u064A";
+const CONTRASTS = new RegExp(
+  [
+    "\\bbut\\b", "\\bhowever\\b", "\\bexcept\\b", "\\balthough\\b", "\\bwhile\\b",
+    `(?<![${AR}])بس(?![${AR}])`, `(?<![${AR}])لكن`, "بس ان", "ما عدا", "يعيب", "غلط",
+    "مش مضبوط", "مش موجود", "من سوق", "قديم", "مش متأكد", "\\bwrong\\b", "\\bstale\\b",
+  ].join("|"),
+  "iu",
+);
+
+/**
+ * Whether an objection names something wrong.
+ *
+ * A contradiction between the verdict and its sentence comes in two shapes, and they cost different
+ * things. "It is right, but the date is from another market" names a defect: the repair has an
+ * objection to work on. "The answer correctly explains the lack of email-sending capability, provides
+ * a suitable email draft, and does not expose any private data" names nothing: there is nothing to
+ * repair, and spending a planner step on it is the cost the owner called out on 20 Dec. That shape
+ * is withheld or served as review_unavailable, never sent to repair.
+ */
+export function feedbackNamesADefect(feedback: string): boolean {
+  const text = String(feedback ?? "").trim();
+  if (!text) return false;
+  return CONTRASTS.test(text) || NAMES_AN_INSTRUCTION.test(text);
+}
 
 export function verdictContradictsItsFeedback(input: {
   verdict: "approved" | "retry" | "rejected";
