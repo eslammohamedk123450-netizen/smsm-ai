@@ -108,6 +108,9 @@ else
   # Best effort: offline, the ref already on disk is what we have, and the step refuses if there is
   # none. What it must not do is read a local branch, which is as old as somebody's last checkout.
   git fetch -q origin release/v1 2>/dev/null || true
+  # The publish-branch step needs dev, and a ref that is only as fresh as somebody's last checkout is
+  # how a stale comparison passes. Offline the step refuses instead of guessing.
+  git fetch -q origin dev 2>/dev/null || true
   printf '== gate on %s %s (extracted, the clone is not touched)\n' "$(git rev-parse --short "$sha")" "$(git log -1 --format=%s "$sha")"
 fi
 
@@ -170,6 +173,29 @@ lane_carry() {
     --live "${LIVE_TIP_REF:-origin/release/v1}" --repo "$repo_root"
 }
 step "the tree carries every commit the branch carried" lane_carry
+# The publish has to come from dev, or from a branch already merged into it.
+#
+# Measured 20 Dec: the deploy lane committed on release/v1, release/v1 became what serves, and nothing
+# merged it back into dev. The live tree sat three days outside dev, telegram-webhook became unpublishable
+# because a recorded sha was not in the repo, and 38 files existed on one side only. The rule that would
+# have prevented it ("every commit on release/v1 merges back to dev the same day") was in one person's
+# head, and a rule in a head holds until the first person forgets. A step holds: publishing from a branch
+# that is not in dev is refused, and the refusal is measured on a fixture repository, in all three
+# directions, by exit code (supabase/functions/ai-router/dev_branch_check_test.ts).
+dev_branch() {
+  if [ "$mode" = "worktree" ]; then
+    echo "a working-tree gate is not a commit gate: the branch's relation to dev is not compared"
+    return 0
+  fi
+  if [ -n "$branch_name" ]; then
+    sh "$repo_root/scripts/dev_branch_check.sh" --repo "$repo_root" --rev "$sha" \
+      --dev "${DEV_REF:-origin/dev}" --branch "origin/${branch_name}"
+  else
+    sh "$repo_root/scripts/dev_branch_check.sh" --repo "$repo_root" --rev "$sha" \
+      --dev "${DEV_REF:-origin/dev}"
+  fi
+}
+step "the publish comes from a branch that is in dev" dev_branch
 # A rollback file in supabase/migrations would execute as a migration on the next push.
 step "no rollback file in migrations" rollback_check
 # A rollback that cannot run is worse than one that is missing: it reads as an escape hatch and is
