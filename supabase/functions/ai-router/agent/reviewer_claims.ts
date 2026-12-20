@@ -327,12 +327,33 @@ export function withheldLineFitsQuestion(question: string): boolean {
  * the person an answer for a complaint nobody can read. The rejected path already degrades an unquoted
  * verdict to a repair; a retry is the same verdict with a different label.
  */
-export type RetryOutcome = "stripped" | "served_backed" | "served_unquoted" | "withheld";
+export type RetryOutcome = "stripped" | "served_backed" | "served_claim_repaired" | "withheld";
 
-export function retryOutcome(input: { quotedSentences: number; repairedStands: boolean; figuresBacked: boolean }): RetryOutcome {
+/**
+ * Whether the reviewer's feedback accuses the draft of claiming an act it did not do.
+ *
+ * The owner's rule, 20 Dec: a defect the reviewer names in words is a real defect, and withholding on
+ * it is not an unknown objection - so an unquoted retry is not served as written. The one exception is
+ * a claim of an act: the claim guard already removes those sentences before the retry is reached, so
+ * the reply that goes out is the draft with the claim gone, and the row says which case it was.
+ */
+export function feedbackNamesActionClaim(feedback: string): boolean {
+  const said = String(feedback ?? "");
+  return /(claims? (that )?(a |the )?(search|read|note|reminder|save|saved|file)|claim(s|ed)? .{0,40}(searched|read|saved|wrote)|says it (saved|searched|read|wrote)|no tool (evidence|call|calls)|no tool was (called|used)|without (any )?tool (evidence|call)|tool evidence is (not )?present|fabricat|ادعاء|بتدعي)/iu.test(said);
+}
+
+export function retryOutcome(input: {
+  quotedSentences: number;
+  repairedStands: boolean;
+  figuresBacked: boolean;
+  feedbackNamesActionClaim?: boolean;
+}): RetryOutcome {
   if (input.quotedSentences > 0 && input.repairedStands) return "stripped";
   if (input.figuresBacked) return "served_backed";
-  if (input.quotedSentences === 0) return "served_unquoted";
+  // A retry that quotes nothing: the feedback decides. A claim of an act is repaired by the guard that
+  // already ran, and the reply is served; anything else it named is a real defect and the reply is
+  // withheld, as it was before.
+  if (input.quotedSentences === 0) return input.feedbackNamesActionClaim === true ? "served_claim_repaired" : "withheld";
   // Every sentence was quoted and removing them left nothing: the draft was the defect.
   return "withheld";
 }

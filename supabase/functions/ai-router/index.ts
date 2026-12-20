@@ -89,7 +89,7 @@ import { parseAgentDecision, parseAgentProseAnswer, runAgentLoop, type AgentLoop
 import { guardSearchClaims, replaceDeniedSearchAnswer } from "./agent/search_answer.ts";
 import { agentStepRow } from "./agent/step_row.ts";
 import { answerDeniesSearchRan, asksForASearch, composeSearchAnswer } from "./agent/search_answer.ts";
-import { claimsSaved, feedbackQuotesDraft, retryOutcome, stripClaimSentences, ungroundedFigureSentences, unsupportedActionClaims, verdictWithClaims, retryableClaim, withheldText } from "./agent/reviewer_claims.ts";
+import { claimsSaved, feedbackNamesActionClaim, feedbackQuotesDraft, retryOutcome, stripClaimSentences, ungroundedFigureSentences, unsupportedActionClaims, verdictWithClaims, retryableClaim, withheldText } from "./agent/reviewer_claims.ts";
 import { hasCapabilityEvidenceConflict, prioritizeModelCandidate, restrictModelsToAssignedRoute, type ModelCapabilityEvidence } from "./agent/model_routing.ts";
 import { isModelEligibleForRequest, modelSupportsRole as supportsModelRole } from "./agent/model_eligibility.ts";
 import { isKeyLevelFailure, recordKeyFailure, recordKeyTrouble, resolveModelKey, spreadToNextKey } from "./agent/provider_keys.ts";
@@ -6630,6 +6630,7 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
           quotedSentences: quoted.length,
           repairedStands: repairedByReview.trim().length > 0,
           figuresBacked: figureRows().length > 0 && figureGuard(content, figureRows()).refused !== true && hasWordsAfterSources(content),
+          feedbackNamesActionClaim: feedbackNamesActionClaim(refused),
         });
         if (retryResult === "stripped") {
           await recordAnswerGate(
@@ -6653,13 +6654,12 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
             `quoted=${quoted.length} feedback=${refused.slice(0, 160)}`,
           );
           reviewVerdict = "approved";
-        } else if (retryResult === "served_unquoted") {
-          // The reviewer asked for a retry and named no sentence of the draft. Nothing can be repaired
-          // from that, and withholding would take the answer away on a complaint nobody can read. The
-          // draft is served, and the row says why - measured 20 Dec on 67755b00, where 142 characters
-          // were withheld on a verdict that quoted nothing.
+        } else if (retryResult === "served_claim_repaired") {
+          // The reviewer named a claim of an act without quoting it. The claim guard already removed
+          // those sentences before this branch, so what is served is the draft without the claim - and
+          // the row says which case it was, because "served" and "withheld" were the only two before.
           await recordAnswerGate(
-            "reviewer_retry_unquoted_served",
+            "reviewer_retry_claim_named",
             content,
             content,
             `quoted=0 feedback=${refused.slice(0, 160) || "none"}`,
