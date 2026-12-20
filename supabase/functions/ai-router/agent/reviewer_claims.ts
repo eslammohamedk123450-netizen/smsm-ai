@@ -347,14 +347,21 @@ export function retryOutcome(input: {
   repairedStands: boolean;
   figuresBacked: boolean;
   feedbackNamesActionClaim?: boolean;
+  /** True only when the claim guard actually took a sentence out of this draft. */
+  claimRemoved?: boolean;
 }): RetryOutcome {
-  if (input.quotedSentences > 0 && input.repairedStands) return "stripped";
+  // A quoted verdict is decided first, and it is decided by what is left. A draft whose every sentence
+  // the reviewer named as the defect is the defect, whatever its figures: the backed-figures rule is
+  // about a draft the reviewer asked to rewrite, not about one they took apart. Measured 20 Dec - the
+  // order here had `figuresBacked` first, so a fully quoted draft with sourced figures was served as
+  // written while the comment above it promised the opposite.
+  if (input.quotedSentences > 0) return input.repairedStands ? "stripped" : "withheld";
   if (input.figuresBacked) return "served_backed";
-  // A retry that quotes nothing: the feedback decides. A claim of an act is repaired by the guard that
-  // already ran, and the reply is served; anything else it named is a real defect and the reply is
-  // withheld, as it was before.
-  if (input.quotedSentences === 0) return input.feedbackNamesActionClaim === true ? "served_claim_repaired" : "withheld";
-  // Every sentence was quoted and removing them left nothing: the draft was the defect.
+  // A retry that quotes nothing: the feedback decides. A claim of an act is served only when the claim
+  // guard really removed a sentence - the reviewer saying "it claims a search" is not evidence that
+  // anything was taken out, and a row that says repaired while serving the claim is the lie this whole
+  // path exists to prevent.
+  if (input.feedbackNamesActionClaim === true) return input.claimRemoved === true ? "served_claim_repaired" : "withheld";
   return "withheld";
 }
 

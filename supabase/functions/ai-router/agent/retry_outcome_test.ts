@@ -16,7 +16,7 @@ Deno.test("a draft on the wrong topic, named without a quote, is withheld", () =
   const feedback = "The draft is about gold prices, but the question asked for news about AI. Wrong topic.";
   assertEquals(feedbackNamesActionClaim(feedback), false, "a topic defect was read as a claim of an act");
   assertEquals(
-    retryOutcome({ quotedSentences: 0, repairedStands: false, figuresBacked: false, feedbackNamesActionClaim: feedbackNamesActionClaim(feedback) }),
+    retryOutcome({ quotedSentences: 0, repairedStands: false, figuresBacked: false, feedbackNamesActionClaim: feedbackNamesActionClaim(feedback), claimRemoved: false }),
     "withheld",
     "a draft the reviewer called off-topic was served",
   );
@@ -27,7 +27,7 @@ Deno.test("a draft that claims a search, named without a quote, is served once t
   const feedback = "The answer claims a search was performed but no tool evidence is present.";
   assertEquals(feedbackNamesActionClaim(feedback), true, "an accusation of claiming a search was not read as one");
   assertEquals(
-    retryOutcome({ quotedSentences: 0, repairedStands: false, figuresBacked: false, feedbackNamesActionClaim: feedbackNamesActionClaim(feedback) }),
+    retryOutcome({ quotedSentences: 0, repairedStands: false, figuresBacked: false, feedbackNamesActionClaim: feedbackNamesActionClaim(feedback), claimRemoved: true }),
     "served_claim_repaired",
     "a draft whose only defect is a claim was withheld",
   );
@@ -57,10 +57,37 @@ Deno.test("a retry that quotes a sentence still removes it, and a backed draft i
   assertEquals(retryOutcome({ quotedSentences: 3, repairedStands: false, figuresBacked: false }), "withheld");
 });
 
+Deno.test("a draft whose every sentence was named is withheld even when its figures are backed", () => {
+  // The owner's case, 20 Dec: the reviewer quoted the whole draft as the defect. The backed-figures
+  // rule is for a draft asked to be rewritten, not for one taken apart - and it must not depend on
+  // whether the figures happen to be in the rows.
+  assertEquals(retryOutcome({ quotedSentences: 3, repairedStands: false, figuresBacked: true }), "withheld");
+  assertEquals(retryOutcome({ quotedSentences: 3, repairedStands: false, figuresBacked: false }), "withheld");
+  // One sentence quoted and the rest standing is still a repair, backed figures or not.
+  assertEquals(retryOutcome({ quotedSentences: 1, repairedStands: true, figuresBacked: true }), "stripped");
+});
+
+Deno.test("a claim-named retry is served only when a sentence really came out", () => {
+  const feedback = "The answer claims a search was performed but no tool evidence is present.";
+  const named = feedbackNamesActionClaim(feedback);
+  assertEquals(named, true);
+  assertEquals(
+    retryOutcome({ quotedSentences: 0, repairedStands: false, figuresBacked: false, feedbackNamesActionClaim: named, claimRemoved: true }),
+    "served_claim_repaired",
+    "a claim that was really removed was withheld",
+  );
+  assertEquals(
+    retryOutcome({ quotedSentences: 0, repairedStands: false, figuresBacked: false, feedbackNamesActionClaim: named, claimRemoved: false }),
+    "withheld",
+    "the row would say repaired while the claim is still in the reply",
+  );
+});
+
 Deno.test("the turn records which of the four it did, and the verdict row carries the feedback it had", async () => {
   const source = await Deno.readTextFile(new URL("../index.ts", import.meta.url));
   assertEquals(source.includes("reviewer_retry_claim_named"), true, "a served claim-named retry leaves no row of its own");
   assertEquals(source.includes("const retryResult = retryOutcome({"), true, "the retry branch does not read the one helper");
   assertEquals(source.includes("feedbackNamesActionClaim: feedbackNamesActionClaim(refused)"), true, "the retry branch does not ask what the reviewer named");
+  assertEquals(source.includes("claimRemoved: claimSentencesRemoved > 0"), true, "the retry branch does not check that a sentence really came out");
   assertEquals(source.includes("feedback_chars: typeof parsed.feedback === \"string\" ? parsed.feedback.length : 0"), true, "the verdict row records the previous feedback's length");
 });

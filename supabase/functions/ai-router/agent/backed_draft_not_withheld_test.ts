@@ -17,7 +17,9 @@ Deno.test("the retry withholds only when the draft is not backed by the rows", a
   // served, never withheld.
   const { retryOutcome } = await import("./reviewer_claims.ts");
   assertEquals(retryOutcome({ quotedSentences: 0, repairedStands: false, figuresBacked: true }), "served_backed");
-  assertEquals(retryOutcome({ quotedSentences: 1, repairedStands: false, figuresBacked: true }), "served_backed");
+  // 20 Dec, the owner's correction: when the reviewer quoted every sentence as the defect, the draft is
+  // the defect and it is withheld - the backed-figures rule is for a rewrite that named no sentence.
+  assertEquals(retryOutcome({ quotedSentences: 1, repairedStands: false, figuresBacked: true }), "withheld");
   assertEquals(ROUTER.includes("figuresBacked: figureRows().length > 0 && figureGuard(content, figureRows()).refused !== true"), true, "the retry no longer asks the figure guard whether the draft is backed");
   assertEquals(ROUTER.includes("reviewer_retry_served_backed"), true, "a served backed draft leaves no row");
 });

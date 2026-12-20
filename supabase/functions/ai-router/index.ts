@@ -6072,6 +6072,8 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
     // True when the claim guard took the whole reply: the reviewer may have approved it, and the row
     // has to say which of the two happened (measured 19 Dec 11:19Z, request 5ba2dd13).
     let claimsEmptiedTheReply = false;
+    // Sentences the claim guard actually removed from this draft, for the retry branch's own row.
+    let claimSentencesRemoved = 0;
     // The search the claim retry made, reachable from the review stage that runs after it: the
     // reviewer's request for a search has to make the same call, not a second copy of it.
     let searchAvailable = false;
@@ -6450,7 +6452,11 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
               // sentence leaves a reply that says nothing about the thing they just told her, so the
               // truth takes its place: measured 19 Dec, T2, where the reply said «سجّلت ده» with zero
               // rows in agent_memories for that account.
-              const claimedSaved = unsupported.some((sentence) => claimsSaved(sentence));
+              // Whether a sentence actually came out of this draft. The retry branch reads it: a reviewer who
+      // says "it claims a search" is not evidence that the claim guard removed anything, and the row
+      // must not say repaired when the claim is still in the text.
+      claimSentencesRemoved = unsupported.length;
+      const claimedSaved = unsupported.some((sentence) => claimsSaved(sentence));
               const withHonestSave = claimedSaved && repaired.trim()
                 ? `${repaired.trimEnd()}\n\nمش قادرة أحفظ ده دلوقتي.`
                 : repaired;
@@ -6631,6 +6637,7 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
           repairedStands: repairedByReview.trim().length > 0,
           figuresBacked: figureRows().length > 0 && figureGuard(content, figureRows()).refused !== true && hasWordsAfterSources(content),
           feedbackNamesActionClaim: feedbackNamesActionClaim(refused),
+          claimRemoved: claimSentencesRemoved > 0,
         });
         if (retryResult === "stripped") {
           await recordAnswerGate(
