@@ -19,3 +19,26 @@ export function reviewRepairIsWorthATry(input: { remainingMs: number; correction
   if (!Number.isFinite(input.correctionsUsed) || input.correctionsUsed < 0) return false;
   return input.correctionsUsed < REVIEW_REPAIR_MAX_CORRECTIONS;
 }
+
+/**
+ * Whether the answer the repair step produced may be served.
+ *
+ * A new answer is new content, and the guards judge content: the draft that came out of the first
+ * planner pass was checked by `figure_guard`, by the evidence-denial check and by the leak check
+ * before it could be served, so a second pass that skipped them would serve an invented figure the
+ * first draft would have been stopped for. Measured 20 Dec by the reviewer on v623: the repair
+ * replaced `content` after `figure_guard` had already run, and nothing re-read the new text.
+ *
+ * The leak check is not here because it runs again at serve time on whatever `content` holds by then;
+ * these two do not, so they are asked here by the caller and answered as booleans.
+ */
+export function repairedAnswerMayBeServed(input: {
+  answer: string;
+  deniesHeldEvidence: boolean;
+  figureRefused: boolean;
+}): boolean {
+  if (!String(input.answer ?? "").trim()) return false;
+  if (input.deniesHeldEvidence) return false;
+  if (input.figureRefused) return false;
+  return true;
+}

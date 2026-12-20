@@ -5833,11 +5833,27 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
       // work was done is the failure this exists to remove.
       const repair = await runInTurn({ wallClockMs: remainingMs, nowMs: Date.now() }, () => agentLoopRun(2, undefined));
       const answer = String((repair as { answer?: string }).answer ?? "").trim();
-      if (!answer) return null;
+      // A new answer is new content, so it passes the guards the first draft passed. `figure_guard`
+      // and the evidence-denial check run once, before the review, so a second planner pass that
+      // replaced the text would otherwise carry an invented figure past both. Measured 20 Dec on v623
+      // by the reviewer: the repair served whatever the second pass wrote.
       const held = agentEvidence.map((entry) => ({ tool: entry.tool, result: entry.result }));
-      // The repaired answer is judged exactly as the draft was: it may not deny the evidence the turn
-      // holds either.
-      if (deniesHeldEvidence(answer, held)) return null;
+      const figures = figureGuard(answer, figureRows());
+      if (!repairedAnswerMayBeServed({
+        answer,
+        deniesHeldEvidence: deniesHeldEvidence(answer, held),
+        figureRefused: figures.refused === true,
+      })) {
+        if (figures.refused) {
+          await recordAnswerGate(
+            "reviewer_retry_replanned_refused",
+            content,
+            withheldText(answer, latestUserMessage),
+            `figures=${figures.figures.join(",")} supported=${figures.supported.join(",")} the repaired answer carried a figure the turn's rows do not back`,
+          );
+        }
+        return null;
+      }
       return answer;
     };
     let agentCancellationObserved = loopResult.status === "cancelled";
@@ -8685,7 +8701,7 @@ import { isConcreteSearchQuery, normalizeSearchQuery } from "../_shared/search_i
 import { applySourcePolicy, figureDateSentence, type Subject } from "../_shared/source_policy.ts";
 import { TURN_WALL_CLOCK_MS, clampedCallTimeout } from "./agent/turn_budget.ts";
 import { runInTurn, turnDeadlineAtMs } from "./agent/turn_clock.ts";
-import { reviewRepairIsWorthATry } from "./agent/review_repair.ts";
+import { repairedAnswerMayBeServed, reviewRepairIsWorthATry } from "./agent/review_repair.ts";
 import { appAskIn, connectionBlock, connectionCapabilities, connectionSnapshotFor, lastConnectionState, servicesNamedIn } from "./connection_context.ts";
 import { connectorReadLanded, sameServiceReadTool } from "./read_landed.ts";
 import { readConnectionState } from "./connection_state.ts";
