@@ -123,22 +123,17 @@ Deno.test("praise followed by a defect is a precise rejection, not a contradicti
   }
 });
 
-Deno.test("an approval that orders a rewrite is a contradiction, not an approval", () => {
-  // Measured 20 Dec, `d04b0437` on v635: the reviewer's own sentence asks for the draft to be redone
-  // and the parsed verdict was `approved`. Serving that draft is the wrong answer under a green light.
-  assertEquals(
-    verdictContradictsItsFeedback({
-      verdict: "approved",
-      feedback:
-        "The draft says you confirmed receipt of the report, but the request asks for a reply stating the report is ready and attached. Rewrite the response to say the report is prepared and attached, keeping it formal and concise.",
-    }),
-    true,
-  );
-  // Approvals whose sentence asks for nothing are approvals, and the three measured on v635 are the test.
+Deno.test("a clean approval is not a contradiction", () => {
+  // The three approvals measured on v635 are the test: they must not be read as contradictions and
+  // sent back into repair. The fourth shape - an approval beside a rewrite order - was measured on
+  // `d04b0437` and turned out to be the same turn's earlier rejection, repaired and then approved
+  // (gate rows 18:46:08 reviewer_verdict, 18:46:23 reviewer_repair_covered), so it is not an approval
+  // at all and there is no evidence for an approved-direction guard.
   for (const feedback of [
     "The response provides a suitable rental extension letter as requested, aligns with the tone.",
     "The draft provides a concise apology without emojis, matching the request.",
     "The answer correctly notes the tool limitation, provides a suitable email draft, and does not expose personal data.",
+    "The draft says you confirmed receipt of the report, but the request asks for a reply stating the report is ready and attached. Rewrite the response to say the report is prepared and attached.",
   ]) {
     assertEquals(verdictContradictsItsFeedback({ verdict: "approved", feedback }), false);
   }

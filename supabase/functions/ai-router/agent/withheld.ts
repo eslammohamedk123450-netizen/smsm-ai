@@ -447,23 +447,23 @@ const NAMES_AN_INSTRUCTION = /\bshould\b|\bmust\b|\bremove\b|\binstead\b|asks th
  */
 const CONTRASTS = /\bbut\b|\bhowever\b|\bexcept\b|\balthough\b|\bwhile\b|\u0628\u0633\b|\u0644\u0643\u0646|\u0628\u0633 \u0627\u0646|\u0645\u0627 \u0639\u062f\u0627|\u064a\u0639\u064a\u0628|\u063a\u0644\u0637|\u0645\u0634 \u0645\u0636\u0628\u0648\u0637|\u0645\u0634 \u0645\u0648\u062c\u0648\u062f|\u0645\u0646 \u0633\u0648\u0642|\u0642\u062f\u064a\u0645|\u0645\u0634 \u0645\u062a\u0623\u0643\u062f/iu;
 
-const REWRITE_DEMAND = /\brewrite\b|\bcorrect(?:ed)? (?:it|the|this)\b|\bchange (?:it|the|this)\b|\bshould (?:say|state|include|be|not)\b|\bmust (?:say|state|include|be|not)\b|\bremove\b|\binstead\b|\bis missing\b|\bfails to\b|\bdoes not (?:say|state|include|mention|match)\b/iu;
-const DEFECT_AFTER_PRAISE = /\bbut the (?:request|user|draft|answer|response)\b|\bbut it\b|\bhowever\b/iu;
-
 export function verdictContradictsItsFeedback(input: {
   verdict: "approved" | "retry" | "rejected";
   feedback: string;
 }): boolean {
   const feedback = String(input.feedback ?? "").trim();
   if (!feedback) return false;
-  if (input.verdict === "approved") {
-    // The other direction of the same contradiction. Measured 20 Dec, `d04b0437`: verdict `approved`
-    // with "The draft says you confirmed receipt of the report, but the request asks for a reply
-    // stating the report is ready and attached. Rewrite the response to say ..." - an approval whose
-    // own sentence orders a rewrite is not an approval, and serving it is how a wrong draft goes out
-    // under a green light.
-    return REWRITE_DEMAND.test(feedback) || DEFECT_AFTER_PRAISE.test(feedback);
-  }
+  // An approval is not a contradiction, and this line was briefly replaced with the opposite reading.
+  // Measured 20 Dec, `d04b0437`: the metadata showed `review_verdict: approved` beside "Rewrite the
+  // response to say the report is prepared and attached", and that looked like an approval ordering a
+  // rewrite. It was not. The gate rows for the same turn are `answer_stage:reviewer_verdict` at
+  // 18:46:08 followed by `answer_gate:reviewer_repair_covered` at 18:46:23: the reviewer rejected, the
+  // repair ran and covered the objection, and `approved` is the state after the repair while
+  // `review_feedback` still carries the objection that drove it. A guard built on that reading would
+  // send every repaired-and-approved answer back into repair, so it is not here. If a pass ever does
+  // come back `approved` carrying an order to rewrite, that is a real contradiction and it needs its
+  // own evidence, not an inference from a row whose two fields come from different moments.
+  if (input.verdict === "approved") return false;
   if (NAMES_AN_INSTRUCTION.test(feedback)) return false;
   // A contrast or a named defect means the sentence is doing the reviewer's work, not contradicting it.
   if (CONTRASTS.test(feedback)) return false;
