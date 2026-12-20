@@ -60,6 +60,12 @@ Written after the 02:00 outage on 13 Dec 2026, when a feature lane deployed `ai-
    existed only on the live branch. The gate refuses a commit that is not in `dev` with
    `publishing from a branch that is not in dev - merge it first`.
 
+   **In a rollback, the `gate=` blob in the record is not proof of which gate ran.** The gate takes the
+   blob from the extracted tree, so `gate=` names the gate of the commit being rolled back to, not the
+   gate that actually ran. That is old behaviour and it is consistent with the reader that checks the
+   record (`deploy-functions.sh` compares against the same blob), but it means the line is not evidence
+   in a rollback run. A line in the record that looks like proof and is not is worse than a missing one.
+
    **A rollback is the one exception, and it has to say so.** `--rollback` with `--function <slug>`
    lets a commit outside `dev` through only when its tree is a point `deploy_log` records as having
    served that function (resolved through `scripts/deploy-equivalents.txt` when the recorded sha is in

@@ -136,6 +136,10 @@ else
   tree="$(mktemp -d)"
   # One EXIT trap for the whole gate: a second `trap ... EXIT` replaces this one, and the extraction
   # directory would be left behind. Measured on 20 Dec: a successful run leaked one /tmp dir that way.
+  #
+  # The fix itself is not measured: the box it was written on held 142 entries from earlier runs, so
+  # "no new entry per run" could not be said with a clean count. To measure it, count the entries before
+  # and after one run on a machine with nothing else in /tmp - not on the one that has the old junk.
   trap 'rm -rf "$tree"; rm -f "${migration_summary:-}"' EXIT
   git archive "$sha" | tar -x -C "$tree" || { echo "gate: cannot extract $sha" >&2; exit 2; }
   record="$(git rev-parse --absolute-git-dir)/gate/$(git rev-parse --short "$sha").txt"
