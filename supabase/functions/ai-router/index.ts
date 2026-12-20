@@ -975,7 +975,10 @@ function lastResortClient(): any | null {
   return createClient(url, key, { auth: { persistSession: false, autoRefreshToken: false } });
 }
 
-async function handleRequest(req: Request, turnClock: TurnClock = createTurnClock()): Promise<Response> {
+// Exported so a test can drive one whole turn through the real handler, with the rows it reads
+// replaced. Without this the only way to measure a change is publish, measure, roll back: one
+// publish and thirteen live turns per experiment (measured 20 Dec).
+export async function handleRequest(req: Request, turnClock: TurnClock = createTurnClock()): Promise<Response> {
   if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeadersFor(req) });
   if (req.method !== "POST") return jsonResponse({ error: "Method not allowed; use POST." }, 405);
 
@@ -8444,7 +8447,9 @@ async function judgeDeliveredTurn(
   }
 }
 
-Deno.serve(async (req: Request) => {
+// The server starts only when this file is the program. A test that imports the handler must not
+// open a listener, and 39 files read this file as text without ever running it.
+if (import.meta.main) Deno.serve(async (req: Request) => {
   try {
     return await handleRequest(req);
   } catch (error) {
