@@ -84,3 +84,20 @@ export function canStartStep(input: { remainingMs: number; typicalMs: number; bu
   }
   return input.remainingMs > input.typicalMs;
 }
+
+/**
+ * Whether a model call may start with the budget it was handed.
+ *
+ * The turn's clock was added on 19 Dec and then missed twice on 20 Dec, both times because a new call
+ * site was written outside `runInTurn`: the repair step's verification ran with no deadline and took
+ * the pool's full timeout. A rule kept in a comment is a rule that the next call site does not read, so
+ * the budget is a required argument of `collectStep` and this is the check it runs first: no deadline,
+ * or a deadline already passed, and the call is refused before a provider is contacted.
+ *
+ * Refusing is the safe direction here: a call that cannot be bounded is a call that can outlive the
+ * turn, and a turn that outlives the platform leaves its rows `running` for good.
+ */
+export function callBudgetAllowsStart(input: { deadlineAtMs: number; nowMs: number }): boolean {
+  if (!Number.isFinite(input.deadlineAtMs) || !Number.isFinite(input.nowMs)) return false;
+  return input.deadlineAtMs - input.nowMs > 0;
+}

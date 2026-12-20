@@ -3214,7 +3214,14 @@ export async function handleRequest(req: Request, turnClock: TurnClock = createT
     candidate: Candidate,
     timeoutMs: number,
     maxChars: number,
+    // Required, so a new call site cannot compile without saying what time it has: the turn's clock was
+    // missed twice by calls written outside runInTurn, and a rule in a comment is one the next site does
+    // not read.
+    budget: { deadlineAtMs: number },
   ): Promise<{ ready: ReadyCandidate | null; collected: { content: string; reason: "repetition" | "max_output" | null } | null }> => {
+    // Refused before a provider is contacted: a call with no budget can outlive the turn, and a turn
+    // that outlives the platform leaves its rows `running` for good.
+    if (!callBudgetAllowsStart({ deadlineAtMs: budget.deadlineAtMs, nowMs: Date.now() })) return { ready: null, collected: null };
     let ready = await firstReady([candidate], timeoutMs, recordAttempt, countModelStarts, req.signal);
     if (!ready) return { ready: null, collected: null };
     try {
@@ -4606,6 +4613,11 @@ export async function handleRequest(req: Request, turnClock: TurnClock = createT
     // rule are decided there, where they can be read and tested without the whole request.
     const describeEvidenceSources = (): string => buildEvidenceDigest(agentEvidence, { question: latestUserMessage });
     const agentStartedAt = Date.now();
+    // The budget every model call is handed: the loop's own deadline when a loop is running, and the
+    // turn's deadline when the call runs after the loop has closed - the review, the summary, the
+    // repair and its check all do. `turnDeadlineAtMs()` is 0 there, which is exactly how the clock was
+    // missed twice on 20 Dec.
+    const turnBudget = () => ({ deadlineAtMs: turnDeadlineAtMs() > 0 ? turnDeadlineAtMs() : agentStartedAt + TURN_WALL_CLOCK_MS });
     let lastPlannerFailureDetail: string | null = null;
     const plan = async (history: Array<{ role: string; content: string }>, _offeredAtEntry: AgentTool[], step: number) => {
       let plannerAttemptCount = 0;
@@ -4804,7 +4816,7 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
           // model widens what is offered, a fallback to an unmeasured one narrows it, and either
           // way the loop checks the decision against the list this attempt was really given.
           policyTools = gatedSurfaceFor(baseCandidate.model.model_identifier);
-          const collectedStep = await collectStep(makePlanningCandidate(baseCandidate), pool.timeoutMs, 8000);
+          const collectedStep = await collectStep(makePlanningCandidate(baseCandidate), pool.timeoutMs, 8000, turnBudget());
           const ready = collectedStep.ready;
           const collected = collectedStep.collected;
           if (!ready || !collected) {
@@ -5988,7 +6000,7 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
           if (plannerCandidatesUsed.some((used) => used.model.id === baseCandidate.model.id)) continue;
           if (agentCancellationObserved || await checkAgentCancellation()) { agentCancellationObserved = true; return false; }
           const candidate: Candidate = { ...baseCandidate, requestMessages: providerMessagesForModel(checkMessages, []), usageStepKey: "reviewer-repair-check", temperature: 0, maxTokens: maxTokensForModel(baseCandidate.model.model_identifier, REVIEWER_BUDGET), inputTokens: 0, outputTokens: 0, personaEnabled: false, jsonMode: true, responseSchema: REVIEW_VERDICT_SCHEMA };
-          const collectedStep = await collectStep(candidate, pool.timeoutMs, 2000);
+          const collectedStep = await collectStep(candidate, pool.timeoutMs, 2000, turnBudget());
           if (!collectedStep.ready || !collectedStep.collected) continue;
           const parsed = parseReviewerVerdict(collectedStep.collected.content);
           if (!parsed) continue;
@@ -6155,7 +6167,7 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
             inputTokens: 0,
             outputTokens: 0,
           };
-          const collectedStep = await collectStep(candidate, pool.timeoutMs, 8000);
+          const collectedStep = await collectStep(candidate, pool.timeoutMs, 8000, turnBudget());
           const ready = collectedStep.ready;
           const collected = collectedStep.collected;
           if (!ready || !collected) continue;
@@ -6363,7 +6375,7 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
             if (plannerCandidatesUsed.some((used) => used.model.id === baseCandidate.model.id)) continue;
             if (agentCancellationObserved || await checkAgentCancellation()) { agentCancellationObserved = true; break; }
             const candidate: Candidate = { ...baseCandidate, requestMessages: providerMessagesForModel(reviewMessages, []), usageStepKey: "reviewer", temperature: 0, maxTokens: maxTokensForModel(baseCandidate.model.model_identifier, REVIEWER_BUDGET), inputTokens: 0, outputTokens: 0, personaEnabled: false, jsonMode: true, responseSchema: REVIEW_VERDICT_SCHEMA };
-            const collectedStep = await collectStep(candidate, pool.timeoutMs, 2000);
+            const collectedStep = await collectStep(candidate, pool.timeoutMs, 2000, turnBudget());
             const ready = collectedStep.ready;
             const collected = collectedStep.collected;
             // An attempt is a call made, not a reply received. Counting it after this line made a
@@ -7240,7 +7252,7 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
             inputTokens: 0,
             outputTokens: 0,
           };
-          const step = await collectStep(candidate, pool.timeoutMs, 8000);
+          const step = await collectStep(candidate, pool.timeoutMs, 8000, turnBudget());
           const ready = step.ready;
           if (!ready || !step.collected) continue;
           const written = step.collected.content.trim();
@@ -7336,7 +7348,7 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
           for (const baseCandidate of pool.candidates) {
             if (await checkAgentCancellation()) { agentCancellationObserved = true; break; }
             const candidate: Candidate = { ...baseCandidate, requestMessages: providerMessagesForModel(retryMessages, []), usageStepKey: "evidence-retry", temperature: 0.1, maxTokens: Math.min(1800, Math.max(256, maxTokens)), inputTokens: 0, outputTokens: 0 };
-            const collectedStep = await collectStep(candidate, pool.timeoutMs, 8000);
+            const collectedStep = await collectStep(candidate, pool.timeoutMs, 8000, turnBudget());
             const ready = collectedStep.ready;
             const collected = collectedStep.collected;
             if (!ready || !collected) continue;
@@ -8806,7 +8818,7 @@ import { readTavilyApiKey, runWebSearchOn, SEARCH_TIME_RANGES, windowDaysForRang
 import { isolateDistributor } from "../_shared/request_distributor.ts";
 import { isConcreteSearchQuery, normalizeSearchQuery } from "../_shared/search_intent.ts";
 import { applySourcePolicy, figureDateSentence, type Subject } from "../_shared/source_policy.ts";
-import { TURN_WALL_CLOCK_MS, clampedCallTimeout } from "./agent/turn_budget.ts";
+import { callBudgetAllowsStart, TURN_WALL_CLOCK_MS, clampedCallTimeout } from "./agent/turn_budget.ts";
 import { runInTurn, turnDeadlineAtMs } from "./agent/turn_clock.ts";
 import { quoteProvesTheVerdict, rejectionBuysARepair, repairedAnswerMayBeServed, reviewRepairIsWorthATry } from "./agent/review_repair.ts";
 import { appAskIn, connectionBlock, connectionCapabilities, connectionSnapshotFor, lastConnectionState, servicesNamedIn } from "./connection_context.ts";
