@@ -6,7 +6,7 @@ import { assert, assertEquals } from "jsr:@std/assert";
 import { EMPTY_REPLY, fixCodeSwitch, guardLoadExcuse, plainReply, plainReplyAfterRead, READ_WORKED_NO_ANSWER } from "./plumbing.ts";
 import { distillTurnMemory } from "./account_memory.ts";
 import { companyAnswer, creatorAnswer } from "./company_profile.ts";
-import { LIVE_SOURCE_ANSWER, liveSourceAnswer, NEUTRAL_SOURCE_ANSWER, OWNED_SENTENCES, PRESSURE_ANSWER, sentenceForCode } from "./turn_failure.ts";
+import { liveSourceAnswer, NEUTRAL_SOURCE_ANSWER, OWNED_SENTENCES, PRESSURE_ANSWER, sentenceForCode } from "./turn_failure.ts";
 
 const FOUNDER_FULL_NAME = "إسلام محمد البدوي";
 
@@ -71,7 +71,7 @@ Deno.test("a live-source question refuses, will not guess, and offers what it ca
   assert(sentence.includes("المصادر الرسمية"), "the offer disappeared");
   assert(!sentence.includes("هبحثلك"), "it promised a search plain chat cannot do");
   assertEquals(OWNED_SENTENCES.live_source_unavailable, undefined, "the appointments sentence is still in the table");
-  assert(!Object.values(OWNED_SENTENCES).includes(LIVE_SOURCE_ANSWER), "the appointments sentence can still be pulled from the table");
+  assert(!Object.values(OWNED_SENTENCES).some((line) => line.includes("المواعيد الحية")), "the appointments sentence can still be pulled from the table");
 });
 
 Deno.test("a completed turn never delivers a load excuse", () => {
