@@ -89,7 +89,7 @@ import { parseAgentDecision, parseAgentProseAnswer, runAgentLoop, type AgentLoop
 import { guardSearchClaims, replaceDeniedSearchAnswer } from "./agent/search_answer.ts";
 import { agentStepRow } from "./agent/step_row.ts";
 import { answerDeniesSearchRan, asksForASearch, composeSearchAnswer } from "./agent/search_answer.ts";
-import { claimsSaved, feedbackQuotesDraft, stripClaimSentences, ungroundedFigureSentences, unsupportedActionClaims, verdictWithClaims, retryableClaim, withheldText } from "./agent/reviewer_claims.ts";
+import { claimsSaved, feedbackQuotesDraft, retryOutcome, stripClaimSentences, ungroundedFigureSentences, unsupportedActionClaims, verdictWithClaims, retryableClaim, withheldText } from "./agent/reviewer_claims.ts";
 import { hasCapabilityEvidenceConflict, prioritizeModelCandidate, restrictModelsToAssignedRoute, type ModelCapabilityEvidence } from "./agent/model_routing.ts";
 import { isModelEligibleForRequest, modelSupportsRole as supportsModelRole } from "./agent/model_eligibility.ts";
 import { isKeyLevelFailure, recordKeyFailure, recordKeyTrouble, resolveModelKey, spreadToNextKey } from "./agent/provider_keys.ts";
@@ -961,9 +961,10 @@ async function writeTurnFailure(ctx: TurnFailureContext, failure: TurnFailure): 
 async function pressureAnswerIn(
   ctx: TurnFailureContext,
   failure: Omit<TurnFailure, "requestId"> & { requestId?: string | null },
+  options: { completedWork?: boolean } = {},
 ): Promise<string> {
   await writeTurnFailure(ctx, { requestId: failure.requestId ?? null, ...failure });
-  return failureSentenceFor(failure.reason);
+  return failureSentenceFor(failure.reason, options);
 }
 
 /** A service-role client for the last-resort path, which has no request scope to borrow one from. */
@@ -1191,8 +1192,10 @@ export async function handleRequest(req: Request, turnClock: TurnClock = createT
   /** The cause behind the one sentence, for this request. Always before the sentence, never instead. */
   const recordTurnFailure = (failure: TurnFailure): Promise<void> => writeTurnFailure(failureContext(), failure);
   /** The sentence itself: the only way this request can show it. */
-  const pressureAnswer = (failure: Omit<TurnFailure, "requestId"> & { requestId?: string | null }): Promise<string> =>
-    pressureAnswerIn(failureContext(), { requestId: billingTaskId, ...failure });
+  const pressureAnswer = (
+    failure: Omit<TurnFailure, "requestId"> & { requestId?: string | null },
+    options: { completedWork?: boolean } = {},
+  ): Promise<string> => pressureAnswerIn(failureContext(), { requestId: billingTaskId, ...failure }, options);
   const agentJobId = internalBrainCall && typeof body.agent_job_id === "string" ? body.agent_job_id : null;
   const agentWorkerId = internalBrainCall && typeof body.agent_worker_id === "string" ? body.agent_worker_id : null;
   const agentWorkerAttempt = internalBrainCall ? Number(body.agent_worker_attempt) : null;
@@ -5995,7 +5998,7 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
     if (failureCause && completedToolSteps > 0 && isLiveSourceEnding(failureCause.reason) && searchRan()) {
       failureCause = { ...failureCause, reason: "live_source_unavailable" };
     }
-    if (failureCause) content = await pressureAnswer(failureCause);
+    if (failureCause) content = await pressureAnswer(failureCause, { completedWork: toolStepsCompleted > 0 });
     if (failureCause?.reason === "live_source_unavailable") content = liveSourceAnswer(latestUserMessage);
     let summarizerCandidateUsed: ReadyCandidate | null = null;
     let summarizerInputTokens = 0;
@@ -6494,7 +6497,11 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
                   request_id: billingTaskId ?? null,
                   model: ready.model.model_identifier,
                   verdict: parsed.verdict,
-                  feedback_chars: reviewFeedback.length,
+                  // The row is written before reviewFeedback is assigned, so reading that variable here
+                  // recorded the previous verdict's length: on a first review it was always 0, and the
+                  // 20 Dec investigation read that 0 as "the reviewer named no defect" about a retry
+                  // that had named one. It reads the parsed feedback itself now.
+                  feedback_chars: typeof parsed.feedback === "string" ? parsed.feedback.length : 0,
                 }),
                 result: JSON.stringify({ verdict: parsed.verdict }),
                 status: "recorded",
@@ -6629,7 +6636,12 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
           .map((sentence) => sentence.trim())
           .filter((sentence) => sentence.length >= 20 && refused.includes(sentence));
         const repairedByReview = quoted.length > 0 ? stripClaimSentences(content, quoted) : "";
-        if (quoted.length > 0 && repairedByReview.trim()) {
+        const retryResult = retryOutcome({
+          quotedSentences: quoted.length,
+          repairedStands: repairedByReview.trim().length > 0,
+          figuresBacked: figureRows().length > 0 && figureGuard(content, figureRows()).refused !== true && hasWordsAfterSources(content),
+        });
+        if (retryResult === "stripped") {
           await recordAnswerGate(
             "reviewer_retry_stripped",
             content,
@@ -6638,7 +6650,7 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
           );
           content = repairedByReview;
           reviewVerdict = "approved";
-        } else if (figureRows().length > 0 && figureGuard(content, figureRows()).refused !== true && hasWordsAfterSources(content)) {
+        } else if (retryResult === "served_backed") {
           // The draft's figures are in the rows this turn fetched, so a retry that can quote no
           // sentence to remove is not grounds to withhold a backed answer. Measured 19 Dec, T5 on
           // v594: the search ran, the draft carried a price with its source and its date, and
@@ -6649,6 +6661,18 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
             content,
             content,
             `quoted=${quoted.length} feedback=${refused.slice(0, 160)}`,
+          );
+          reviewVerdict = "approved";
+        } else if (retryResult === "served_unquoted") {
+          // The reviewer asked for a retry and named no sentence of the draft. Nothing can be repaired
+          // from that, and withholding would take the answer away on a complaint nobody can read. The
+          // draft is served, and the row says why - measured 20 Dec on 67755b00, where 142 characters
+          // were withheld on a verdict that quoted nothing.
+          await recordAnswerGate(
+            "reviewer_retry_unquoted_served",
+            content,
+            content,
+            `quoted=0 feedback=${refused.slice(0, 160) || "none"}`,
           );
           reviewVerdict = "approved";
         } else {

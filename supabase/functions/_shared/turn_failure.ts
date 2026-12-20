@@ -99,8 +99,27 @@ export function isLiveSourceEnding(code: string | null | undefined): boolean {
 }
 
 /** The sentence for a failure code, or the one sentence when the cause has none of its own. */
-export function failureSentenceFor(code: string | null | undefined): string {
+/**
+ * The sentence for a turn that failed after it had already done part of the work.
+ *
+ * Measured 20 Dec on turn 93e75aee: the turn ended in turn_deadline and the person read «فوقفت قبل ما
+ * يبقى معايا رد كامل», while the same turn's task.create had succeeded and user_tasks held the
+ * reminder (d238d04b, run_at 2026-12-21T07:00Z). A sentence that says the work was not done sends the
+ * person back to ask again for something that already exists, which is worse than saying less. The
+ * sentence is attributed to what happened: steps ran, then the turn stopped.
+ */
+export const COMPLETED_WORK_SENTENCES: Readonly<Record<string, string>> = {
+  turn_deadline: "الطلب خد وقت أطول من المتاح، بس نفّذت جزء منه قبل ما أقف. لو محتاج الباقي قوللي.",
+};
+
+export function failureSentenceFor(
+  code: string | null | undefined,
+  options: { completedWork?: boolean } = {},
+): string {
   const key = String(code ?? "").trim();
+  // Only a cause with a sentence of its own is re-attributed. A code that falls back to the pressure
+  // line has nothing to say about work, so it keeps saying nothing.
+  if (options.completedWork === true && COMPLETED_WORK_SENTENCES[key]) return COMPLETED_WORK_SENTENCES[key];
   return FAILURE_SENTENCES[key] ?? PRESSURE_ANSWER;
 }
 

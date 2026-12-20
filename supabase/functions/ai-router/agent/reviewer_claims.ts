@@ -318,6 +318,26 @@ export function withheldLineFitsQuestion(question: string): boolean {
 }
 
 /**
+ * What a retry verdict does to the draft.
+ *
+ * Three things can follow a reviewer's retry: the sentences it quoted are removed and the rest is
+ * served; the draft's figures are in this turn's rows and the draft is served as backed; or the reply
+ * is withheld. The fourth case was missing, and the owner named it on 20 Dec: a retry that quotes no
+ * sentence of the draft names no defect, so there is nothing to act on - and withholding on it costs
+ * the person an answer for a complaint nobody can read. The rejected path already degrades an unquoted
+ * verdict to a repair; a retry is the same verdict with a different label.
+ */
+export type RetryOutcome = "stripped" | "served_backed" | "served_unquoted" | "withheld";
+
+export function retryOutcome(input: { quotedSentences: number; repairedStands: boolean; figuresBacked: boolean }): RetryOutcome {
+  if (input.quotedSentences > 0 && input.repairedStands) return "stripped";
+  if (input.figuresBacked) return "served_backed";
+  if (input.quotedSentences === 0) return "served_unquoted";
+  // Every sentence was quoted and removing them left nothing: the draft was the defect.
+  return "withheld";
+}
+
+/**
  * The line for this draft: stable for one draft, varied between drafts, chosen by the question.
  *
  * Measured 20 Dec on live turns: a reminder about an appointment and a news question both reached the
