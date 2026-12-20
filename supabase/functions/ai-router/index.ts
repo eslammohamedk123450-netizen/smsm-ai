@@ -6377,7 +6377,7 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
                   const ungroundedFigures = ungroundedFigureSentences(content, searched.text);
                   if (ungroundedFigures.length > 0) {
                     const repairedFigures = stripClaimSentences(content, ungroundedFigures);
-                    const servedFigures = repairedFigures.trim() ? repairedFigures : withheldText(content);
+                    const servedFigures = repairedFigures.trim() ? repairedFigures : withheldText(content, latestUserMessage);
                     await recordAnswerGate(
                       "claim_figure_stripped",
                       content,
@@ -6431,7 +6431,7 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
                   const ungroundedFigures = ungroundedFigureSentences(content, claimRead.text);
                   if (ungroundedFigures.length > 0) {
                     const repairedFigures = stripClaimSentences(content, ungroundedFigures);
-                    const servedFigures = repairedFigures.trim() ? repairedFigures : withheldText(content);
+                    const servedFigures = repairedFigures.trim() ? repairedFigures : withheldText(content, latestUserMessage);
                     await recordAnswerGate(
                       "claim_figure_stripped",
                       content,
@@ -6457,7 +6457,7 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
                 ? `${repaired.trimEnd()}\n\nمش قادرة أحفظ ده دلوقتي.`
                 : repaired;
               claimsEmptiedTheReply = !withHonestSave.trim();
-              const served = withHonestSave.trim() ? withHonestSave : withheldText(content);
+              const served = withHonestSave.trim() ? withHonestSave : withheldText(content, latestUserMessage);
               await recordAnswerGate(
                 "reviewer_claim_stripped",
                 content,
@@ -6647,7 +6647,7 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
           );
           reviewVerdict = "approved";
         } else {
-          const withheld = withheldText(content);
+          const withheld = withheldText(content, latestUserMessage);
           withheldBy = "reviewer_retry";
           await recordAnswerGate(
             "reviewer_retry_withheld",
@@ -6676,7 +6676,7 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
         // The line carries the reason it exists: a sentence in the reply could not be stood behind.
         // The detailed reason is on the row; the person gets the fact, in her voice, and not the same
         // prepared sentence every time.
-        const withheld = withheldText(content);
+        const withheld = withheldText(content, latestUserMessage);
         await recordAnswerGate("reviewer_withheld", content, withheld, `feedback=${reviewFeedback.slice(0, 200)} line=${withheld.slice(0, 40)}`);
         content = withheld;
         await recordTurnFailure({

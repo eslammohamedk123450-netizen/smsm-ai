@@ -267,9 +267,27 @@ export const WITHHELD_LINES: readonly string[] = [
   "مش هأقولك حاجة مش متأكد منها. لو معاك المصدر اللي بيتكلم عن ده، ابعتهولي وأنا أشوفه.",
 ];
 
-/** The withheld line for this draft: stable for one draft, varied between drafts. */
-export function withheldText(content: string): string {
+/** A question whose answer is a number someone acts on. The lines above answer this kind only. */
+const PRICE_QUESTION = /(بكام|بكم|\bكام\b|سعر|أسعار|اسعار|السعر|ثمن|بقد إيه)/u;
+
+/** True when the withheld lines above are an answer to this question. */
+export function withheldLineFitsQuestion(question: string): boolean {
+  return PRICE_QUESTION.test(String(question ?? ""));
+}
+
+/**
+ * The withheld line for this draft: stable for one draft, varied between drafts.
+ *
+ * Measured 20 Dec on live turns: a reminder about an appointment and a news question both reached the
+ * person as «مش معايا الرقم ده بشكل أقدر أضمنه» - a price sentence answering a question that asked for
+ * neither a price nor a number. The line was picked by the draft it replaced and never by the question.
+ * So the question decides: a price question gets the line, and any other question keeps the draft it
+ * had. A withheld draft is the person's answer with a doubt attached; a price sentence on a reminder is
+ * an answer about something else.
+ */
+export function withheldText(content: string, question = ""): string {
   const source = String(content ?? "");
+  if (source.trim() && !withheldLineFitsQuestion(question)) return source;
   let hash = 0;
   for (let index = 0; index < source.length; index += 1) hash = (hash * 31 + source.charCodeAt(index)) >>> 0;
   return WITHHELD_LINES[hash % WITHHELD_LINES.length];
