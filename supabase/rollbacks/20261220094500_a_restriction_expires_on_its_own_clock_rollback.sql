@@ -2,6 +2,15 @@
 -- trigger that writes it, the log table and the trigger function, and put the release back on the
 -- cooldown it read before.
 --
+-- WARNING: this rollback restores a defect, not just a state.
+--
+-- After it runs, the release reads coalesce(restricted_at, updated_at) again. updated_at is bumped by
+-- every probe, so a restricted row with a null restricted_at restarts its own age on every probe and is
+-- never old enough to be released - which is the 18 Dec failure: a recovery job that ran every 20
+-- minutes for days, reported "succeeded" 753 times, and released nothing. Anyone running this file is
+-- choosing that back, deliberately, because something worse is happening now. If that is not the
+-- reason, do not run it.
+--
 -- Order matters and it is the reverse of the migration: the trigger goes before the column it writes,
 -- the two functions go back to their 029 bodies before the log table they no longer insert into is
 -- dropped, and the column goes last. Nothing here is destructive to data that existed before today: the
