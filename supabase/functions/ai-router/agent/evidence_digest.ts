@@ -25,7 +25,7 @@
 
 import { collectSourceDates } from "../../_shared/source_dates.ts";
 import { searchAnswerCoversNothing } from "../../_shared/freshness.ts";
-import { classifySource, dateClause, hostOf, priceDateClause, rankSources, sourceLabel, type SourceKind } from "../../_shared/source_quality.ts";
+import { classifySource, dateClause, hostOf, priceDateSentence, rankSources, sourceLabel, type SourceKind } from "../../_shared/source_quality.ts";
 import { excerptForAnswer, formatEvidenceRow, formatUndatedEvidenceRow } from "./evidence_rows.ts";
 
 export type EvidenceEntry = { tool: string; result: string };
@@ -192,7 +192,7 @@ export function buildEvidenceDigest(entries: EvidenceEntry[], options: { now?: D
   // the day window was never going to catch: the window is what the search asked for, and the subject is
   // what the price is. Measured on v607, the dollar answered from a page dated 2026-09-30 beside «النهاردة».
   const newest = rows.map((row) => row.date).filter(Boolean).sort().at(-1) ?? "";
-  const priceDated = options.question ? priceDateClause(newest, todayInCairo(options.now), options.question) : "";
+  const priceDated = options.question ? priceDateSentence(newest, todayInCairo(options.now), options.question) : "";
   const dated = priceDated || (askedForDay(entries) ? dateClause(newest, todayInCairo(options.now)) : "");
   // The provider's own summary comes last: it is a summary, not a source.
   return [...new Set([...lines, ...providerAnswers, ...(dated ? [dated] : [])])].slice(0, DIGEST_ROWS + 3).join("\n");

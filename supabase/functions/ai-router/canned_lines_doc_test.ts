@@ -30,6 +30,7 @@
 import { FAILURE_SENTENCES, LIVE_SOURCE_ANSWER, liveSourceAnswer, OWNED_SENTENCES, PRESSURE_ANSWER, TRAIN_SOURCE_ANSWER } from "../_shared/turn_failure.ts";
 import { WITHHELD_LINES } from "./agent/reviewer_claims.ts";
 import { figureDateSentence } from "../_shared/source_policy.ts";
+import { priceDateSentence } from "../_shared/source_quality.ts";
 import { PRICE_IN_UNREADABLE_FILE_SENTENCE, unreadableFileSentence } from "../_shared/price_answer.ts";
 import { documentRefSentences } from "../_shared/document_store.ts";
 import { attachmentSentenceForMissingCapabilities } from "../_shared/attachment_sentences.ts";
@@ -63,6 +64,11 @@ const SENTENCE_SOURCES: Record<string, () => Array<string | null>> = {
   ],
   "_shared/attachment_sentences.ts:attachmentSentenceForMissingCapabilities": () => [
     attachmentSentenceForMissingCapabilities(["vision"]),
+  ],
+  // The sentence itself, from the module that writes it. The chat door and the router's digest both say it,
+  // and both are checked here: one sentence, one row, two producers.
+  "_shared/source_quality.ts:priceDateSentence": () => [
+    priceDateSentence("2026-09-30", "2026-12-20", "الدولار بكام النهاردة؟"),
   ],
   // The date is a value, not part of the sentence: the row in the table carries `…` where it goes, and this
   // call is made with a date the window has to call old, so the function speaks instead of returning null.
@@ -151,6 +157,10 @@ async function* sourceFiles(tree: string, prefix = ""): AsyncGenerator<string> {
 }
 
 Deno.test("a function that writes a sentence is a source here, or says why it is not", async () => {
+  // The weakness, stated where the scan lives: this finds subjects by name. A function that writes a sentence
+  // and is not called something with "Sentence" in it is invisible here - `priceDateClause` was exactly that,
+  // and it wrote a line to a person for a day before anyone noticed. A new line has to be added by hand to
+  // SENTENCE_SOURCES if its function is named otherwise, so name sentence writers "…Sentence".
   // The case the first version of this file could not see: a sentence written in a module nobody had
   // listed. Every exported function whose name carries "Sentence" is either called above or named in
   // NOT_A_LINE with a reason - by name, so a second function in a module that is already a source still

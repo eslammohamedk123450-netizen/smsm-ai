@@ -139,7 +139,10 @@ export function dateClause(newest: string, today: string, arabic = true): string
  * It says nothing about the row being removed: the old price stays in the list, because an old price is
  * real information and "I found nothing" would be a worse answer than "this is dated 30 September".
  */
-export function priceDateClause(newest: string, today: string, question: string): string {
+// Named "Sentence" on purpose: the gate that keeps every sentence in docs/voice/canned-lines.md finds its
+// subjects by name, so a function called "priceDateClause" that writes a sentence was invisible to it. The
+// name is what signs the guard, and the guard is the thing that stops a line reaching a person unreviewed.
+export function priceDateSentence(newest: string, today: string, question: string): string {
   if (!asksForPrice(question)) return "";
   const subject = priceSubjectFor(question);
   if (subject.maxAgeDays === null) return "";

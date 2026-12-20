@@ -59,7 +59,7 @@ import {
   writeDirectResume,
 } from "../_shared/direct_loop_store.ts";
 import { publishedDate } from "../_shared/egypt_grounding.ts";
-import { priceDateClause } from "../_shared/source_quality.ts";
+import { priceDateSentence } from "../_shared/source_quality.ts";
 
 /**
  * The persona he approved, character for character as the minimal-chat lane measured it
@@ -1090,7 +1090,7 @@ export function priceDateSentenceFor(
     .filter((date) => date.length > 0)
     .sort();
   const newest = dates.at(-1) ?? "";
-  const sentence = priceDateClause(newest, todayIso(now, DEFAULT_TURN_TIMEZONE), String(question ?? ""));
+  const sentence = priceDateSentence(newest, todayIso(now, DEFAULT_TURN_TIMEZONE), String(question ?? ""));
   return sentence.length > 0 ? sentence : null;
 }
 
