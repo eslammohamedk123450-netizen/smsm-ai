@@ -73,10 +73,13 @@ Deno.test("the withheld line says what happened, and it is not the same line eve
     "النتيجة كانت 48.20 من المصري اليوم.",
     "الملف فيه ثلاث صفحات.",
   ];
-  const lines = new Set(drafts.map(withheldText));
+  // The line answers the question: these drafts all belong to price questions, which is the only kind
+  // the table answers. A non-price question keeps its own draft (withheld_question_test.ts).
+  const priceQuestion = "الدولار بكام النهاردة؟";
+  const lines = new Set(drafts.map((draft) => withheldText(draft, priceQuestion)));
   assertEquals(lines.size > 1, true);
   // One draft, one line: a test and a person can both rely on it.
-  assertEquals(withheldText(drafts[0]), withheldText(drafts[0]));
+  assertEquals(withheldText(drafts[0], priceQuestion), withheldText(drafts[0], priceQuestion));
   for (const line of lines) {
     assertEquals(WITHHELD_LINES.includes(line), true);
     assertEquals(/reviewer|guard|draft|policy/iu.test(line), false);
