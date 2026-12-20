@@ -4269,7 +4269,11 @@ async function handleRequest(req: Request, turnClock: TurnClock = createTurnCloc
         tool.description = `${tool.description} ${connectorToolNote(connectorView)}`.trim();
       }
     }
-    const plannerSkills = plannerSkillTools(latestUserMessage);
+    // The surface is the menu, on every turn: every skill this build can run, named once. It used to be
+    // plannerSkillTools(latestUserMessage) - a word list that offered only the families the sentence
+    // happened to match, and offered nothing when it matched none. Measured on dev, 20 Dec: «مين فاز
+    // في ماتش الأهلي امبارح» and «الدولار بكام النهاردة» came out with zero skill tools on the surface.
+    const plannerSkills = [capabilityDoorTool()];
     const agentTools: AgentTool[] = [
       ...dbTools.filter((tool) => !plannerSkills.some((skill) => skill.name === tool.name)),
       ...plannerSkills,
@@ -5466,7 +5470,7 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
       if (tool === CAPABILITY_DOOR_TOOL) {
         const family = familyFromDoorInput(input);
         if (!family) {
-          const refused = [String((input as Record<string, unknown>)?.family ?? "")].filter(Boolean);
+          const refused = [String((input as Record<string, unknown>)?.skill ?? (input as Record<string, unknown>)?.family ?? "")].filter(Boolean);
           console.log(JSON.stringify(routeDecisionRecord(routeDecision, { door_refused: refused })));
           return { status: "refused", note: doorRefusalNote(refused.length > 0 ? refused : ["?"]) };
         }
@@ -5679,7 +5683,7 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
       // The correction that follows an answer-with-no-tool names the skills this message opened,
       // not the whole surface: a weak planner reads one name and calls it.
       focusTools: () => [
-        ...plannerSkillTools(stripVoiceMarker(latestUserMessage)).map((tool) => tool.name),
+        CAPABILITY_DOOR_TOOL,
         ...doorToolsFor(routeDecision).map((tool) => tool.name),
       ],
       plan,
