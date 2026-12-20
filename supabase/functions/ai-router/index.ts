@@ -5845,10 +5845,15 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
         figureRefused: figures.refused === true,
       })) {
         if (figures.refused) {
+          // The row records the line the person will actually read, which is the one the withhold
+          // branch below serves from `content` - not the line the refused answer would have produced.
+          // Measured 20 Dec by the reviewer: the two are different hashes, so three of six drafts had
+          // a row for a sentence nobody saw, and a row that does not match what arrived sends the
+          // next investigation to the wrong text.
           await recordAnswerGate(
             "reviewer_retry_replanned_refused",
             content,
-            withheldText(answer, latestUserMessage),
+            withheldText(content, latestUserMessage),
             `figures=${figures.figures.join(",")} supported=${figures.supported.join(",")} the repaired answer carried a figure the turn's rows do not back`,
           );
         }
