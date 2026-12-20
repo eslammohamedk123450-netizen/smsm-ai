@@ -84,3 +84,36 @@ export function sourcesLine(rows: readonly SourceRowForLine[], options: { answer
   const lines = [...byUrl.values()].map((row) => `- ${row.title ? `${row.title} — ` : ""}${row.url}${row.published ? ` (${row.published})` : ""}`);
   return ["المصادر:", ...lines].join("\n");
 }
+
+/**
+ * The reply with its sources block taken off.
+ *
+ * A reply that is a list of sources and nothing else is not an answer: it says where a number might
+ * live without saying anything about the question. Measured 20 Dec: an iPhone price question reached
+ * the person as six sources and no sentence, and every guard called it "served and backed" because
+ * the only thing they measured was that the figures were in the rows.
+ */
+export function withoutSourcesBlock(answer: string): string {
+  const lines = String(answer ?? "").split("\n");
+  const out: string[] = [];
+  let inside = false;
+  for (const line of lines) {
+    const trimmed = line.trim();
+    if (/^المصادر\s*:?\s*$/u.test(trimmed)) { inside = true; continue; }
+    if (inside) {
+      // A sources block is the header and the "- " lines under it. Anything else ends the block.
+      if (trimmed.startsWith("- ") || trimmed.startsWith("•") || trimmed === "") continue;
+      inside = false;
+    }
+    out.push(line);
+  }
+  return out.join("\n").trim();
+}
+
+/** True when what is left after the sources block still says something. */
+export function hasWordsAfterSources(answer: string): boolean {
+  // A bare list of urls is a sources block that lost its header; a url is not a sentence.
+  const body = withoutSourcesBlock(answer).replace(/https?:\/\/\S+/gu, " ");
+  // A body that is only punctuation or a bare figure is not a sentence either.
+  return body.replace(/[\s\p{P}\p{S}]/gu, "").length >= 8;
+}

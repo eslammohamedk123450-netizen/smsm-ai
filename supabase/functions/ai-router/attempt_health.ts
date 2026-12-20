@@ -68,7 +68,11 @@ export function attemptCostColumns(attempt: {
  * The text is capped here rather than in the database: a step note plus a conversation is bounded in
  * practice, and a runaway one must not turn into a megabyte row.
  */
-export const MODEL_INPUT_LOG_LIMIT = 24000;
+// Raised from 24000 on 20 Dec on the owner's instruction: the live system prompt alone is longer than
+// the old cap, so a failed turn's input was cut before the part that explained it and the turn could
+// not be examined again. The cap stays a cap - a runaway input must not become a megabyte row - but it
+// now sits above the real size, and the marker carries the length the input actually had.
+export const MODEL_INPUT_LOG_LIMIT = 60000;
 
 export function loggableModelInput(parts: {
   system?: string | null;
@@ -84,7 +88,7 @@ export function loggableModelInput(parts: {
   const note = (parts.stepNote ?? []).filter((line) => String(line ?? "").trim().length > 0);
   if (note.length > 0) sections.push(`## step note\n${note.join("\n")}`);
   const text = sections.join("\n\n");
-  return text.length > MODEL_INPUT_LOG_LIMIT ? `${text.slice(0, MODEL_INPUT_LOG_LIMIT)}\n…[cut]` : text;
+  return text.length > MODEL_INPUT_LOG_LIMIT ? `${text.slice(0, MODEL_INPUT_LOG_LIMIT)}\n…[cut at ${MODEL_INPUT_LOG_LIMIT} of ${text.length}]` : text;
 }
 
 /**

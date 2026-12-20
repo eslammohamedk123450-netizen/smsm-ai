@@ -6633,7 +6633,7 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
           );
           content = repairedByReview;
           reviewVerdict = "approved";
-        } else if (figureRows().length > 0 && figureGuard(content, figureRows()).refused !== true) {
+        } else if (figureRows().length > 0 && figureGuard(content, figureRows()).refused !== true && hasWordsAfterSources(content)) {
           // The draft's figures are in the rows this turn fetched, so a retry that can quote no
           // sentence to remove is not grounds to withhold a backed answer. Measured 19 Dec, T5 on
           // v594: the search ran, the draft carried a price with its source and its date, and
@@ -8595,7 +8595,7 @@ import { recordReviewerVerdict } from "../_shared/verdict_row.ts";
 import { draftInstruction } from "../_shared/draft_instruction.ts";
 import { buildFreshnessInstruction, claimsFreshWording, dateOfUsedRow, daysBetween, searchAnswerCoversNothing, stripFreshWordingSentences, type EvidenceRow } from "../_shared/freshness.ts";
 import { buildEvidenceDigest } from "./agent/evidence_digest.ts";
-import { searchRowsFrom, sourcesLine } from "../_shared/sources_line.ts";
+import { hasWordsAfterSources, searchRowsFrom, sourcesLine } from "../_shared/sources_line.ts";
 import { staleWorkspaceCutoff, strandedFinalResult, supersededFinalResult } from "./agent/workspace_lifecycle.ts";
 import { answerFreshnessDate, liveFactNewestEvidence, newestSubjectFigure } from "./agent/live_retry.ts";
 import { answerGateRow } from "./answer_gate_row.ts";
