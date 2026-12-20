@@ -234,12 +234,40 @@ export const TRAIN_SOURCE_ANSWER =
  * checked against the live site are named here, and a question with no named source falls back to the
  * sentence above rather than inventing one.
  */
+/**
+ * The same answer for a question whose answer is a number someone acts on.
+ *
+ * Measured 20 Dec on a fresh account with no memory: «سعر آيفون ١٧ برو كام النهاردة؟» ran two searches
+ * with the right queries, the turn ended as a live-source ending, and the person read «مش قادرة أشوف
+ * المواعيد الحية» - an answer about appointment times to a question about a price. The topic was lost
+ * at the end of the turn, not in the search.
+ */
+export const PRICE_SOURCE_ANSWER =
+  "مش قادرة أوصل لسعر موثوق للسؤال ده دلوقتي، ومش هألف رقم. لو بعتلي لينك أو صفحة فيها السعر، أقراها وأقولك اللي فيها.";
+
+/**
+ * The same answer for a question that named no topic of its own.
+ *
+ * It names no appointments, no price and no number, because it does not know which of them the person
+ * asked about - a sentence that guesses is the defect this function exists to stop.
+ */
+export const NEUTRAL_SOURCE_ANSWER =
+  "مش قادرة أوصل لمصدر موثوق للسؤال ده دلوقتي، ومش هخترع إجابة. أقدر أقولك المصادر الرسمية اللي تتأكد منها، أو ابعتلي لينك أو ملف وأنا أقراه وألخصهولك.";
+
+/** A question whose answer is a number someone acts on. Used only to pick which sentence says no. */
+const NUMBER_QUESTION = /(بكام|بكم|(?<![\p{L}])كام(?![\p{L}])|سعر|أسعار|اسعار|السعر|ثمن|جنيه|دولار|بقد إيه)/u;
+
 export function liveSourceAnswer(question: string): string {
   const asked = String(question ?? "");
-  if (/قطار|قطارات|سكة\s*حديد|سكه\s*حديد|محطة|محطه|train/i.test(asked)) {
+  // «القطر» is how the train is said in Egyptian, beside «قطار»; the definite form only, because
+  // «قطر» on its own is also the country and a width.
+  if (/قطار|قطارات|القطر|سكة\s*حديد|سكه\s*حديد|محطة|محطه|train/i.test(asked)) {
     return TRAIN_SOURCE_ANSWER;
   }
-  return LIVE_SOURCE_ANSWER;
+  // The question picks the sentence, the way it picks the withheld line: an answer about appointments
+  // to a price question is the same defect as a price sentence on a reminder.
+  if (NUMBER_QUESTION.test(asked)) return PRICE_SOURCE_ANSWER;
+  return NEUTRAL_SOURCE_ANSWER;
 }
 
 export const OWNED_SENTENCES: Readonly<Record<string, string>> = {

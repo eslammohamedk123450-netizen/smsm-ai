@@ -363,9 +363,14 @@ Deno.test("the train question is answered with where the time lives, not with a 
   assert(answer.includes("https://www.enr.gov.eg/En/TrainSchedule.aspx"), answer);
   assert(answer.includes("مش هخترعلك ميعاد"), answer);
   assert(!answer.includes("في ضغط"), answer);
-  // A question with no named official source falls back to the generic sentence, not to an invented one.
-  const other = liveSourceAnswer("عايز أعرف سعر الدولار النهاردة");
-  assertEquals(other, (await import("./turn_failure.ts")).LIVE_SOURCE_ANSWER);
+  // 20 Dec, the owner's correction: a question with no named official source used to fall back to the
+  // appointments sentence, which answered «سعر آيفون ١٧ برو كام النهاردة؟» with «مش قادرة أشوف المواعيد
+  // الحية». The fallback names no topic now, and a price question gets the price sentence.
+  const price = liveSourceAnswer("عايز أعرف سعر الدولار النهاردة");
+  assertEquals(price, (await import("./turn_failure.ts")).PRICE_SOURCE_ANSWER);
+  assert(!price.includes("مواعيد") && !price.includes("ميعاد"), price);
+  const other = liveSourceAnswer("إيه اللي حصل في الموضوع ده");
+  assertEquals(other, (await import("./turn_failure.ts")).NEUTRAL_SOURCE_ANSWER);
 });
 
 Deno.test("every ending that can follow an empty search reads as a live-source ending", async () => {

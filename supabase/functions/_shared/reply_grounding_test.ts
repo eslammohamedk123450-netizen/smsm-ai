@@ -6,7 +6,7 @@ import { assert, assertEquals } from "jsr:@std/assert";
 import { EMPTY_REPLY, fixCodeSwitch, guardLoadExcuse, plainReply, plainReplyAfterRead, READ_WORKED_NO_ANSWER } from "./plumbing.ts";
 import { distillTurnMemory } from "./account_memory.ts";
 import { companyAnswer, creatorAnswer } from "./company_profile.ts";
-import { LIVE_SOURCE_ANSWER, PRESSURE_ANSWER, sentenceForCode } from "./turn_failure.ts";
+import { LIVE_SOURCE_ANSWER, NEUTRAL_SOURCE_ANSWER, PRESSURE_ANSWER, sentenceForCode } from "./turn_failure.ts";
 
 const FOUNDER_FULL_NAME = "إسلام محمد البدوي";
 
@@ -74,7 +74,10 @@ Deno.test("a live-source question refuses, will not guess, and offers what it ca
 Deno.test("a completed turn never delivers a load excuse", () => {
   // The exact reply a completed turn produced for the train question on 13 Dec.
   const whatHeRead = "في ضغط على الخدمة دلوقتي، جرّب تاني بعد شوية.";
-  assertEquals(guardLoadExcuse(whatHeRead), LIVE_SOURCE_ANSWER);
+  // 20 Dec: this filter has no question, so it cannot know the topic. It used to answer with the
+  // appointments sentence whatever was asked; it uses the sentence that names no topic.
+  assertEquals(guardLoadExcuse(whatHeRead), NEUTRAL_SOURCE_ANSWER);
+  assertEquals(NEUTRAL_SOURCE_ANSWER.includes("مواعيد"), false);
   const ordinary = "تصبح على خير، نوم هادي.";
   assertEquals(guardLoadExcuse(ordinary), ordinary);
   const longer = "الخدمة كانت في ضغط قبل كده، بس دلوقتي تمام.";

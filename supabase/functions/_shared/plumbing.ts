@@ -1,4 +1,4 @@
-import { LIVE_SOURCE_ANSWER, PRESSURE_ANSWER } from "./turn_failure.ts";
+import { NEUTRAL_SOURCE_ANSWER, PRESSURE_ANSWER } from "./turn_failure.ts";
 
 // Our machinery, kept out of his mouth.
 //
@@ -207,6 +207,10 @@ export function stripControlBlocks(text: string): string {
  *
  * It is replaced with the live-source answer: she cannot see live data, she will not invent it, and
  * she offers the sources and a link he can send. A refusal with an offer reads as competence.
+ *
+ * 20 Dec: it used the appointments sentence, which this filter has no question to check - so a price
+ * turn that produced a load excuse was answered about appointment times. It uses the sentence that
+ * names no topic, because this function cannot know which topic the turn was about.
  */
 /** The load excuse served until 13 Dec. It stays here as a pattern to catch, never as a sentence to send. */
 const LEGACY_LOAD_EXCUSE = "في ضغط على الخدمة";
@@ -214,10 +218,10 @@ const LEGACY_LOAD_EXCUSE = "في ضغط على الخدمة";
 export function guardLoadExcuse(text: string): string {
   const clean = String(text ?? "").trim();
   if (!clean) return text;
-  if (clean === PRESSURE_ANSWER || clean.startsWith(PRESSURE_ANSWER)) return LIVE_SOURCE_ANSWER;
+  if (clean === PRESSURE_ANSWER || clean.startsWith(PRESSURE_ANSWER)) return NEUTRAL_SOURCE_ANSWER;
   // The sentence that was served until 13 Dec is still a load excuse wherever an old build, a cached
   // answer or a model that learned it produces it.
-  if (clean.includes(LEGACY_LOAD_EXCUSE)) return LIVE_SOURCE_ANSWER;
+  if (clean.includes(LEGACY_LOAD_EXCUSE)) return NEUTRAL_SOURCE_ANSWER;
   return text;
 }
 

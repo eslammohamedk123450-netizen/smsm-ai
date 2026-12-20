@@ -27,7 +27,7 @@
 // Not covered yet, stated rather than implied: exported *consts* that hold a sentence and are not named
 // here (EMPTY_ANSWER_SENTENCE is the one I know of). The scan below covers functions only.
 
-import { FAILURE_SENTENCES, LIVE_SOURCE_ANSWER, liveSourceAnswer, OWNED_SENTENCES, PRESSURE_ANSWER, TRAIN_SOURCE_ANSWER } from "../_shared/turn_failure.ts";
+import { FAILURE_SENTENCES, LIVE_SOURCE_ANSWER, liveSourceAnswer, NEUTRAL_SOURCE_ANSWER, OWNED_SENTENCES, PRESSURE_ANSWER, PRICE_SOURCE_ANSWER, TRAIN_SOURCE_ANSWER } from "../_shared/turn_failure.ts";
 import { WITHHELD_LINES } from "./agent/reviewer_claims.ts";
 import { figureDateSentence } from "../_shared/source_policy.ts";
 import { priceDateSentence } from "../_shared/source_quality.ts";
@@ -50,7 +50,11 @@ const SENTENCE_SOURCES: Record<string, () => Array<string | null>> = {
     PRESSURE_ANSWER,
     LIVE_SOURCE_ANSWER,
     TRAIN_SOURCE_ANSWER,
+    PRICE_SOURCE_ANSWER,
+    NEUTRAL_SOURCE_ANSWER,
     liveSourceAnswer({} as never),
+    liveSourceAnswer("سعر الدولار بكام النهاردة؟"),
+    liveSourceAnswer("عايز أعرف ميعاد القطار بكرة"),
     ...Object.values(FAILURE_SENTENCES),
     ...Object.values(OWNED_SENTENCES),
   ],
