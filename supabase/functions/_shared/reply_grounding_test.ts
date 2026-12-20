@@ -6,7 +6,7 @@ import { assert, assertEquals } from "jsr:@std/assert";
 import { EMPTY_REPLY, fixCodeSwitch, guardLoadExcuse, plainReply, plainReplyAfterRead, READ_WORKED_NO_ANSWER } from "./plumbing.ts";
 import { distillTurnMemory } from "./account_memory.ts";
 import { companyAnswer, creatorAnswer } from "./company_profile.ts";
-import { LIVE_SOURCE_ANSWER, NEUTRAL_SOURCE_ANSWER, PRESSURE_ANSWER, sentenceForCode } from "./turn_failure.ts";
+import { LIVE_SOURCE_ANSWER, liveSourceAnswer, NEUTRAL_SOURCE_ANSWER, OWNED_SENTENCES, PRESSURE_ANSWER, sentenceForCode } from "./turn_failure.ts";
 
 const FOUNDER_FULL_NAME = "إسلام محمد البدوي";
 
@@ -62,13 +62,16 @@ Deno.test("who made it names the founder as إسلام محمد, not the three-p
 });
 
 Deno.test("a live-source question refuses, will not guess, and offers what it can do", () => {
-  const sentence = sentenceForCode("live_source_unavailable");
-  assertEquals(sentence, LIVE_SOURCE_ANSWER);
-  assert(sentence.includes("مش هخترعلك"), "it stopped saying it will not guess");
+  // 20 Dec, the owner's instruction: the appointments sentence left the table, so no path can pull it
+  // out of OWNED_SENTENCES. The sentence is chosen by the question now, and this asks the neutral one,
+  // which is what a question that named no topic gets.
+  const sentence = liveSourceAnswer("إيه اللي حصل في الموضوع ده");
+  assertEquals(sentence, NEUTRAL_SOURCE_ANSWER);
+  assert(sentence.includes("مش هخترع"), "it stopped saying it will not guess");
   assert(sentence.includes("المصادر الرسمية"), "the offer disappeared");
   assert(!sentence.includes("هبحثلك"), "it promised a search plain chat cannot do");
-  // Every other failure still gets the one sentence, not this one.
-  assert(sentenceForCode("model_no_response") !== LIVE_SOURCE_ANSWER);
+  assertEquals(OWNED_SENTENCES.live_source_unavailable, undefined, "the appointments sentence is still in the table");
+  assert(!Object.values(OWNED_SENTENCES).includes(LIVE_SOURCE_ANSWER), "the appointments sentence can still be pulled from the table");
 });
 
 Deno.test("a completed turn never delivers a load excuse", () => {

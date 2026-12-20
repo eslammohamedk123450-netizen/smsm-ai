@@ -257,6 +257,8 @@ export function feedbackQuotesDraft(feedback: string, content: string): boolean 
  * So the line is picked by the reply it replaces: the same draft always gets the same line (a test can
  * assert it), and two different drafts do not get the same words.
  */
+import { questionTopic } from "../../_shared/question_topic.ts";
+
 export const WITHHELD_LINES: readonly string[] = [
   // Rewritten 19 Dec on the owner's instruction. The first set read like a system message - «فيه جزء
   // مش مقدر أضمنه»، «قوللي أعيده»، «مش هبعتهالك» - and a person asking «بكام الدولار» got an apology
@@ -285,36 +287,11 @@ export const NEUTRAL_LINES: readonly string[] = [
   "اللي كان هيتقال هنا مش مضمون، فمش هأقوله. جرّب تسألني تاني أو توضّحلي أكتر.",
 ];
 
-/**
- * A question whose answer is a number someone acts on. The lines above answer this kind only.
- *
- * The third alternative was `\bكام\b`, which is dead in this language: `\b` is a boundary in `\w`,
- * and an Arabic letter is not `\w`, so it never matched - a guard that reads as present and answers
- * nothing. A person writes «الدولار كام النهاردة» with the word on its own, so the alternative is
- * written with a letter boundary, which does hold for Arabic under the `u` flag.
- */
-const PRICE_QUESTION = /(بكام|بكم|(?<![\p{L}])كام(?![\p{L}])|سعر|أسعار|اسعار|السعر|ثمن|بقد إيه)/u;
-
-/**
- * A question about a time or a place, where «كام» asks which one and not how much.
- *
- * Measured 20 Dec by the reviewer: with the letter boundary fixed, «الاجتماع بكرة الساعة كام؟» and
- * «القطر بيقف في محطة كام؟» were read as price questions, and the hash then chose the price line for a
- * question about an hour. A word list cannot settle this - the same «كام» is a price in one sentence and
- * a number of something in the next - so the intent decides, and it is checked before the price words.
- *
- * The patterns are narrow on purpose: «الساعة دي بكام؟» is a watch, not an hour, and it stays a price
- * question because «دي» sits between the two words.
- */
-const TIME_OR_PLACE_QUESTION = /(?:الساعة|ساعة)\s*(?:كام|كم)|(?:كام|كم)\s*(?:الساعة|ساعة)|امتى|إمتى|فين|محطة\s*(?:كام|كم)|(?:كام|كم)\s*محطة|(?:يوم|شهر|سنة|ساعات)\s*(?:كام|كم)|(?:ميعاد|موعد|تاريخ)/u;
-
-/** True when the withheld lines above are an answer to this question. */
+/** A question whose answer is a number someone acts on. The lines above answer this kind only. */
 export function withheldLineFitsQuestion(question: string): boolean {
-  const said = String(question ?? "");
-  // Time and place first: a question that asks which hour or which station is not a question about a
-  // number someone spends, whatever word it used to ask.
-  if (TIME_OR_PLACE_QUESTION.test(said)) return false;
-  return PRICE_QUESTION.test(said);
+  // One classification, in _shared/question_topic.ts, shared with every other sentence chosen by the
+  // question. Two copies is how the same question got two verdicts on 20 Dec.
+  return questionTopic(question) === "price";
 }
 
 /**

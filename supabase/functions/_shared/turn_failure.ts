@@ -22,6 +22,8 @@
  * the connection or him, and it does not ask whether he wants another attempt. A retry question on a
  * failure a retry cannot fix is a promise, and if he wants another attempt he asks in his own words.
  */
+import { questionTopic } from "./question_topic.ts";
+
 export const PRESSURE_ANSWER = "الطلب ما اتنفذش، ومش هديك جواب مش متأكد منه.";
 
 /**
@@ -254,9 +256,6 @@ export const PRICE_SOURCE_ANSWER =
 export const NEUTRAL_SOURCE_ANSWER =
   "مش قادرة أوصل لمصدر موثوق للسؤال ده دلوقتي، ومش هخترع إجابة. أقدر أقولك المصادر الرسمية اللي تتأكد منها، أو ابعتلي لينك أو ملف وأنا أقراه وألخصهولك.";
 
-/** A question whose answer is a number someone acts on. Used only to pick which sentence says no. */
-const NUMBER_QUESTION = /(بكام|بكم|(?<![\p{L}])كام(?![\p{L}])|سعر|أسعار|اسعار|السعر|ثمن|جنيه|دولار|بقد إيه)/u;
-
 export function liveSourceAnswer(question: string): string {
   const asked = String(question ?? "");
   // «القطر» is how the train is said in Egyptian, beside «قطار»; the definite form only, because
@@ -266,12 +265,11 @@ export function liveSourceAnswer(question: string): string {
   }
   // The question picks the sentence, the way it picks the withheld line: an answer about appointments
   // to a price question is the same defect as a price sentence on a reminder.
-  if (NUMBER_QUESTION.test(asked)) return PRICE_SOURCE_ANSWER;
+  if (questionTopic(asked) === "price") return PRICE_SOURCE_ANSWER;
   return NEUTRAL_SOURCE_ANSWER;
 }
 
 export const OWNED_SENTENCES: Readonly<Record<string, string>> = {
-  live_source_unavailable: LIVE_SOURCE_ANSWER,
   insufficient_credits: "رصيدك مش كافي للطلب ده.",
   credit_reservation_rejected: "حصلت مشكلة وأنا بجهّز الطلب ده، فمقدرتش أكمّله دلوقتي. جرّب تاني بعد شوية.",
   credit_reservation_unavailable: "حصلت مشكلة وأنا بجهّز الطلب ده، فمقدرتش أكمّله دلوقتي. جرّب تاني بعد شوية.",
