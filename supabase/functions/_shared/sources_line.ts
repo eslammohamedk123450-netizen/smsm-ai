@@ -52,10 +52,26 @@ export function searchRowsFrom(evidence: ReadonlyArray<{ tool: string; result: s
  *
  * Both doors call this one function. A second formatter is how the two paths drift.
  */
-export function sourcesLine(rows: readonly SourceRowForLine[]): string | null {
+/**
+ * The sources line for an answer.
+ *
+ * `answer` is the text the person is about to read. When it is given, only the rows the answer used
+ * are listed: a row whose url is in the answer, and nothing else. That is a correctness rule, not a
+ * preference. Measured on v552: a dollar question returned five search results, one of them carried
+ * the price, and all five were printed - 2024, 2025-10-09, 2026-03-30, 2025-10-13. The answer itself
+ * was honest and said the figure was 18 October's, and the list under it said the opposite by
+ * standing next to it. No row used, no line: an answer with nothing to cite cites nothing.
+ *
+ * Without `answer` every row is listed, which is what a caller that has already chosen its rows wants.
+ */
+export function sourcesLine(rows: readonly SourceRowForLine[], options: { answer?: string } = {}): string | null {
+  const answer = typeof options.answer === "string" ? options.answer : null;
   const kept = rows
     .map((row) => ({ url: String(row.url ?? "").trim(), title: String(row.title ?? "").trim(), published: String(row.published ?? "").trim() }))
-    .filter((row) => row.url.length > 0);
+    .filter((row) => row.url.length > 0)
+    // The row the answer used is the row whose url the answer carries. The price guard writes the url
+    // into the sentence it repairs, so a figure's source is in the text by the time this runs.
+    .filter((row) => answer === null || answer.includes(row.url));
   if (kept.length === 0) return null;
   // One line per url. The same page can arrive twice - a search row and a price row are both rows - and
   // two identical lines read as two sources. The one that carries a date wins, because that is the row the

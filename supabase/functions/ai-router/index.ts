@@ -200,7 +200,7 @@ async function runLinkRead(url: string, supabase: any, userId: string): Promise<
 async function runPageHeadline(url: string): Promise<{ ok: boolean; title: string; headlines: string[] }> {
   try {
     const reader = await import("./skills/families/reading.ts");
-    const page = await reader.pageHeadline(url);
+    const page = await reader.pageHeadline(url, fetch);
     return { ok: page.ok, title: page.title, headlines: page.headlines };
   } catch (error) {
     console.error(JSON.stringify({ fn: "ai-router", page_headline_failed: String(error).slice(0, 200) }));
@@ -1651,11 +1651,12 @@ async function handleRequest(req: Request, turnClock: TurnClock = createTurnCloc
   // would downgrade every brain worker to prose.
   // A handed-off work turn is the one thing that runs the agent path while plain chat is on: it is not
   // a plain turn, it is the work the plain turn could not do.
-  // A caller who says "auto" is asking the router to decide, and plain chat is a decision: it takes the
-  // turn away from the tool loop before the router has read the request at all. On 17 Dec every door turn
-  // said auto and was answered on chat, so the model never saw a tool - not because it declined one, but
-  // because none was on its surface. The fast path stays for a caller who asks for chat; it no longer
-  // overrides an explicit auto.
+  // A caller who says "auto" is asking the router to decide, and so is a caller who says nothing at all:
+  // plain chat is a decision, and it was taking the turn away from the tool loop before the router had
+  // read the request. On 17 Dec the door sent no execution_mode at all, every turn was answered on chat,
+  // and the model never saw a tool - not because it declined one, but because none was on its surface.
+  // The fast path now serves only a caller who asks for chat, which is what a surface wanting a quick
+  // reply sends. Absence is treated like auto: the router decides.
   const requestedExecutionMode = body.execution_mode === "chat" || body.execution_mode === "agent" || body.execution_mode === "auto"
     ? body.execution_mode
     : undefined;
@@ -2366,7 +2367,7 @@ async function handleRequest(req: Request, turnClock: TurnClock = createTurnCloc
   if (basicChatOnly) {
     // The one door out of plain chat. No matcher, no word list: the model decides whether the message
     // needs work, and says so in a block the server reads and the person never sees.
-    const chatSystemPrompt = [systemPrompt, chatWorkEnabled(user.id) ? workBlockInstruction() : ""].filter((part) => part.trim().length > 0).join("\n\n");
+    const chatSystemPrompt = [systemPrompt, chatWorkEnabled(user.id, { isTest: conversationIsTest }) ? workBlockInstruction() : ""].filter((part) => part.trim().length > 0).join("\n\n");
     if (chatSystemPrompt.trim()) {
       messages.unshift({ role: "system", content: chatSystemPrompt });
     }
@@ -7184,7 +7185,9 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
     // The price block's rows are evidence too, and they are not in `agentEvidence` because the block is
     // built before the model is asked rather than by a tool call. Without them a price answer was the one
     // answer on this door with no sources line at all.
-    const sourceLines = sourcesLine([...searchRowsFrom(agentEvidence), ...(egyptGrounding?.rows ?? [])]);
+    // Only the rows this answer used: a list of every page the search returned puts a 2024 page under
+    // a question about today's price, and the answer reads as careless even when it was honest.
+    const sourceLines = sourcesLine([...searchRowsFrom(agentEvidence), ...(egyptGrounding?.rows ?? [])], { answer: content });
     if (sourceLines) content = `${content.trimEnd()}\n\n${sourceLines}`;
     // A marker written for a model is never read by a person. The draft instruction block starts with
     // one, and two of six drafts on 17 Dec began with it: a tag at the top of a message a person
@@ -7603,7 +7606,7 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
    * request had been heard.
    */
   const handOffReply = async (order: ChatWorkOrder, options: { acknowledge?: boolean } = {}): Promise<void> => {
-    if (!basicChatOnly || !chatWorkEnabled(user.id)) return;
+    if (!basicChatOnly || !chatWorkEnabled(user.id, { isTest: conversationIsTest })) return;
     await handOffWork(
       {
         client: supabase,
@@ -8297,7 +8300,7 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
     // Unless he was already told the work is running: three messages in a row are three requests and
     // one answer, and a repeated «بشتغل عليها» reads as a machine. Then his own answer stands.
     let handoffAckServed = false;
-    if (plainWork?.order && chatWorkEnabled(user.id)) {
+    if (plainWork?.order && chatWorkEnabled(user.id, { isTest: conversationIsTest })) {
       const alreadySpoken = conversationId
         ? await chatWorkAckAlreadySpoken(supabase, { userId: user.id, conversationId, now: new Date() })
         : false;
@@ -8483,6 +8486,7 @@ Deno.serve(async (req: Request) => {
         userId: claim.userId,
         code: clientCancelled ? "client_cancelled" : "unhandled_router_error",
         service: "ai-router",
+        fetchImpl: fetch,
       }).catch(() => undefined);
     }
     // A workspace this request owned is closed here if it is still open. The turn's own terminal

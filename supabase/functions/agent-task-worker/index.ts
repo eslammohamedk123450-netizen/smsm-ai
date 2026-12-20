@@ -105,6 +105,7 @@ async function processOne(url: string, serviceKey: string, userId: string, userJ
       client: admin,
       supabaseUrl: url,
       serviceRoleKey: serviceKey,
+      fetchImpl: fetch,
       botToken: Deno.env.get("TELEGRAM_BOT_TOKEN") ?? null,
       workerId,
       job: { id: job.id, user_id: job.user_id, payload, attempt_count: job.attempt_count },

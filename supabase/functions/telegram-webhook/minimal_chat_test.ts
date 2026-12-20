@@ -5,6 +5,7 @@ import {
   isDirectPathEligible,
   historyDigestFor,
   turnNeedsTools,
+  type TurnClassifierReading,
   MINIMAL_CHAT_MODEL,
   MINIMAL_CHAT_PERSONA,
   MINIMAL_CHAT_FAILURE_SENTENCE,
@@ -227,6 +228,10 @@ function scripted(routes: Routes, calls: string[] = []): (url: string, init?: Re
 function theTurn(reply: Reply): Routes {
   return {
     "/rest/v1/rpc/suly_lane_models": jsonBody([32]),
+    // The lane read that carries each model's key: one round trip instead of three on the direct path.
+    "/rest/v1/rpc/suly_lane_models_with_key": jsonBody([
+      { id: 32, provider_id: 9, model_identifier: "gpt-6-luna", name: "GPT-6 Luna", api_key: "sk-test" },
+    ]),
     "/rest/v1/ai_models": jsonBody([{ id: 32, provider_id: 9, model_identifier: "gpt-6-luna", name: "GPT-6 Luna" }]),
     "/rest/v1/rpc/suly_service_get_active_provider_key": jsonBody([{ configured: true, key_id: "k", api_key: "sk-test" }]),
     "/rest/v1/ai_providers": jsonBody([{ base_url: "https://tokenharbor.ai/v1" }]),
@@ -250,6 +255,12 @@ function theTurn(reply: Reply): Routes {
     "/rest/v1/rpc/record_ai_model_attempt": accepted(),
     "/rest/v1/ai_model_attempt_logs": accepted(201),
     "/rest/v1/suly_message_model_log": accepted(201),
+    // The classifier's own row: written once per turn, beside the attempt rows. Declared here so the
+    // route table stays the one list of every call a turn makes.
+    "/rest/v1/tool_execution_logs": accepted(201),
+    // Where a write that failed says so: a rejected classifier row leaves one of these instead of a
+    // silent zero.
+    "/rest/v1/suly_turn_failures": accepted(201),
     [MODEL_URL]: modelRoute(reply),
   };
 }
@@ -281,14 +292,56 @@ Deno.test("the measured reply comes back as the answer, marked minimal", async (
   });
 });
 
+// The dead lane costs one answer, not three: the key is in the lane's own row, so a lane whose first
+// key is gone must not spend a second lookup learning that. This is the 1.07s per turn that the
+// direct path was paying while it could not open.
+Deno.test("an exhausted first key is refused without asking for the key again", async () => {
+  const calls: string[] = [];
+  const answer = await askMinimalChat(
+    deps(said("ازيك"), {
+      "/rest/v1/rpc/suly_lane_models_with_key": jsonBody([
+        { id: 32, provider_id: 9, model_identifier: "gpt-6-luna", name: "GPT-6 Luna", api_key: null },
+      ]),
+    }, calls),
+    input(),
+  );
+  assertEquals(answer, { kind: "not_applicable" });
+  assertEquals(
+    calls.filter((url) => url.includes("suly_service_get_active_provider_key")).length,
+    0,
+    "the turn asked for a key the lane row had already said was gone",
+  );
+  assertEquals(
+    calls.filter((url) => url.includes("suly_lane_models_with_key")).length,
+    1,
+    "the lane was read more than once",
+  );
+});
+
 Deno.test("no key means the router runs instead", async () => {
   const answer = await askMinimalChat(
     deps(said("لم تُقرأ"), {
       "/rest/v1/rpc/suly_service_get_active_provider_key": jsonBody([{ configured: true, key_id: null, api_key: null }]),
+      "/rest/v1/rpc/suly_lane_models_with_key": jsonBody([
+        { id: 32, provider_id: 9, model_identifier: "gpt-6-luna", name: "GPT-6 Luna", api_key: null },
+      ]),
     }),
     input(),
   );
   assertEquals(answer, { kind: "not_applicable" });
+});
+
+// An empty lane is not a lane whose key is gone. Reading apiKey off undefined threw a TypeError,
+// which the door records under its own generic failure - so the one thing a stopped direct path says
+// is that something failed, not which part. The answer names it instead.
+Deno.test("a lane that comes back with no usable row is refused by name, not thrown", async () => {
+  const answer = await askMinimalChat(
+    deps(said("ازيك"), {
+      "/rest/v1/rpc/suly_lane_models_with_key": jsonBody([32]),
+    }),
+    input(),
+  );
+  assertEquals(answer, { kind: "failed", reason: "chat_lane_empty", status: "error" });
 });
 
 Deno.test("a provider refusal is a failure the turn owns, not a handover", async () => {
@@ -487,6 +540,117 @@ Deno.test("no door, no instruction, and no work even if the model writes a block
   assert(answer.answer.ok, "the direct path refused instead of answering");
   if (!answer.answer.ok) return;
   assert(!answer.answer.text.includes("```"));
+});
+
+// The handoff opens on a conversation flagged is_test, without an account on the list of real ones.
+// The flag rides on the turn (the channel reads it off the conversation row); the cast is only because
+// that field and this line land in separate patches, and it reads exactly the same before and after.
+Deno.test("a test conversation opens the handoff with an empty list, a real one does not", async () => {
+  const { door, orders } = doorRecorder();
+  const asTest = { ...input({ message: MAILBOX_QUESTION }), conversationIsTest: true } as unknown as AgentInput;
+  const testTurn = await askMinimalChat(deps(said(WORK_REPLY)), asTest, { workDoor: door });
+  assert(testTurn.kind === "answered");
+  assertEquals(orders.length, 1, "a test conversation did not open the handoff");
+
+  const { door: plainDoor, orders: plainOrders } = doorRecorder();
+  const plainTurn = await askMinimalChat(deps(said(WORK_REPLY)), input({ message: MAILBOX_QUESTION }), { workDoor: plainDoor });
+  assert(plainTurn.kind === "answered");
+  assertEquals(plainOrders.length, 0, "an ordinary conversation got the handoff without being on the list");
+});
+
+// The classifier reports itself on every call, failures included. Without the reading, "the reply is
+// slow" cannot be split into the classifier and the answer - which is the number this row exists for.
+Deno.test("the classifier reports its verdict, its time and what it read", async () => {
+  const readings: TurnClassifierReading[] = [];
+  const answer = (content: string) => async () =>
+    new Response(JSON.stringify({ choices: [{ message: { content } }] }), { status: 200, headers: { "Content-Type": "application/json" } });
+
+  const chat = await turnNeedsTools(answer("chat") as never, "https://x/v1", "k", "ازيك", (r) => readings.push(r));
+  assertEquals(chat, false);
+  assertEquals(readings[0].verdict, "CHAT");
+  assertEquals(readings[0].chars, 4);
+  assert(readings[0].ms >= 0, "the reading carried no time");
+
+  const tool = await turnNeedsTools(answer("TOOL") as never, "https://x/v1", "k", "الدولار بكام النهاردة", (r) => readings.push(r));
+  assertEquals(tool, true);
+  assertEquals(readings[1].verdict, "TOOL");
+
+  const refused = await turnNeedsTools((async () => new Response("no", { status: 500 })) as never, "https://x/v1", "k", "الطقس بكرة", (r) => readings.push(r));
+  assertEquals(refused, true);
+  assertEquals(readings[2].verdict, "TOOL");
+  assertEquals(readings[2].raw, "http_500");
+
+  const threw = await turnNeedsTools((async () => { throw new Error("socket"); }) as never, "https://x/v1", "k", "مين رئيس مصر", (r) => readings.push(r));
+  assertEquals(threw, true);
+  assertEquals(readings[3].verdict, "TOOL");
+  assert(readings[3].raw.startsWith("threw:"), "a thrown call was not reported as thrown");
+
+  const noisy = await turnNeedsTools(answer("chat") as never, "https://x/v1", "k", "ازيك", () => { throw new Error("logger"); });
+  assertEquals(noisy, false);
+});
+
+// The row itself: one per turn, carrying the verdict, the time and the model, written by the turn and
+// not by the test.
+Deno.test("a turn writes one classifier row with its verdict and its time", async () => {
+  const calls: string[] = [];
+  const answer = await askMinimalChat(deps(said("مسا النور يا حبي، نورت."), {}, calls), input());
+  assert(answer.kind === "answered");
+  const row = calls.filter((entry) => entry.startsWith(`${SUPABASE}/rest/v1/tool_execution_logs`));
+  assertEquals(row.length, 1, "a turn wrote no classifier row, or wrote more than one");
+  const body = JSON.parse(row[0].slice(row[0].indexOf("{")));
+  assertEquals(body.tool_name, "turn_classifier");
+  assertEquals(body.user_id, "u1");
+  assertEquals(body.status, "success");
+  assert(typeof body.latency_ms === "number", "the row carried no time");
+  assertEquals(JSON.parse(body.result).verdict, "CHAT");
+  assertEquals(JSON.parse(body.args).chars, "مسا الفل يا حبي".length);
+});
+
+// A classifier row that cannot be written is said, not swallowed: the reply stands, and the failure
+// lands in suly_turn_failures so "zero rows" can never mean "the write was lost".
+// A decline tied to a message the table has no row for was rejected whole: the branch vanished and
+// the turn looked like it simply went to the router. The row that names the branch outranks the
+// message it points at, so one retry without it still says which door closed.
+Deno.test("a decline whose message row is missing is still written, without the message id", async () => {
+  const bodies: string[] = [];
+  const rows: { status: number }[] = [];
+  const depsWith = deps(said("مرحبا"), {
+    "/rest/v1/suly_message_model_log": (_url: string, init?: RequestInit) => {
+      const body = String(init?.body ?? "");
+      bodies.push(body);
+      const rejected = !body.includes('"message_id":null');
+      rows.push({ status: rejected ? 409 : 201 });
+      return Promise.resolve(new Response(rejected ? '{"message":"fk"}' : "{}", { status: rejected ? 409 : 201 }));
+    },
+  }, []);
+  const answer = await askMinimalChat(
+    depsWith,
+    { ...input(), userMessageId: "11111111-1111-1111-1111-111111111111", executionMode: "agent" } as AgentInput,
+  );
+  assert(answer.kind === "not_applicable");
+  const decline = bodies.filter((b) => b.includes("direct_path"));
+  assertEquals(decline.length, 2, "the decline was not retried without the message id");
+  assert(decline[1].includes('"message_id":null'), "the retry still carried the message id");
+  assert(decline[1].includes('"error_code":"not_eligible"'), "the retry lost the branch");
+});
+
+Deno.test("a rejected classifier row is recorded as a failure, and the reply still goes out", async () => {
+  const calls: string[] = [];
+  const answer = await askMinimalChat(
+    deps(said("مسا النور يا حبي، نورت."), {
+      "/rest/v1/tool_execution_logs": () => Promise.resolve(new Response("nope", { status: 500 })),
+    }, calls),
+    input(),
+  );
+  assert(answer.kind === "answered");
+  if (!answer.answer.ok) return;
+  assertEquals(answer.answer.text, "مسا النور يا حبي، نورت.");
+  const failure = calls.filter((entry) => entry.startsWith(`${SUPABASE}/rest/v1/suly_turn_failures`));
+  assertEquals(failure.length, 1, "a rejected classifier row left no failure row");
+  const body = JSON.parse(failure[0].slice(failure[0].indexOf("{")));
+  assertEquals(body.step, "classifier_row");
+  assertEquals(body.user_id, "u1");
+  assert(String(body.reason).includes("classifier row rejected"), "the failure row does not say what was rejected");
 });
 
 Deno.test("a queue that is down costs him nothing he already read", async () => {

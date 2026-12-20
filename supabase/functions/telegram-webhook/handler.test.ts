@@ -166,6 +166,24 @@ function makeHarness(options: {
         ),
       );
     }
+    if (url.endsWith("/rest/v1/rpc/suly_lane_models_with_key")) {
+      // The lane and its key in one answer. A test that wants the key gone sets minimalChatKey to an
+      // empty string, and the empty key is what the turn refuses.
+      return Promise.resolve(
+        new Response(
+          JSON.stringify([
+            {
+              id: 32,
+              provider_id: 9,
+              model_identifier: "gpt-6-luna",
+              name: "GPT-6 Luna",
+              api_key: options.minimalChatKey ?? "sk-test",
+            },
+          ]),
+          { status: 200 },
+        ),
+      );
+    }
     if (url.endsWith("/rest/v1/rpc/suly_lane_models")) {
       // The chat lane is read from the table, so every fake answers it. The provider key below is
       // still the thing that decides whether the direct path runs at all.

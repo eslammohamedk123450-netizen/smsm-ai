@@ -40,7 +40,14 @@ export function safeHttpUrl(value: unknown): URL | null {
   }
 }
 
-export async function readPage(url: URL, providedKey?: string, fetchImpl: typeof fetch = fetch): Promise<{ text: string; title: string; source: string; thin: boolean }> {
+export async function readPage(
+  url: URL,
+  providedKey: string | undefined,
+  fetchImpl: typeof fetch,
+): Promise<{ text: string; title: string; source: string; thin: boolean }> {
+  if (typeof fetchImpl !== "function") {
+    throw new Error("readPage needs an injected fetchImpl: a page read must never go over the live network");
+  }
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 20_000);
   try {

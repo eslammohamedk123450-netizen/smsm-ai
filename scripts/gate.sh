@@ -1,16 +1,16 @@
 #!/usr/bin/env bash
 # The gate, as one command, on a commit.
 #
-# On 16 Dec 2026 the deploy lane published thirteen deploys running one of the six steps below, by
-# hand, and did not know the other five existed. The step it skipped - the model policy check - was
+# On 16 Dec 2026 the deploy lane published thirteen deploys running one of the steps below, by
+# hand, and did not know the others existed. The step it skipped - the model policy check - was
 # red on the tree the whole time. A person cannot be their own gate: the thing you skip is always the
-# thing you did not know about. So the six steps the workflow runs on a tree that would ship are here,
+# thing you did not know about. So the steps the workflow runs on a tree that would ship are here,
 # in the same order, with one verdict at the end and a stop at the first red.
 #
 # It gates a COMMIT, not the directory it happens to stand in. The first version read the working
 # tree, which is the same thing only while the publisher is also the author on the same machine; the
 # moment a deploy is built from a pushed commit, a green gate on a dirty tree is a green light for
-# code that is not going out. The commit is extracted to a temp directory and the six steps run there,
+# code that is not going out. The commit is extracted to a temp directory and the steps run there,
 # so what passes is what ships.
 #
 # Usage:
@@ -64,10 +64,17 @@ fi
 
 failures=0
 steps_run=0
+# The count the gate tells on itself. It comes from this file's own step lines, so a green cannot
+# claim ten and run six: every step prints its index as it starts, and the record carries the names.
+steps_expected="$(grep -cE '^step ' "$0" 2>/dev/null || true)"
+[ -n "$steps_expected" ] || steps_expected="?"
+step_names=""
 step() {
   local name="$1"; shift
   steps_run=$((steps_run + 1))
-  printf '== %s ... ' "$name"
+  step_names="${step_names}${name}
+"
+  printf '== [%s/%s] %s ... ' "$steps_run" "$steps_expected" "$name"
   local out
   local started=$SECONDS
   if out="$(cd "$tree" && "$@" 2>&1)"; then
@@ -128,6 +135,41 @@ live_tip_check() {
 }
 
 step "the change contains the live tip" live_tip_check "$live_tip_target"
+# The branch going to publish has to sit on the live tip. On 17 Dec three branches reached publish
+# with a base older than the tip; the last would have dropped 280 lines of that day's work and no test
+# could see it, because the suite is green on both trees. The comparison lives in scripts/parent_check.sh
+# so it can be tested on a fixture repository, and it prints both shas on one line either way.
+parent_check() {
+  if [ "$mode" = "worktree" ]; then
+    echo "a working-tree gate is not a commit gate: the branch's parent is not compared"
+    return 0
+  fi
+  sh "$repo_root/scripts/parent_check.sh" "$repo_root" "${branch_ref}" "${LIVE_TIP_REF:-origin/release/v1}"
+}
+
+if [ -n "$branch_name" ]; then
+  branch_ref="origin/${branch_name}"
+else
+  branch_ref="${LIVE_TIP_REF:-origin/release/v1}"
+fi
+step "the branch is based on the live tip" parent_check
+
+# Every commit the branch carried has to be on the tree. On 17 Dec a three-commit branch was rebased
+# with two of them and the gate stayed green: the missing commit carried the change and the test that
+# proved it, and a rebase that drops a commit looks exactly like one that worked. Answered by
+# reachability - the branch's tip is an ancestor of the commit under test - because counting subjects
+# from a base was wrong in both directions: a normal publish (commits on top of the live tip) came out
+# red, and an empty range came out green. A branch with nothing beyond the live tip says so instead of
+# claiming a comparison it did not make.
+lane_carry() {
+  if [ "$mode" = "worktree" ]; then
+    echo "a working-tree gate is not a commit gate: the branch's commits are not compared"
+    return 0
+  fi
+  sh "$repo_root/scripts/lane_carry.sh" --branch "$branch_ref" --tree "$sha" \
+    --live "${LIVE_TIP_REF:-origin/release/v1}" --repo "$repo_root"
+}
+step "the tree carries every commit the branch carried" lane_carry
 # A rollback file in supabase/migrations would execute as a migration on the next push.
 step "no rollback file in migrations" rollback_check
 # A rollback that cannot run is worse than one that is missing: it reads as an escape hatch and is
@@ -211,16 +253,89 @@ generated_gate_check() {
 }
 step "the generated gate file is the one the generator writes" generated_gate_check
 step "the gate file survives an independent read" "$deno_bin" test -A --node-modules-dir=auto supabase/functions/ai-router/skills/verify/gate_integrity_test.ts
-# --parallel is here for one reason: this step runs every test under supabase/functions, it takes
-# longer than a two-minute tool window when run file by file, and a gate that cannot print its sixth
-# verdict in one command is a gate people split in half and then read as green. It changes nothing
-# about what runs - the same files, the same tests, the same count - only whether two files are in
-# flight at once. Deno gives each test module its own isolate, so a file that sets an env var or keeps
-# a module-level array still sees only its own. Measured on 2fc9a80b: 1m11s parallel against 1m40s
-# serial for 3110 passed, 0 failed, 1 ignored, identical counts both ways.
-step "every test under supabase/functions" "$deno_bin" test -A --parallel --node-modules-dir=auto supabase/functions/
+# No --parallel. This step used to run with it, on the claim that Deno gives every test module its
+# own isolate, so a file that sets an env var or keeps a module-level array still sees only its own.
+# That claim was wrong, and 17 Dec measured it: the same tree 776fd007 gave 3287 passed / 3 failed
+# with --parallel and the same suite on 66cdc515 gave 3290 / 0 serially - same total, three tests
+# that pass alone and fail together. A gate that is red on a clean tree teaches people to skip it,
+# which costs more than the minute it saves. The cost is 1m34s against 29s, and the three tests that
+# leak between files are a separate item to fix, not a reason to keep a red gate.
+step "every test under supabase/functions" "$deno_bin" test -A --node-modules-dir=auto supabase/functions/
+
+# 9. Every migration the snapshot records has a file in the tree. A rollback restores code, not the
+# database: on 17 Dec the v518 rollback took 20261217120000_work_log_is_the_founders out of the tree
+# while the database kept it, so a rebuild from the repo would have recreated the leak it fixed.
+#
+# This reads a committed snapshot (scripts/schema-migrations.txt), not the database: a step that needs
+# a token stops every publish the moment the token is missing or wrong, and the guard that cannot run
+# is the guard that gets deleted. The snapshot is refreshed in the same release that applies a
+# migration, so it is part of the work, like a changelog. Refresh it with a token, once, by hand:
+#   curl -sS -X POST "https://api.supabase.com/v1/projects/$REF/database/query" \
+#     -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+#     -d '{"query":"SELECT version FROM supabase_migrations.schema_migrations ORDER BY version"}' \
+#     | grep -o '"version":"[0-9A-Za-z_]*"' | cut -d'"' -f4 | sort -u > scripts/schema-migrations.txt
+#
+# scripts/migration-tree-baseline.txt carries the versions already known to be recorded without a
+# file. They are counted and printed, not failed: a guard against history stops every publish until
+# the history is repaired, which is how a guard gets skipped. Only a version missing beyond them is
+# red. An absent or empty snapshot is red, never green: "I could not see the list" is not "nothing is
+# missing", and that is the in=0/out=0 lesson in one line.
+migration_tree() {
+  local snapshot="scripts/schema-migrations.txt" baseline="scripts/migration-tree-baseline.txt"
+  local recorded tree_versions missing line version new=0 known=0
+  if [ ! -s "$snapshot" ]; then
+    echo "  no $snapshot on this tree (or it is empty): red, not green - the recorded versions are not in this commit"
+    return 1
+  fi
+  # The version is whatever the line says, and the tree's version is the part of the filename before
+  # the first underscore. Not 14 digits: this database records 24 short versions (004, 007, 013...)
+  # beside the timestamped ones, and a parser that wants 14 digits drops them from both sides at once,
+  # which reads as green. Measured on the real snapshot at 374314e2: 215 lines, 24 of them short.
+  recorded="$(sed -n 's/^[[:space:]]*\([^[:space:]]*\)[[:space:]]*$/\1/p' "$snapshot" | sed '/^$/d' | sort -u)"
+  tree_versions="$(ls supabase/migrations/*.sql 2>/dev/null | sed 's#.*/##; s#\.sql$##; s#_.*##' | sed '/^$/d' | sort -u)"
+  printf 'recorded in the snapshot: %s   migration files in the tree: %s\n' \
+    "$(printf '%s\n' "$recorded" | grep -c .)" "$(printf '%s\n' "$tree_versions" | grep -c .)"
+  missing="$(comm -23 <(printf '%s\n' "$recorded" | sed '/^$/d') <(printf '%s\n' "$tree_versions" | sed '/^$/d'))"
+  [ -f "$baseline" ] || echo "  no $baseline on this tree: every recorded-without-file counts as new"
+  while IFS= read -r line; do
+    [ -n "$line" ] || continue
+    version="$line"
+    if [ -f "$baseline" ] && grep -qxF "$version" "$baseline"; then
+      known=$((known + 1))
+    else
+      new=$((new + 1))
+      echo "  NEW MISSING $version"
+    fi
+  done <<EOF
+$missing
+EOF
+  # A baseline entry that is not missing any more is a version somebody repaired. Leaving it in the
+  # baseline means the next deletion of that file is tolerated in silence, so it is counted and named
+  # here: the baseline is a list of what is still broken, not a list of what once was.
+  satisfied=0
+  if [ -f "$baseline" ]; then
+    satisfied="$(comm -13 <(printf '%s\n' "$missing" | sed '/^$/d' | sort -u) \
+      <(sed -n 's/^[[:space:]]*\([^[:space:]]*\)[[:space:]]*$/\1/p' "$baseline" | sed '/^$/d' | sort -u) | grep -c . || true)"
+  fi
+  if [ "$new" -gt 0 ]; then
+    echo "migration tree: $new new, $known already known - red"
+    return 1
+  fi
+  echo "baseline: $known known, new: 0"
+  [ "${satisfied:-0}" -gt 0 ] && echo "  $satisfied baseline entries are not missing any more - prune them, or their next deletion is tolerated"
+  # The step function prints a command's output only when it fails, and a green that does not show
+  # its baseline is a word. This is printed after the step, on the way out.
+  printf 'baseline: %s known, new: 0 (snapshot: %s recorded, tree: %s files, %s baseline entries already satisfied)\n' \
+    "$known" "$(printf '%s\n' "$recorded" | grep -c .)" "$(printf '%s\n' "$tree_versions" | grep -c .)" "${satisfied:-0}" > "$migration_summary"
+}
+migration_summary="$(mktemp)"
+step "every migration the snapshot records has a file in the tree" migration_tree
+printf '   %s\n' "$(cat "$migration_summary" 2>/dev/null)"
+
 
 printf '\n== gate PASSED: all %s steps green on %s\n' "$steps_run" "$(git rev-parse --short "$sha")"
+printf '== the steps, in order:\n'
+printf '%s' "$step_names" | nl -ba -w2 -s'. ' | sed 's/^/   /' 
 if [ -n "$record" ]; then
   mkdir -p "$(dirname "$record")"
   # The record carries the blob of the gate that produced it, so a record made by a different gate (an
@@ -229,5 +344,8 @@ if [ -n "$record" ]; then
   # refuses, which is the point.
   gate_blob="$(git -C "$tree" hash-object scripts/gate.sh)"
   printf 'GATE PASSED %s tree=%s gate=%s %s steps=%s\n' "$(git rev-parse "$sha")" "$(git rev-parse "$sha^{tree}")" "$gate_blob" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$steps_run" > "$record"
+  # The names on a second line: the count alone says ten steps ran, not which ten. A wrapper that
+  # reads this file matches on the first line, so this line is evidence and not a format change.
+  printf 'STEPS %s: %s\n' "$steps_run" "$(printf '%s' "$step_names" | tr '\n' '|' | sed 's/|$//')" >> "$record"
   printf '== record written: %s\n' "$record"
 fi

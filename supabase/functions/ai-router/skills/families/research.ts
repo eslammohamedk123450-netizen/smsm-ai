@@ -112,7 +112,7 @@ export const RESEARCH_SKILLS: SkillSpec[] = [
         const url = safeHttpUrl(hit.url);
         if (!url) continue;
         try {
-          const page = await readPage(url, crawlKey?.key);
+          const page = await readPage(url, crawlKey?.key, ctx.httpFetch ?? fetch);
           if (page.text.length > 200) pages.push({ url: url.toString(), title: hit.title || page.title, text: page.text.slice(0, 6000) });
         } catch {
           // Unreadable page: skipped, not cited.

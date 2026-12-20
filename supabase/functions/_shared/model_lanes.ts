@@ -40,9 +40,12 @@ export async function laneModels(options: {
   supabaseUrl: string;
   serviceRoleKey: string;
   lane: string;
-  fetchImpl?: (url: string, init?: RequestInit) => Promise<Response>;
+  fetchImpl: (url: string, init?: RequestInit) => Promise<Response>;
 }): Promise<LaneModel[]> {
-  const fetchImpl = options.fetchImpl ?? fetch;
+  const fetchImpl = options.fetchImpl;
+  if (typeof fetchImpl !== "function") {
+    throw new Error("laneModels needs an injected fetchImpl: a lane read must never go over the live network");
+  }
   const headers = headersFor(options.serviceRoleKey);
   const laneResponse = await fetchImpl(`${options.supabaseUrl}/rest/v1/rpc/suly_lane_models`, {
     method: "POST",
@@ -74,6 +77,49 @@ export async function laneModels(options: {
 }
 
 /**
+ * The lane and its keys in one round trip.
+ *
+ * `laneModels` reads the lane and then the models behind it: two sequential PostgREST calls before a
+ * turn can even ask whether a key exists. On the direct path that is most of the second a dead lane
+ * costs on every single turn - measured at 1.07s on 17 Dec, all of it round trips, none of it work.
+ * One call returns the same rows, in the same order, with the key each model would resolve to, so a
+ * lane whose first key is gone is known from the first answer instead of the third.
+ */
+export async function laneModelsWithKey(options: {
+  supabaseUrl: string;
+  serviceRoleKey: string;
+  lane: string;
+  fetchImpl: (url: string, init?: RequestInit) => Promise<Response>;
+}): Promise<(LaneModel & { apiKey: string | null })[]> {
+  const fetchImpl = options.fetchImpl;
+  if (typeof fetchImpl !== "function") {
+    throw new Error("laneModelsWithKey needs an injected fetchImpl: a lane read must never go over the live network");
+  }
+  const response = await fetchImpl(`${options.supabaseUrl}/rest/v1/rpc/suly_lane_models_with_key`, {
+    method: "POST",
+    headers: headersFor(options.serviceRoleKey),
+    body: JSON.stringify({ p_lane: options.lane }),
+  });
+  if (!response.ok) throw new Error(`lane_unavailable_${options.lane}`);
+  const rows = await response.json().catch(() => null);
+  if (!Array.isArray(rows) || rows.length === 0) throw new Error(`lane_empty_${options.lane}`);
+  const out: (LaneModel & { apiKey: string | null })[] = [];
+  for (const row of rows) {
+    const id = Number((row as { id?: unknown }).id);
+    const providerId = Number((row as { provider_id?: unknown }).provider_id);
+    const model = String((row as { model_identifier?: unknown }).model_identifier ?? "");
+    const name = String((row as { name?: unknown }).name ?? model);
+    const apiKey = typeof (row as { api_key?: unknown }).api_key === "string"
+      ? String((row as { api_key?: unknown }).api_key)
+      : null;
+    if (Number.isFinite(id) && Number.isFinite(providerId) && model) {
+      out.push({ id, providerId, model, name, apiKey });
+    }
+  }
+  return out;
+}
+
+/**
  * One complete for a lane: the models of that lane, in order, and a refusal is capacity.
  *
  * Nothing here decides what a refusal means beyond "ask the next one": the caller still sees the
@@ -83,7 +129,7 @@ export async function laneComplete(options: {
   supabaseUrl: string;
   serviceRoleKey: string;
   lane: string;
-  fetchImpl?: (url: string, init?: RequestInit) => Promise<Response>;
+  fetchImpl: (url: string, init?: RequestInit) => Promise<Response>;
   log?: (event: Record<string, unknown>) => void;
 }): Promise<LaneComplete> {
   const log = options.log ?? ((event: Record<string, unknown>) => console.log(JSON.stringify({ fn: "model_lanes", ...event })));

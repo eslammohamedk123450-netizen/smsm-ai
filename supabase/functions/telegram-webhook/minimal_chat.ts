@@ -22,7 +22,7 @@ import { searchRowsFrom, sourcesLine } from "../_shared/sources_line.ts";
 import type { FetchLike } from "./telegram_api.ts";
 import { fingerprintAiRequest } from "../_shared/ai_request_idempotency.ts";
 import { documentFactLine, documentOpeningLine, documentRest } from "../_shared/document_store.ts";
-import { laneModels } from "../_shared/model_lanes.ts";
+import { laneModels, laneModelsWithKey } from "../_shared/model_lanes.ts";
 import { enqueueMemoryJudgement, finishMemoryWrite, keepAlive, memoryBlockForTurn, memoryStore, rememberWhatMatters } from "./minimal_memory.ts";
 import { stampTurnMemory } from "../_shared/memory_stamp.ts";
 import { readPage, safeHttpUrl } from "../ai-router/skills/lib/web.ts";
@@ -346,12 +346,34 @@ export function isDirectPathEligible(input: AgentInput): boolean {
  * that may need a tool to the conversational one is the mistake that makes a promise nothing
  * keeps. A four-token call costs a fraction of a second, and it is the only routing decision left.
  */
+/** What the classifier decided, and what it cost: the row the slow reply is finally read against. */
+export interface TurnClassifierReading {
+  verdict: "TOOL" | "CHAT";
+  /** The model's own word, or `http_500` / `threw: …` when there was no word to read. */
+  raw: string;
+  ms: number;
+  model: string;
+  chars: number;
+}
+
 export async function turnNeedsTools(
   fetchImpl: FetchLike,
   endpoint: string,
   key: string,
   message: string,
+  // Every call reports itself, including the ones that fail: a verdict nobody can read is the reason
+  // "the reply is slow" could not be split into its parts. Reporting never changes the verdict, and a
+  // report that throws is swallowed - a reading may never cost the turn.
+  onReading?: (reading: TurnClassifierReading) => void,
 ): Promise<boolean> {
+  const startedAt = Date.now();
+  const report = (verdict: "TOOL" | "CHAT", raw: string) => {
+    try {
+      onReading?.({ verdict, raw: raw.slice(0, 40), ms: Date.now() - startedAt, model: MINIMAL_CHAT_MODEL, chars: message.length });
+    } catch {
+      // a reading never costs the turn
+    }
+  };
   try {
     const response = await fetchImpl(endpoint, {
       method: "POST",
@@ -367,15 +389,89 @@ export async function turnNeedsTools(
         stream: false,
       }),
     });
-    if (!response.ok) return true;
+    if (!response.ok) {
+      report("TOOL", `http_${response.status}`);
+      return true;
+    }
     const payload = (await response.json()) as { choices?: { message?: { content?: unknown } }[] };
     const text = String(payload.choices?.[0]?.message?.content ?? "").trim().toLowerCase();
-    if (text.startsWith("chat")) return false;
-    if (text.startsWith("tool")) return true;
+    if (text.startsWith("chat")) {
+      report("CHAT", text);
+      return false;
+    }
+    if (text.startsWith("tool")) {
+      report("TOOL", text);
+      return true;
+    }
+    report("TOOL", text || "empty");
     return true;
-  } catch {
+  } catch (error) {
+    report("TOOL", `threw: ${String((error as Error)?.message ?? error)}`);
     return true;
   }
+}
+
+/**
+ * The classifier's own row, written once per turn.
+ *
+ * `tool_execution_logs` is where this project already keeps what a step cost, so the verdict, its
+ * time, the model that gave it and the length of what it read land beside the answer gates and the
+ * model attempts instead of in a log nobody can query. Nothing about the turn changes: same call,
+ * same verdict, one row more.
+ */
+async function recordTurnClassifier(
+  rest: RestContext,
+  input: AgentInput,
+  reading: TurnClassifierReading,
+): Promise<void> {
+  const failed = reading.raw.startsWith("http_") || reading.raw.startsWith("threw:") || reading.raw === "empty";
+  const response = await rest.fetchImpl(`${rest.base}/rest/v1/tool_execution_logs`, {
+    method: "POST",
+    headers: restHeaders(rest.service, "return=minimal"),
+    body: JSON.stringify({
+      tool_name: "turn_classifier",
+      args: JSON.stringify({ chars: reading.chars, model: reading.model }),
+      result: JSON.stringify({ verdict: reading.verdict, raw: reading.raw }),
+      status: failed ? "error" : "success",
+      latency_ms: reading.ms,
+      user_id: input.userId,
+      created_at: new Date().toISOString(),
+    }),
+  });
+  // A rejected row is said, not swallowed: the caller turns this into a failure row and a log line.
+  if (!response.ok) {
+    const detail = await response.text().catch(() => "");
+    throw new Error(`classifier row rejected: ${response.status} ${detail.slice(0, 200)}`);
+  }
+}
+
+/**
+ * The row that says a write failed.
+ *
+ * `suly_turn_failures` is where a turn's own failure belongs, so a classifier row that could not be
+ * written leaves a row that names it instead of a silent zero. Written with the same client the turn
+ * already holds; if this write fails too, the log line the caller already emitted is the record.
+ */
+async function recordTurnFailure(
+  rest: RestContext,
+  input: AgentInput,
+  step: string,
+  reason: string,
+): Promise<void> {
+  await rest.fetchImpl(`${rest.base}/rest/v1/suly_turn_failures`, {
+    method: "POST",
+    headers: restHeaders(rest.service, "return=minimal"),
+    body: JSON.stringify({
+      request_id: (input as { userMessageId?: string | null }).userMessageId ?? null,
+      user_id: input.userId,
+      conversation_id: input.conversationId ?? null,
+      step,
+      model_identifier: MINIMAL_CHAT_MODEL,
+      reason: reason.slice(0, 200),
+      detail: reason.slice(0, 500),
+      created_at: new Date().toISOString(),
+    }),
+  });
 }
 
 /**
@@ -865,36 +961,49 @@ async function noteDecline(
   deps: AgentDeps,
   fetchImpl: FetchLike,
   input: AgentInput,
-  branch: "not_eligible" | "no_key" | "classifier_tool" | "provider_failed" | "loop_failed",
+  branch: "not_eligible" | "no_key" | "lane_empty" | "classifier_tool" | "provider_failed" | "loop_failed",
   startedAt: number,
 ): Promise<void> {
   const asUuid = (value: unknown): string | null =>
     typeof value === "string" && UUID_SHAPE.test(value) ? value : null;
   try {
-    const response = await fetchImpl(`${deps.config.supabaseUrl}/rest/v1/suly_message_model_log`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        apikey: deps.config.serviceRoleKey,
-        Authorization: `Bearer ${deps.config.serviceRoleKey}`,
-        Prefer: "return=minimal",
-      },
-      body: JSON.stringify({
-        message_id: asUuid((input as { userMessageId?: string | null }).userMessageId),
-        conversation_id: asUuid((input as { conversationId?: string | null }).conversationId),
-        user_id: asUuid((input as { userId?: string | null }).userId),
-        model_identifier: MINIMAL_CHAT_MODEL,
-        route: "direct_path",
-        attempt_no: 1,
-        duration_ms: Math.max(0, Math.round(performance.now() - startedAt)),
-        attempt_status: "declined",
-        error_code: branch,
-        // What the turn actually said, so "what was she told" is answerable from the row instead of
-        // inferred from a message length. A file turn shows its marker, not its contents.
-        error_reason: String((input as { message?: string }).message ?? "").slice(0, 300) || null,
-        created_at: new Date().toISOString(),
-      }),
-    });
+    const payload: Record<string, unknown> = {
+      message_id: asUuid((input as { userMessageId?: string | null }).userMessageId),
+      conversation_id: asUuid((input as { conversationId?: string | null }).conversationId),
+      user_id: asUuid((input as { userId?: string | null }).userId),
+      model_identifier: MINIMAL_CHAT_MODEL,
+      route: "direct_path",
+      attempt_no: 1,
+      duration_ms: Math.max(0, Math.round(performance.now() - startedAt)),
+      attempt_status: "declined",
+      // The branch that closed the door, and only that: error_code already carries it
+      // (not_eligible / no_key / classifier_tool / provider_failed / loop_failed). The message used
+      // to ride along in `error_reason`, a column this table does not have - so PostgREST rejected
+      // the whole insert and every refusal on this path was written nowhere at all. Zero rows with
+      // route='direct_path' in the entire table was the proof. A row that names its branch beats a
+      // row that carries the sentence and never lands.
+      error_code: branch,
+      created_at: new Date().toISOString(),
+      };
+    const sendDecline = (body: Record<string, unknown>) =>
+      fetchImpl(`${deps.config.supabaseUrl}/rest/v1/suly_message_model_log`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          apikey: deps.config.serviceRoleKey,
+          Authorization: `Bearer ${deps.config.serviceRoleKey}`,
+          Prefer: "return=minimal",
+        },
+        body: JSON.stringify(body),
+      });
+    let response = await sendDecline(payload);
+    // A row that names the branch matters more than the message it was tied to. A door that
+    // sends a message id with no row behind it (the site page does) made the foreign key reject
+    // the whole insert, so the decline vanished - the exact blindness this row exists to end.
+    // One retry without the message id, and the branch is still written.
+    if (!response.ok && payload.message_id) {
+      response = await sendDecline({ ...payload, message_id: null });
+    }
     // A refused row is never silent. Until 16 Dec this table's check constraint did not allow
     // "declined", so every refusal on this path was rejected and the rejection was swallowed: four
     // identical failures in a row left no trace anywhere and looked exactly like her ignoring him.
@@ -1157,9 +1266,9 @@ async function askMinimalChatTurn(
   // The chat lane comes from the one table, not from a list in this file. If the table cannot be
   // read the turn fails honestly instead of falling back to a copy in code: a lane that exists in two
   // places is a lane that will disagree with itself.
-  let chatLane: { id: number; providerId: number; model: string; name: string }[];
+  let chatLane: { id: number; providerId: number; model: string; name: string; apiKey?: string | null }[];
   try {
-    chatLane = await laneModels({
+    chatLane = await laneModelsWithKey({
       supabaseUrl: deps.config.supabaseUrl,
       serviceRoleKey: deps.config.serviceRoleKey,
       lane: "chat",
@@ -1171,6 +1280,21 @@ async function askMinimalChatTurn(
     return { kind: "failed", reason: "chat_lane_unavailable", status: "error" };
   }
   const first = chatLane[0];
+  // An empty list is not a lane whose key is gone, and it is not something to read `.apiKey` off:
+  // that threw a TypeError, which the door records under its own generic failure and nobody can read.
+  // Say which of the two happened.
+  if (!first) {
+    console.warn(JSON.stringify({ fn: "minimal_chat", event: "chat_lane_empty" }));
+    await noteDecline(deps, fetchImpl, input, "lane_empty", startedAt);
+    return { kind: "failed", reason: "chat_lane_empty", status: "error" };
+  }
+  // A lane whose first key is already gone is refused here, from the same answer that read the lane:
+  // the key lookup that follows would spend a round trip to learn what this row already said, on
+  // every turn, for as long as the key stays exhausted.
+  if (!first.apiKey) {
+    await noteDecline(deps, fetchImpl, input, "no_key", startedAt);
+    return { kind: "not_applicable" };
+  }
   // The judgement is a background lane and must never run on the model that talks to him: measured on
   // 15 Dec, every judgement attempt row named gpt-6-luna because the judgement borrowed the chat
   // turn's model. It asks its own lane, and a lane that cannot be read is a turn without a memory -
@@ -1260,10 +1384,13 @@ async function askMinimalChatTurn(
     sourceRef: input.conversationId ?? "turn",
     surface: options.surface ?? null,
   });
+  let classifierReading: TurnClassifierReading | null = null;
   const [needsTools, memoryBlock, stamped] = await Promise.all([
     input.media || offerAccepted
       ? Promise.resolve(false)
-      : turnNeedsTools(fetchImpl, resolved.endpoint, resolved.key, input.message),
+      : turnNeedsTools(fetchImpl, resolved.endpoint, resolved.key, input.message, (reading) => {
+        classifierReading = reading;
+      }),
     memoryBlockForTurn(store, {
       userId: input.userId,
       message: input.message,
@@ -1272,6 +1399,26 @@ async function askMinimalChatTurn(
     }),
     stampPromise,
   ]);
+  // The classifier's row, written once the verdict is in: the same call, the same verdict, one row
+  // more. A write that fails is not allowed to cost the reply.
+  if (classifierReading) {
+    const reading = classifierReading as TurnClassifierReading;
+    const classifierRest = { base: deps.config.supabaseUrl, service: deps.config.serviceRoleKey, fetchImpl };
+    try {
+      await recordTurnClassifier(classifierRest, input, reading);
+    } catch (error) {
+      // The turn keeps its reply; the missing row is not allowed to be quiet. "Zero rows" has to mean
+      // the classifier was never asked, never that the write was lost.
+      const reason = error instanceof Error ? error.message : String(error);
+      console.error(JSON.stringify({
+        fn: "minimal_chat",
+        event: "classifier_row_failed",
+        verdict: reading.verdict,
+        reason: reason.slice(0, 300),
+      }));
+      await recordTurnFailure(classifierRest, input, "classifier_row", reason).catch(() => {});
+    }
+  }
   // A failed insert has one thing to say, and it is not in the memory block the read produced.
   const saveFailed = stamped.attempted && !stamped.saved;
   const memoryBlockForReply = saveFailed
@@ -1315,7 +1462,13 @@ async function askMinimalChatTurn(
     : null;
   // The instruction travels only with a door, and only while the handoff is switched on. Without
   // both, the prompt is the persona, the memory and the conversation, exactly as the lane measured.
-  const workOpen = Boolean(options.workDoor) && chatWorkEnabled(input.userId);
+  // A conversation flagged is_test is a test, not a person, so the handoff opens there without a probe
+  // account joining the list of real ones. The flag is read off the conversation row by the channel and
+  // rides on the turn; it is never taken from the request. Read as optional here because the field and
+  // this line land in separate patches: before it arrives this is false and the turn is exactly what it
+  // was, and the day it arrives the flag starts working with no second change.
+  const turnIsTest = (input as { conversationIsTest?: boolean }).conversationIsTest === true;
+  const workOpen = Boolean(options.workDoor) && chatWorkEnabled(input.userId, { isTest: turnIsTest });
   // One block protocol per turn: the loop carries its own tool instruction, so the handoff's
   // instruction is not sent with it.
   const workInstruction = workOpen && !useLoop ? workBlockInstruction() : "";

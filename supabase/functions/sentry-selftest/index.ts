@@ -13,5 +13,5 @@ const client = createClient(
 Deno.serve(createSelftestHandler({
   serviceRoleKey: () => Deno.env.get("SUPABASE_SERVICE_ROLE_KEY"),
   ownerUserId: () => Deno.env.get("SOLINA_OWNER_USER_ID") || PLATFORM_OWNER_USER_ID,
-  report: ({ userId, code, service }) => reportFailure({ client, userId, code, service }),
+  report: ({ userId, code, service }) => reportFailure({ client, userId, code, service, fetchImpl: fetch }),
 }));

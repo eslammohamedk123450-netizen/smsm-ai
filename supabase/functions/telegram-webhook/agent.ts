@@ -118,6 +118,15 @@ export interface AgentInput {
   userId: string;
   userEmail: string | null;
   conversationId: string | null;
+  /**
+   * Whether the conversation this turn answers in is a test conversation.
+   *
+   * The router path reads `suly_conversations.is_test` itself; the direct door resolved only the id,
+   * so a decision made per turn on this path could not see the flag the other path sees. Read with
+   * the conversation, not instead of it. Absent means false: a turn is a person's until a row says
+   * otherwise.
+   */
+  conversationIsTest?: boolean;
   userMessageId: string | null;
   history: ChatMessageRow[];
   message: string;

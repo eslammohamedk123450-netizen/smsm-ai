@@ -22,7 +22,8 @@ export interface PostMailCardInput {
   body: string;
   thread?: { subject: string; lastFrom?: string; lastAt?: string };
   botToken?: string;
-  fetchImpl?: typeof fetch;
+  /** Required: a card that falls through to the global fetch posts over the live network. */
+  fetchImpl: typeof fetch;
 }
 
 export interface PostMailCardResult {
@@ -81,7 +82,10 @@ export async function postMailCard(input: PostMailCardInput): Promise<PostMailCa
   const processEnv = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env;
   const token = input.botToken ?? env?.get("TELEGRAM_BOT_TOKEN") ?? processEnv?.TELEGRAM_BOT_TOKEN ?? "";
   if (!token) return await abandon("no_bot_token");
-  const doFetch = input.fetchImpl ?? fetch;
+  const doFetch = input.fetchImpl;
+  if (typeof doFetch !== "function") {
+    throw new Error("postMailCard needs an injected fetchImpl: a card must never go over the live network");
+  }
 
   const cards = buildMailCards({
     approvalId: created.id,

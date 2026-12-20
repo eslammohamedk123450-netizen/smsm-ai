@@ -143,6 +143,19 @@ function turnDeps(options: TurnOptions = {}) {
     if (body && body.includes("صنّف رسالة واحدة")) {
       return Promise.resolve(json({ choices: [{ message: { content: options.classifier ?? "CHAT" } }] }));
     }
+    // The lane read that carries each model's key: the direct path reads the lane and the key in one
+    // answer instead of three round trips. Answered before the plain lane read, because this url
+    // contains that one.
+    if (url.includes("rpc/suly_lane_models_with_key")) {
+      return Promise.resolve(
+        new Response(
+          JSON.stringify([
+            { id: 32, provider_id: 9, model_identifier: "gpt-6-luna", name: "GPT-6 Luna", api_key: "sk-test" },
+          ]),
+          { status: 200 },
+        ),
+      );
+    }
     if (url.includes("rpc/suly_lane_models")) {
       return Promise.resolve(new Response(JSON.stringify([32]), { status: 200 }));
     }

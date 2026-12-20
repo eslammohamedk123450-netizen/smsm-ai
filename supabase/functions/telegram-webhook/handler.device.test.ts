@@ -41,6 +41,10 @@ function harness(db: FakeDeviceDb) {
   const rest = fakeFetch(db);
   const fetchImpl = (url: string, init?: RequestInit): Promise<Response> => {
     // The chat lane is a table read, answered here so a device test is not a test of the lane table.
+    // The lane and its key in one answer, ahead of the plain lane read this url contains.
+    if (url.includes("/rpc/suly_lane_models_with_key")) {
+      return Promise.resolve(new Response(JSON.stringify([{ id: 32, provider_id: 9, model_identifier: "gpt-6-luna", name: "GPT-6 Luna", api_key: "sk-test" }]), { status: 200 }));
+    }
     if (url.includes("/rpc/suly_lane_models")) {
       return Promise.resolve(new Response(JSON.stringify([32]), { status: 200 }));
     }

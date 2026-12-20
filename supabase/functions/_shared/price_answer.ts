@@ -59,8 +59,15 @@ export function ensureFiguresCarryTheirLink(
   content: string,
   figures: readonly PriceFigure[],
 ): PriceLinkResult {
-  const known = figures.filter((figure) => bare(figure.value).length > 0 && String(figure.url ?? "").length > 0);
-  const urlOf = new Map(known.map((figure) => [bare(figure.value), String(figure.url)]));
+  // A url is a url when it has something in it after trimming. A figure whose url is a space passed
+  // `length > 0`, reached `urls`, and `join` printed it as nothing: that is the «()» measured on v552,
+  // a frame around an address that was never there.
+  const known = figures.filter((figure) => bare(figure.value).length > 0 && String(figure.url ?? "").trim().length > 0);
+  const urlOf = new Map(known.map((figure) => [bare(figure.value), String(figure.url).trim()]));
+  // The numbers that were offered at all, link or no link: a figure that matched and carries no usable
+  // url is not a reason to print an empty frame. The number stays as the model wrote it - «()» is worse
+  // than a number with no link, because it promises a page that does not exist.
+  const offered = new Set(figures.map((figure) => bare(figure.value)).filter((value) => value.length > 0));
 
   const parts = String(content ?? "").split(SPLIT);
   const kept: string[] = [];
@@ -82,7 +89,23 @@ export function ensureFiguresCarryTheirLink(
     const urls = [...new Set(numbers.map((number) => urlOf.get(bare(number))).filter((url): url is string => Boolean(url)))];
     if (urls.length > 0) {
       rewritten += 1;
-      kept.push(`${part.trimEnd()} (${urls.join(" , ")})`);
+      // A link the model wrote and left empty goes with the rewrite. `[53.80 جنيه]()` is the shape a
+      // model writes when it knows a number wants a link and has none: `LINK` requires an http url, so
+      // this sentence counts as one with no link, the real url is added after it, and the empty pair
+      // stays on screen - «()» in the middle of an answer, measured on v552. The same repair takes a
+      // bare «()» and «(  )». This is the same guard finishing its own job, not a second one.
+      const repaired = part
+        .replace(/\[([^\]]*)\]\(\s*\)/gu, "$1")
+        .replace(/\(\s*\)/gu, "")
+        .replace(/[ \t]{2,}/gu, " ")
+        .trimEnd();
+      kept.push(`${repaired} (${urls.join(" , ")})`);
+      continue;
+    }
+    // It was offered, and the page behind it has no address to print. Leave the sentence exactly as it
+    // was written: no link, and no empty pair standing where a link should be.
+    if (numbers.some((number) => offered.has(bare(number)))) {
+      kept.push(part);
       continue;
     }
     // A number that matches no source line is only dropped when the sentence is a price claim. A

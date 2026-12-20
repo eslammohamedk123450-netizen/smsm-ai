@@ -43,6 +43,8 @@ function harness(modelReplies: string[]) {
         headers: { "content-type": "application/json" },
       }));
 
+    // The lane and its key in one answer, ahead of the plain lane read this url contains.
+    if (url.includes("/rpc/suly_lane_models_with_key")) return json([{ id: 32, provider_id: 9, model_identifier: "gpt-6-luna", name: "GPT-6 Luna", api_key: "sk-test" }]);
     if (url.includes("/rpc/suly_lane_models")) return json([32]);
     if (url.includes("/rest/v1/ai_models")) {
       return json([{ id: 32, provider_id: 9, model_identifier: "gpt-6-luna", name: "GPT-6 Luna" }]);

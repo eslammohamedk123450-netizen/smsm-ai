@@ -109,3 +109,16 @@ Deno.test("the two word-reading detectors are still gated on the plain surface, 
   ];
   for (const needle of gates) check(source.includes(needle), `the switch is not wired at: ${needle}`);
 });
+
+// The live tree's two rules, pinned where they now live.
+//
+// release/v1 pinned them as source text in ai-router/index.ts. dev moved the fifteen lines into
+// agent/turn_execution_mode.ts so a test can import them - the decision itself is tested there. What is
+// pinned here is the shape that must not come back: a fast path that takes an auto, or a turn with no
+// mode at all, which is what the door sends.
+Deno.test("the plain-chat fast path serves only a caller who asks for chat", async () => {
+  const mode = await Deno.readTextFile(new URL("../ai-router/agent/turn_execution_mode.ts", import.meta.url));
+  check(mode.includes('requestedExecutionMode === "chat"'), "the fast path no longer asks for an explicit chat");
+  check(!mode.includes('requestedExecutionMode !== "auto"'), "the fast path takes a turn that did not ask for chat");
+  check(mode.includes("plainChat && !input.internalBrainCall"), "an internal brain call would be downgraded to prose");
+});

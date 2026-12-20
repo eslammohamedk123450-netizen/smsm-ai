@@ -47,6 +47,7 @@ const telegram = new TelegramClient({
   // webhook refuses updates until the channel is configured, so it is never used.
   token: config.botToken ?? "",
   logger,
+  fetchImpl: fetch,
 });
 
 // The card Telegram shows for the bot, set from here so the token never leaves the function.
@@ -99,6 +100,7 @@ Deno.serve(async (request: Request) => {
       userId: Deno.env.get("SOLINA_OWNER_USER_ID") || PLATFORM_OWNER_USER_ID,
       code: "unhandled_webhook_error",
       service: "telegram-webhook",
+      fetchImpl: fetch,
     }).catch(() => undefined);
     return new Response("ok", { status: 200 });
   }

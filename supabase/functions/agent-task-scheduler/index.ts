@@ -713,6 +713,7 @@ async function processJob(job: QueueJob, ctx: RunContext): Promise<void> {
       client: ctx.admin,
       supabaseUrl: ctx.supabaseUrl,
       serviceRoleKey: ctx.serviceRoleKey,
+      fetchImpl: fetch,
       botToken: ctx.botToken,
       workerId: ctx.workerId,
       job: { id: job.id, user_id: job.user_id, payload, attempt_count: job.attempt_count },

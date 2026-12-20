@@ -45,7 +45,9 @@ export class TelegramApiError extends Error {
 export interface TelegramClientOptions {
   apiBase: string;
   token: string;
-  fetchImpl?: FetchLike;
+  /** Required: a client that falls through to the global fetch is a client whose tests read the
+   * network. */
+  fetchImpl: FetchLike;
   now?: () => number;
   sleep?: (ms: number) => Promise<void>;
   sendIntervalMs?: number;
@@ -135,7 +137,10 @@ export class TelegramClient {
   constructor(options: TelegramClientOptions) {
     this.apiBase = options.apiBase.replace(/\/+$/, "");
     this.token = options.token;
-    this.fetchImpl = options.fetchImpl ?? ((input, init) => fetch(input, init));
+    if (typeof options.fetchImpl !== "function") {
+      throw new Error("TelegramClient needs an injected fetchImpl: this client must never read over the live network");
+    }
+    this.fetchImpl = options.fetchImpl;
     this.now = options.now ?? (() => Date.now());
     this.sleep = options.sleep ?? defaultSleep;
     this.sendIntervalMs = options.sendIntervalMs ??

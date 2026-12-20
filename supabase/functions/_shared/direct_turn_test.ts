@@ -28,6 +28,17 @@ function scriptedFetch(
     if (url.includes("suly_ai_request_events")) {
       return Promise.resolve(new Response(JSON.stringify([{ id: 1 }]), { status: 201 }));
     }
+    // The lane and its key in one answer, ahead of the plain lane read this url contains.
+    if (url.includes("rpc/suly_lane_models_with_key")) {
+      return Promise.resolve(
+        new Response(
+          JSON.stringify([
+            { id: 32, provider_id: 9, model_identifier: "gpt-6-luna", name: "GPT-6 Luna", api_key: "sk-test" },
+          ]),
+          { status: 200 },
+        ),
+      );
+    }
     if (url.includes("rpc/suly_lane_models")) {
       return Promise.resolve(new Response(JSON.stringify([32]), { status: 200 }));
     }

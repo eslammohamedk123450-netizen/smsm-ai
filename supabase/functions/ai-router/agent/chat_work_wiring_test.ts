@@ -88,13 +88,14 @@ Deno.test("the handed-off turn runs the agent path, and only with the queue's ow
   // conversation's own is_test flag. Pinning the whole call is what turned this red on a change that
   // added that flag, so it pins what carries the rule: the account check stays, and the flag travels
   // with it to every site rather than to the one that happened to be edited.
-  // The switch is consulted at every site that can open or describe work. The wider shape - the
-  // conversation's is_test flag travelling with it - lives in b4422c3d ("chat work: a test
-  // conversation may open work"), which is NOT in the live tree: it is on deploy/bench*. Until that
-  // lands this asserts what the live tree actually does, so the test measures the product instead of
-  // an unshipped assumption.
-  const switchCalls = index.match(/chatWorkEnabled\(user\.id\)/g) ?? [];
-  check(switchCalls.length >= 3, "the switch is not consulted at every site that decides: " + switchCalls.length);
+  // The switch is consulted at every site that can open or describe work, and it carries the
+  // conversation's own is_test flag. That flag used to live only on deploy/bench* (b4422c3d) and this
+  // test asserted the bare call because that was all the live tree did; the live tree has it now, so
+  // the test asserts the shipped shape and a site that drops the flag is red.
+  const switchCalls = index.match(/chatWorkEnabled\(user\.id, \{ isTest: conversationIsTest \}\)/g) ?? [];
+  check(switchCalls.length >= 3, "the switch is not consulted with the conversation's test flag at every site that decides: " + switchCalls.length);
+  const bare = index.match(/chatWorkEnabled\(user\.id\)/g) ?? [];
+  check(bare.length === 0, "a site still calls the switch without the test flag: " + bare.length);
   check(index.includes("if (!basicChatOnly || !chatWorkEnabled(user.id"), "the handoff can run on the agent path, or ignores its switch");
 });
 
