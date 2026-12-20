@@ -36,8 +36,10 @@ Deno.test("coverage: the persona layer is applied before that dispatch sends mes
 Deno.test("coverage: only machine-parsed calls opt out, and every opt-out is on the allowlist", async () => {
   const text = await source(ROUTER);
   const optOuts = text.split("personaEnabled: false").length - 1;
-  assert(optOuts === 4, `expected 4 opt-outs (dag planner, agent planner, plan repair, reviewer), found ${optOuts}`);
-  const allowlist = ["dag-planner", "agent-loop-planner", "reviewMessages"];
+  // Five, and the fifth is the repair check: it answers one yes/no question about an objection, and
+  // its output is parsed, not read by a person.
+  assert(optOuts === 5, `expected 5 opt-outs (dag planner, agent planner, plan repair, reviewer, repair check), found ${optOuts}`);
+  const allowlist = ["dag-planner", "agent-loop-planner", "reviewMessages", "reviewer-repair-check"];
   let cursor = 0;
   while (true) {
     const at = text.indexOf("personaEnabled: false", cursor);

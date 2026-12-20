@@ -20,7 +20,10 @@ Deno.test("the planner and its repair ask for a JSON object, and nothing else do
   // verdict object and was switched to JSON mode after this test was written. A fourth would mean a
   // prose call was quietly asked for JSON, so the count still has to be exact.
   const jsonModeCandidates = source.split("jsonMode: true").length - 1;
-  assert(jsonModeCandidates === 3, `expected the planner, its repair and the reviewer to set jsonMode, found ${jsonModeCandidates}`);
+  // Four now, and the fourth is named: the check that a repair actually covers the objection the
+  // reviewer made returns a verdict object, parsed by the same reader the reviewer's is. Measured
+  // 20 Dec, `5bcb7ea9`: a repair served an answer that still asked for the thing the reviewer refused.
+  assert(jsonModeCandidates === 4, `expected the planner, its repair, the reviewer and the repair check to set jsonMode, found ${jsonModeCandidates}`);
   // The planner and its repair share one step key, `agent-loop-planner-${step}`: the repair is the
   // same step asked again, which is why the count is three call sites and two step names.
   assert(source.includes("usageStepKey: `agent-loop-planner-${step}`"), "the planner's step key is gone");
