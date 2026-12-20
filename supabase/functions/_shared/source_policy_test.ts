@@ -48,6 +48,21 @@ Deno.test("a classifieds listing is dropped whatever else it carries", () => {
   assertEquals(dropped[0].why, "إعلان مبيعات: الرقم سعر بائع مش سعر سوق");
 });
 
+Deno.test("a question about Egypt keeps a foreign page and ranks the Egyptian one ahead of it", () => {
+  // The measured defect, 20 Dec: five turns on a local subject came back `kept=0 dropped=5`, every row
+  // refused for being foreign, so the answer had no source at all. The owner's ruling is that an
+  // Egyptian source is a priority, not a condition - the row to refuse is the unreliable one.
+  const rows: PolicyRow[] = [
+    { url: "https://www.bbc.com/news/world-middle-east-1", published: "2026-12-18" },
+    { url: "https://www.youm7.com/story/9", published: "2026-12-18" },
+  ];
+  const { kept, dropped } = applySourcePolicy(rows, { subject: "local" });
+  assertEquals(dropped.length, 0, "a foreign page is not refused on a local question");
+  assertEquals(kept.length, 2);
+  assertEquals(kept[0].row.url, "https://www.youm7.com/story/9", "the Egyptian page reads first");
+  assertEquals(kept[1].row.url, "https://www.bbc.com/news/world-middle-east-1");
+});
+
 Deno.test("a foreign page is kept for a news question and dropped for a price question", () => {
   const rows: PolicyRow[] = [{ url: "https://www.bbc.com/news/technology-1", published: "2026-12-18" }];
   assertEquals(applySourcePolicy(rows, { subject: "news" }).kept.length, 1);

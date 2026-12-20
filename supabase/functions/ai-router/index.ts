@@ -6471,7 +6471,14 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
               );
               const keptUrls = new Set(policy.kept.map((verdict) => verdict.row.url));
               const newestKeptDate = policy.kept.map((verdict) => String(verdict.row.pageDate ?? verdict.row.published ?? "").trim()).filter((value) => value.length > 0).sort().at(-1) ?? "";
-              rows = rows.filter((row) => keptUrls.has(String((row as { url?: unknown }).url ?? "")));
+              // The policy's order is the order the answer reads them in: an Egyptian page ranks ahead
+              // of a foreign one. Filtering the search's own order kept whichever the engine liked
+              // first, so the ranking existed and nothing read it.
+              const rankOf = new Map(policy.kept.map((verdict, position) => [verdict.row.url, position]));
+              rows = rows
+                .filter((row) => keptUrls.has(String((row as { url?: unknown }).url ?? "")))
+                .sort((a, b) => (rankOf.get(String((a as { url?: unknown }).url ?? "")) ?? 0) -
+                  (rankOf.get(String((b as { url?: unknown }).url ?? "")) ?? 0));
               await recordAnswerGate(
                 "search_source_policy",
                 "",

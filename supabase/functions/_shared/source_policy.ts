@@ -131,9 +131,10 @@ function preferredFor(host: string, subject: Subject): string | null {
 /**
  * The rows an answer may stand on, in the order they should be read.
  *
- * `subject` decides how hard the Egyptian rule is. A price or a local procedure asked about Egypt has to
- * come from an Egyptian page - a Vietnamese marketplace's listing is not a weaker source, it is a
- * different country's market. A news question may be answered from anywhere, with Egyptian pages first.
+ * `subject` decides how hard the Egyptian rule is. A price asked about Egypt has to come from an
+ * Egyptian page - a Vietnamese marketplace's listing is not a weaker source, it is a different
+ * country's market. Every other subject may be answered from anywhere, with Egyptian pages first: the
+ * Egyptian row ranks ahead, and a foreign page is kept rather than refused.
  */
 export function applySourcePolicy(
   rows: readonly PolicyRow[],
@@ -141,7 +142,12 @@ export function applySourcePolicy(
 ): { kept: PolicyVerdict[]; dropped: PolicyVerdict[] } {
   const kept: PolicyVerdict[] = [];
   const dropped: PolicyVerdict[] = [];
-  const strict = options.subject !== "news";
+  // Owner's ruling, 20 Dec, after five turns came back `kept=0 dropped=5` on questions about Egypt:
+  // an Egyptian source is a priority, not a condition, and the row to refuse is the unreliable one,
+  // not the foreign one. A question about Tanta can be answered from a trustworthy foreign page. What
+  // stays strict is a price: a listing in another country's market is not a weaker source for the
+  // price here, it is a different market, and the number it carries is a wrong number.
+  const strict = options.subject === "price";
   for (const row of rows) {
     const host = hostOf(row.url);
     const pageDate = String(row.pageDate ?? "").trim();
