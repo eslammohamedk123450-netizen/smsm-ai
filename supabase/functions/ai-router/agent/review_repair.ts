@@ -145,5 +145,11 @@ export function quoteProvesTheVerdict(input: {
   // enough on its own: on v629 the "replacement" the check pointed at still asked for the landlord's
   // email, so a replacement that carries the very thing the objection named is the objection again.
   const objection = normalizeQuote(input.objection ?? "");
-  return cited.some((sentence) => !draft.includes(sentence) && !(objection && carriesTheObjectedThing(objection, sentence)));
+  // The quote says which sentence the checker looked at; it does not say the answer is clean. Measured
+  // 20 Dec on v631: the check quoted a sentence about not having the landlord's details, and the next
+  // sentence in the same answer asked the person for his email. So the whole revised answer is asked
+  // the question, not only the sentence the checker chose.
+  const answerStillAsks = objection.length > 0 && answerSentences.some((sentence) => carriesTheObjectedThing(objection, sentence));
+  if (answerStillAsks) return false;
+  return cited.some((sentence) => !draft.includes(sentence));
 }

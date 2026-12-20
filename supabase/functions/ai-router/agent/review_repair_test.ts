@@ -61,3 +61,11 @@ Deno.test("a quote that spells the same word differently still proves the verdic
   const quoted = "دي مسودة الإيميل: اتاكدت إن الصيانة الخميس، وأنا موافق على الميعاد الجديد.";
   assertEquals(quoteProvesTheVerdict({ verdict: "covered", feedback: quoted, answer, previousDraft: draft, objection: "Provide the draft." }), true);
 });
+
+Deno.test("a quote from a clean sentence does not cover an answer that still asks", () => {
+  // v631: the check quoted the sentence about missing details; the next sentence asked for the email.
+  const draft = "محتاج بيانات صاحب الشقة. ابعتلي ايميله.";
+  const answer = "مش هقدر أبعت الإيميل دلوقتي: البحث رجع من غير أي مصدر مفيد، ومفيش عندي بيانات صاحب الشقة (الإيميل). ابعتلي إيميل صاحب الشقة وأنا أكتب المسودة.";
+  const quotedClean = "مش هقدر أبعت الإيميل دلوقتي: البحث رجع من غير أي مصدر مفيد، ومفيش عندي بيانات صاحب الشقة (الإيميل).";
+  assertEquals(quoteProvesTheVerdict({ verdict: "covered", feedback: quotedClean, answer, previousDraft: draft, objection: "without asking for the landlord's email" }), false);
+});
