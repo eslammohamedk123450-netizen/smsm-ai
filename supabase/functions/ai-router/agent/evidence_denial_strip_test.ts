@@ -9,7 +9,7 @@
 // answers anyway, and a draft whose whole body is the denial.
 
 import { assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
-import { deniesHeldEvidence, reviewerApprovedTheDraft, reviewVerdictRow, stripDenyingSentences } from "./withheld.ts";
+import { deniesHeldEvidence, reviewerApprovedTheDraft, reviewVerdictRow, stripDenyingSentences, verdictContradictsItsFeedback } from "./withheld.ts";
 
 const MAIL_ROWS = [{ tool: "gmail.search", result: JSON.stringify([{ subject: "الصيانة اتأجلت للخميس", from: "landlord@example.test" }]) }];
 
@@ -84,4 +84,19 @@ Deno.test("a repaired rejection says repaired, and a refused one says refused", 
   assertEquals(refused.review_state, "rejected_repaired_refused");
   const untouched = reviewVerdictRow({ verdictParsed: true, verdict: "rejected", candidatesTried: 1, repairOutcome: "none" });
   assertEquals(untouched.review_state, "rejected", "a rejection with no repair attempt was named as repaired");
+});
+
+Deno.test("a verdict that contradicts its own sentence is not a verdict", () => {
+  // Measured 20 Dec, `37f3d1b3`: rejected, with feedback saying the answer is correct.
+  assertEquals(verdictContradictsItsFeedback({
+    verdict: "rejected",
+    feedback: "The answer correctly explains the lack of email-sending capability, provides a suitable email draft, and does not expose any private data.",
+  }), true);
+  // An ordinary rejection names something to do, and stands.
+  assertEquals(verdictContradictsItsFeedback({
+    verdict: "rejected",
+    feedback: "Remove the request for the landlord's email address and simply provide the full email draft.",
+  }), false);
+  assertEquals(verdictContradictsItsFeedback({ verdict: "approved", feedback: "The answer correctly explains it." }), false);
+  assertEquals(verdictContradictsItsFeedback({ verdict: "retry", feedback: "" }), false);
 });

@@ -422,3 +422,29 @@ export function reviewVerdictRow(input: {
   const tried = Number.isFinite(input.candidatesTried) ? Math.max(0, Math.floor(input.candidatesTried)) : 0;
   return { review_verdict: null, review_state: tried > 0 ? "review_unavailable" : "review_not_run" };
 }
+
+/**
+ * A verdict that says the opposite of its own words.
+ *
+ * Measured 20 Dec, `37f3d1b3` on v633: `review_verdict: rejected` with the feedback "The answer
+ * correctly explains the lack of email-sending capability, provides a suitable email draft, and does
+ * not expose any private data." The verdict withheld a sound reply, and every `rejected` row that day
+ * became less trustworthy because of it. A verdict that contradicts the sentence it came with is not a
+ * verdict: the reviewer answered nothing usable, and the row says so.
+ *
+ * Counted over the twenty turns before it: one of twenty, so an exception rather than the pattern - and
+ * an exception is still enough to withhold a good answer.
+ */
+const APPROVING_FEEDBACK = /correctly|appropriate|suitable|does not (?:invent|expose|contain)|fulfills|fulfils|matches|no policy violations/iu;
+const NAMES_AN_INSTRUCTION = /\bshould\b|\bmust\b|\bremove\b|\binstead\b|asks the user|is missing|incorrect|fails to|do not (?:ask|request|invent|claim)/iu;
+
+export function verdictContradictsItsFeedback(input: {
+  verdict: "approved" | "retry" | "rejected";
+  feedback: string;
+}): boolean {
+  if (input.verdict === "approved") return false;
+  const feedback = String(input.feedback ?? "").trim();
+  if (!feedback) return false;
+  if (NAMES_AN_INSTRUCTION.test(feedback)) return false;
+  return APPROVING_FEEDBACK.test(feedback);
+}

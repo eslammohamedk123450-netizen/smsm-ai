@@ -6593,6 +6593,21 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
               }
             }
             reviewVerdict = verdictWithClaims(parsed.verdict, unsupported);
+            // A verdict that contradicts its own sentence is not a verdict. Measured 20 Dec,
+            // `37f3d1b3`: `rejected` with "The answer correctly explains ... and does not expose any
+            // private data" - a sound reply withheld, and every rejection that day less believable. The
+            // row says nobody judged it, and the draft is not withheld on a contradiction.
+            if (verdictContradictsItsFeedback({ verdict: reviewVerdict, feedback: reviewFeedback })) {
+              await recordAnswerGate(
+                "reviewer_verdict_contradicts_feedback",
+                content,
+                content,
+                `verdict=${reviewVerdict} feedback=${reviewFeedback.slice(0, 180)}`,
+              );
+              reviewerVerdictParsed = false;
+              reviewVerdict = "approved";
+              reviewUnavailable = true;
+            }
             if (unsupported.length > 0) {
               const repaired = stripClaimSentences(content, unsupported);
               // A claim that something was saved is the one claim the person cannot check without
@@ -8855,7 +8870,7 @@ import { leakGuard, redactLeakedIdentifiers } from "./agent/leak_guard.ts";
 import { addressesIn } from "../_shared/account_masking.ts";
 import { dropSelfConversions } from "./agent/row_quality.ts";
 import { createTurnClock, type TurnClock } from "./agent/turn_phases.ts";
-import { deniesHeldEvidence, evidenceRetryMessages, EVIDENCE_RETRY_BUDGET_MS, reviewRecord, reviewerApprovedTheDraft, shouldRetryDeniedEvidence, shouldReviseAfterReview, stripDenyingSentences, turnStatusFields, withheldEvidenceText, WITHHELD_CODES, WITHHELD_TEXT, withheldCodeFor, type WithheldBy, reviewSkipReason, reviewVerdictRow } from "./agent/withheld.ts";
+import { deniesHeldEvidence, evidenceRetryMessages, EVIDENCE_RETRY_BUDGET_MS, reviewRecord, reviewerApprovedTheDraft, shouldRetryDeniedEvidence, shouldReviseAfterReview, stripDenyingSentences, turnStatusFields, withheldEvidenceText, WITHHELD_CODES, WITHHELD_TEXT, withheldCodeFor, type WithheldBy, reviewSkipReason, reviewVerdictRow, verdictContradictsItsFeedback } from "./agent/withheld.ts";
 // The build id: the digest of the source this bundle was built from, injected by the bundling step
 // (see scripts/router-build-id.mjs). It answers "is the code that just answered me the code in this
 // tree" from the running function itself, not from a deploy log or a platform read.
