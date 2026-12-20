@@ -141,8 +141,18 @@ for file in $(find "$records" -maxdepth 1 -name '*.txt' -print | sort); do
   if [ -n "$only" ] && [ "$fn" != "$only" ]; then continue; fi
   deployed="$(awk 'NR==1{print $1}' "$file")"
   if [ -z "$deployed" ] || ! git -C "$repo" cat-file -e "$deployed^{commit}" 2>/dev/null; then
-    echo "$fn has a deploy record ($file) whose sha is not in this checkout - refusing rather than passing blind"
-    exit 1
+    # The same equivalence the shas file uses, for the same reason: a recorded deploy can be a branch
+    # that was cut, deployed and never pushed, and when that record is the only one for a function the
+    # door people use is unpublishable for good. The line is held to the same two facts - the equivalent
+    # exists in this checkout, and it is in the change's history.
+    equivalent="$(equivalent_for "$deployed" 2>/dev/null || true)"
+    if [ -n "${equivalent:-}" ] && git -C "$repo" cat-file -e "$equivalent^{commit}" 2>/dev/null; then
+      echo "  $fn: recorded at $deployed, which this checkout does not have; the verified equivalent $equivalent is used instead ($(note_for "$deployed"))"
+      deployed="$equivalent"
+    else
+      echo "$fn has a deploy record ($file) whose sha is not in this checkout - refusing rather than passing blind"
+      exit 1
+    fi
   fi
   checked=$((checked + 1))
   if git -C "$repo" merge-base --is-ancestor "$deployed" "$target" 2>/dev/null; then
