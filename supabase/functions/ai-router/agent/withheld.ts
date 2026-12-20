@@ -12,6 +12,8 @@
 // treated that rejection as final, so the bounded revision it already owns was never spent and the
 // turn ended as a failure with the reviewer's fix sitting unread.
 
+import { questionTopic } from "../../_shared/question_topic.ts";
+
 /**
  * What the person reads when the loop withholds its own draft.
  *
@@ -32,6 +34,19 @@ export const WITHHELD_TEXT = "مش هبعتلك إجابة مش متأكد من�
  * nothing of ours speaks in her place for two clauses about our own gate. One sentence, then stop.
  */
 export const WITHHELD_EVIDENCE_TEXT = "مش هبعتلك رقم مش متأكد منه.";
+
+/**
+ * The line for a turn whose draft denied evidence it already held - chosen by the question.
+ *
+ * Measured 20 Dec: an email-draft request ran gmail.search, the tool returned an error, and the person
+ * read «مش هبعتلك رقم مش متأكد منه» - a sentence about a number, on a turn that asked for a draft. The
+ * line above answers a question whose answer is a number; every other question gets the one that names
+ * no topic. Same rule as the withheld line and the live-source sentence, and the same classification,
+ * so the three cannot disagree about what a question is about.
+ */
+export function withheldEvidenceText(question: string): string {
+  return questionTopic(question) === "price" ? WITHHELD_EVIDENCE_TEXT : WITHHELD_TEXT;
+}
 
 /**
  * How long a turn may already have run and still be given the second call the evidence-denial gate

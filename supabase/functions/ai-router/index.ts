@@ -7204,8 +7204,9 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
           detail: `tool_steps=${completedToolSteps} evidence_entries=${agentEvidence.length} retried=${elapsedMs <= EVIDENCE_RETRY_BUDGET_MS} elapsed_ms=${elapsedMs}`,
           rawExcerpt: content,
         });
-        await recordAnswerGate("evidence_denial", content, WITHHELD_EVIDENCE_TEXT, "the draft denied data the turn already held, and the retry did not produce a sentence that stopped denying it");
-        content = WITHHELD_EVIDENCE_TEXT;
+        const deniedLine = withheldEvidenceText(latestUserMessage);
+        await recordAnswerGate("evidence_denial", content, deniedLine, "the draft denied data the turn already held, and the retry did not produce a sentence that stopped denying it");
+        content = deniedLine;
       }
     }
     if (!agentCancellationObserved) {
@@ -8650,7 +8651,7 @@ import { leakGuard, redactLeakedIdentifiers } from "./agent/leak_guard.ts";
 import { addressesIn } from "../_shared/account_masking.ts";
 import { dropSelfConversions } from "./agent/row_quality.ts";
 import { createTurnClock, type TurnClock } from "./agent/turn_phases.ts";
-import { deniesHeldEvidence, evidenceRetryMessages, EVIDENCE_RETRY_BUDGET_MS, reviewRecord, shouldRetryDeniedEvidence, shouldReviseAfterReview, turnStatusFields, WITHHELD_EVIDENCE_TEXT, WITHHELD_CODES, WITHHELD_TEXT, withheldCodeFor, type WithheldBy, reviewSkipReason } from "./agent/withheld.ts";
+import { deniesHeldEvidence, evidenceRetryMessages, EVIDENCE_RETRY_BUDGET_MS, reviewRecord, shouldRetryDeniedEvidence, shouldReviseAfterReview, turnStatusFields, WITHHELD_EVIDENCE_TEXT, withheldEvidenceText, WITHHELD_CODES, WITHHELD_TEXT, withheldCodeFor, type WithheldBy, reviewSkipReason } from "./agent/withheld.ts";
 // The build id: the digest of the source this bundle was built from, injected by the bundling step
 // (see scripts/router-build-id.mjs). It answers "is the code that just answered me the code in this
 // tree" from the running function itself, not from a deploy log or a platform read.
