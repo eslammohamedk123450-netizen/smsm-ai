@@ -15,6 +15,8 @@
 //     at Egyptian sources. It returns snippets and URLs; it never returns a
 //     number this module asserts as fact on its own.
 
+import { priceSubjectFor } from "./price_subject.ts";
+
 export interface EgyptPlace {
   query: string;
   name: string;
@@ -513,30 +515,56 @@ async function readPricePage(url: string, fetchImpl: EgyptFetchLike): Promise<st
   }
 }
 
-export async function egyptPriceSearch(query: string, apiKey: string, fetchImpl: EgyptFetchLike): Promise<EgyptPriceHit[]> {
+export async function egyptPriceSearch(
+  query: string,
+  apiKey: string,
+  fetchImpl: EgyptFetchLike,
+  /** How many days back the subject's price may be. `null` means announced: no window is asked for. */
+  windowDays: number | null = null,
+): Promise<EgyptPriceHit[]> {
   if (!apiKey) return [];
-  try {
-    const response = await fetchImpl(TAVILY, {
-      method: "POST",
-      headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
-      // The date is asked for because the answer is asked for the date: without `include_published_date`
-      // the provider leaves it out, and a row with no date cannot date a price.
-      body: JSON.stringify({ query, search_depth: "basic", max_results: 4, country: "egypt", include_published_date: true }),
-    });
-    if (!response.ok) return [];
-    const payload = await response.json().catch(() => null) as Record<string, any> | null;
-    const rows = Array.isArray(payload?.results) ? payload!.results : [];
-    return rows.slice(0, 4).map((row: Record<string, unknown>) => ({
-      title: String(row.title ?? "").slice(0, 160),
-      url: String(row.url ?? ""),
-      snippet: String(row.content ?? "").replace(/\s+/gu, " ").slice(0, 400),
-      published: publishedDate(row.published_date),
-    }))
-      .filter((hit: EgyptPriceHit) => hit.url.length > 0)
-      .filter((hit: EgyptPriceHit) => !NOT_A_PRICE_SOURCE.test(hit.url));
-  } catch {
-    return [];
-  }
+  const ask = async (days: number | null): Promise<EgyptPriceHit[]> => {
+    try {
+      const response = await fetchImpl(TAVILY, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
+        // The date is asked for because the answer is asked for the date: without `include_published_date`
+        // the provider leaves it out, and a row with no date cannot date a price.
+        //
+        // The window is asked for because the answer is asked about today. Measured on v607: «الدولار بكام
+        // النهاردة» was answered from a page dated 2026-09-30, because nothing in the search asked for
+        // anything recent and the provider ranked an evergreen page first. `days` needs `topic: news`, and
+        // the window is the subject's - two days for a currency, a month for iron.
+        body: JSON.stringify({
+          query,
+          search_depth: "basic",
+          max_results: 4,
+          country: "egypt",
+          include_published_date: true,
+          ...(typeof days === "number" && days > 0 ? { topic: "news", days } : {}),
+        }),
+      });
+      if (!response.ok) return [];
+      const payload = await response.json().catch(() => null) as Record<string, any> | null;
+      const rows = Array.isArray(payload?.results) ? payload!.results : [];
+      return rows.slice(0, 4).map((row: Record<string, unknown>) => ({
+        title: String(row.title ?? "").slice(0, 160),
+        url: String(row.url ?? ""),
+        snippet: String(row.content ?? "").replace(/\s+/gu, " ").slice(0, 400),
+        published: publishedDate(row.published_date),
+      }))
+        .filter((hit: EgyptPriceHit) => hit.url.length > 0)
+        .filter((hit: EgyptPriceHit) => !NOT_A_PRICE_SOURCE.test(hit.url));
+    } catch {
+      return [];
+    }
+  };
+  const windowed = typeof windowDays === "number" && windowDays > 0;
+  const first = await ask(windowed ? windowDays : null);
+  // An empty window is not "there is no price in Egypt". The second ask is what keeps the answer able to
+  // say "the newest price I have is dated 30 September" instead of "I found nothing".
+  if (windowed && first.length === 0) return await ask(null);
+  return first;
 }
 
 const PRAYER_WORDS = /مواقيت|ميعاد\s+الصلاه|وقت\s+الصلاه|الفجر|المغرب|العشا|العشاء|الظهر|العصر|أذان|اذان/u;
@@ -614,7 +642,10 @@ export async function buildEgyptGrounding(input: {
     // country and the year are what make it a search for a price in Egypt this year, and the year is
     // the one fact the model cannot supply for itself.
     const query = priceSearchQuery(intent.query, now);
-    const hits = await egyptPriceSearch(query, input.tavilyKey ?? "", fetchImpl);
+    // The window follows what moves the price: a currency in two days, a commodity in a week, iron in a
+    // month, a decree price never. The subject is read from his words, and the row is not thrown away when
+    // it is old - the sentence about its date is what carries that.
+    const hits = await egyptPriceSearch(query, input.tavilyKey ?? "", fetchImpl, priceSubjectFor(intent.query).maxAgeDays);
     // No hits at all is not "I searched and found nothing": nothing was searched, so there is no
     // block to build and no sentence about a search that did not happen.
     if (!hits.length) return null;
