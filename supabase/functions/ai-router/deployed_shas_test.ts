@@ -9,8 +9,8 @@
 const HERE = new URL(".", import.meta.url).pathname;
 const SCRIPT = `${HERE}../../../scripts/deployed-shas.sh`;
 
-function run(args: string[], cwd: string): { code: number; out: string; err: string } {
-  const result = new Deno.Command("bash", { args: [SCRIPT, ...args], cwd, stdout: "piped", stderr: "piped" }).outputSync();
+function run(args: string[], cwd: string, env?: Record<string, string>): { code: number; out: string; err: string } {
+  const result = new Deno.Command("bash", { args: [SCRIPT, ...args], cwd, env, stdout: "piped", stderr: "piped" }).outputSync();
   const dec = new TextDecoder();
   return { code: result.code, out: dec.decode(result.stdout), err: dec.decode(result.stderr) };
 }
@@ -73,7 +73,14 @@ Deno.test("an empty answer refuses instead of writing an empty file", () => {
 
 Deno.test("without a token it refuses rather than comparing against nothing", () => {
   const { dir } = fixture([]);
-  const result = run([], dir);
+  // The gate now reads what is deployed from the log before step 1 compares against it, so the suite runs
+  // with a token exported - and this case inherited it, which made the test pass or fail on the caller's
+  // environment instead of on the script. The token is removed for this one call so the case is the case:
+  // no token, no file, and the refusal says why.
+  // Deno.Command's env is merged with the parent's, so deleting a key from a copy does not remove it: the
+  // two names are set empty here, which the script reads as "no token" the same way an unset one reads.
+  const env = { ...Deno.env.toObject(), SUPABASE_ACCESS_TOKEN: "", SUPABASE_ACCESS_TOKEN_FILE: "" };
+  const result = run([], dir, env);
   if (result.code === 0) throw new Error("the script wrote a file with no way to know what is deployed");
   if (!result.err.includes("no SUPABASE_ACCESS_TOKEN")) throw new Error(result.err);
 });

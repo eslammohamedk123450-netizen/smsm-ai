@@ -3,7 +3,8 @@
 #
 # Measured 20 Dec 2026: the deploy lane committed on release/v1, release/v1 became what serves, and
 # nothing merged it back into dev. The live tree sat three days outside dev, telegram-webhook became
-# unpublishable because a recorded sha was not in the repo, and 38 files existed on one side only. The
+# unpublishable because a recorded sha was not in the repo, and a publish from dev would have dropped
+# files that existed only on the live branch. The
 # rule - "every commit on release/v1 merges back to dev the same day" - lived in one person's head, and
 # a rule in a head holds until the first person forgets.
 #

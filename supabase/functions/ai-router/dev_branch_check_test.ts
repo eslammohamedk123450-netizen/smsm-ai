@@ -2,7 +2,8 @@
 //
 // On 20 Dec the live tree sat three days outside dev: the deploy lane committed on release/v1,
 // release/v1 became what serves, and nothing merged it back. telegram-webhook then became unpublishable
-// because a recorded sha was not in the repo, and 38 files lived on one side only. The rule that would
+// because a recorded sha was not in the repo, and a publish from dev would have dropped files that lived
+// only on the live branch. The rule that would
 // have prevented it was in a person's head, and a rule in a head holds until the first person forgets.
 //
 // So the guard is a step, and this file holds it to the three directions the step must answer: a publish

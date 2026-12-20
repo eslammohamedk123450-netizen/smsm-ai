@@ -202,8 +202,10 @@ step "the tree carries every commit the branch carried" lane_carry
 # The publish has to come from dev, or from a branch already merged into it.
 #
 # Measured 20 Dec: the deploy lane committed on release/v1, release/v1 became what serves, and nothing
-# merged it back into dev. The live tree sat three days outside dev, telegram-webhook became unpublishable
-# because a recorded sha was not in the repo, and 38 files existed on one side only. The rule that would
+# merged it back into dev. The live tree sat three days outside dev, and telegram-webhook became
+# unpublishable because a recorded sha was not in the repo. Until 20 Dec the live telegram-webhook tree was a branch that never merged back to dev. A publish
+from dev would have dropped files that existed only there. Measured on 20 Dec; the number could
+not be reproduced afterwards because that tree was not in the repo. The rule that would
 # have prevented it ("every commit on release/v1 merges back to dev the same day") was in one person's
 # head, and a rule in a head holds until the first person forgets. A step holds: publishing from a branch
 # that is not in dev is refused, and the refusal is measured on a fixture repository, in all three
