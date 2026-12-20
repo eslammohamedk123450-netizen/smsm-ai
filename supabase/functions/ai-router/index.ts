@@ -572,8 +572,7 @@ async function openCandidateOnce(candidate: Candidate, controller: AbortControll
   const providerTimeout = (Number(candidate.provider.timeout_seconds) || 30) * 1000;
   const modelTimeout = Number(candidate.model.response_timeout_ms) || 15000;
   const callBudget = providerStreamTimeoutMs(providerTimeout, modelTimeout, longGeneration);
-  const remaining = turnDeadlineAtMs > 0 ? turnDeadlineAtMs - Date.now() : 0;
-  const timeoutMs = turnDeadlineAtMs > 0 ? Math.max(1000, Math.min(callBudget, remaining)) : callBudget;
+  const timeoutMs = clampedCallTimeout({ callBudgetMs: callBudget, deadlineAtMs: turnDeadlineAtMs, nowMs: Date.now() });
   const startedAtMs = Date.now();
   // The Egyptian persona layer is attached here and nowhere else: every model,
   // provider, tier, fallback and continuation reaches the provider through this
@@ -5642,6 +5641,10 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
     // loop's own system messages never reach it (plannerConversation drops every system message), so a
     // correction that stays there is a retry with no information in it.
     const plannerCorrections: string[] = [];
+    // The turn's deadline gets its value here, where the loop is given its budget. Until 20 Dec this
+    // module-level value was never assigned, so the clamp inside openCandidateOnce was dead code and a
+    // call could outlive the turn that was paying for it.
+    turnDeadlineAtMs = TURN_WALL_CLOCK_MS > 0 ? Date.now() + TURN_WALL_CLOCK_MS : 0;
     const loopResult = await runAgentLoop({
       messages,
       tools: policyTools,
@@ -5814,6 +5817,8 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
         await updateTaskLedger("agent-loop", persistedStatus === "waiting_approval" ? "running" : persistedStatus as "running" | "completed" | "failed", { kind: step.kind, tool: step.tool ?? null });
       },
     });
+    // The loop is over, so the deadline is no longer a fact about anything this isolate is doing.
+    turnDeadlineAtMs = 0;
     let agentCancellationObserved = loopResult.status === "cancelled";
     let agentFailureReason = loopResult.status === "completed" ? null : (loopResult as { reason?: string }).reason ?? null;
 
@@ -8579,7 +8584,7 @@ import { readTavilyApiKey, runWebSearchOn, SEARCH_TIME_RANGES, windowDaysForRang
 import { isolateDistributor } from "../_shared/request_distributor.ts";
 import { isConcreteSearchQuery, normalizeSearchQuery } from "../_shared/search_intent.ts";
 import { applySourcePolicy, figureDateSentence, type Subject } from "../_shared/source_policy.ts";
-import { TURN_WALL_CLOCK_MS } from "./agent/turn_budget.ts";
+import { TURN_WALL_CLOCK_MS, clampedCallTimeout } from "./agent/turn_budget.ts";
 import { appAskIn, connectionBlock, connectionCapabilities, connectionSnapshotFor, lastConnectionState, servicesNamedIn } from "./connection_context.ts";
 import { connectorReadLanded, sameServiceReadTool } from "./read_landed.ts";
 import { readConnectionState } from "./connection_state.ts";

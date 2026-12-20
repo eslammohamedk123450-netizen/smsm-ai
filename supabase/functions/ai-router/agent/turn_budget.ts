@@ -57,6 +57,24 @@ export function typicalMsForStep(stepIndex: number): number {
  * the old check - any time left at all - and the race that cuts the call at the deadline still holds.
  * A short turn cannot be planned around; it can only be cut.
  */
+/**
+ * The timeout one provider call may use, clamped to what is left of the turn.
+ *
+ * The rule was written in a comment and never ran: `turnDeadlineAtMs` in index.ts was declared, read,
+ * and never assigned, so `remaining` was always 0 and every call took its own budget. Measured 20 Dec on
+ * turn 93e75aee: the second call took its full 25,000ms with 23,000ms left in the turn, and the person
+ * was told the turn ran out of time. A call that is not clamped cannot fail inside the turn; it can only
+ * be abandoned when the isolate dies.
+ *
+ * `deadlineAtMs` of 0 means no turn is running, and the call keeps its own budget.
+ */
+export function clampedCallTimeout(input: { callBudgetMs: number; deadlineAtMs: number; nowMs: number }): number {
+  if (!(input.deadlineAtMs > 0)) return input.callBudgetMs;
+  const remaining = input.deadlineAtMs - input.nowMs;
+  // Never below a second: a call given zero would fail for a reason that is not the model's.
+  return Math.max(1000, Math.min(input.callBudgetMs, remaining));
+}
+
 export function canStartStep(input: { remainingMs: number; typicalMs: number; budgetMs?: number }): boolean {
   if (!Number.isFinite(input.remainingMs)) return true;
   if (!Number.isFinite(input.typicalMs) || input.typicalMs <= 0) return true;
