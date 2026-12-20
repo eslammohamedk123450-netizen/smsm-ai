@@ -74,3 +74,14 @@ Deno.test("a row with no reviewer verdict says so, and says which kind of none i
   assertEquals(judged.review_verdict, "retry");
   assertEquals(judged.review_state, "retry");
 });
+
+Deno.test("a repaired rejection says repaired, and a refused one says refused", () => {
+  // Measured 20 Dec, `5bcb7ea9`: rejected, repaired, served, and the row read `rejected`.
+  const served = reviewVerdictRow({ verdictParsed: true, verdict: "rejected", candidatesTried: 1, repairOutcome: "served" });
+  assertEquals(served.review_verdict, "rejected", "the reviewer's verdict was overwritten");
+  assertEquals(served.review_state, "rejected_repaired");
+  const refused = reviewVerdictRow({ verdictParsed: true, verdict: "rejected", candidatesTried: 1, repairOutcome: "refused" });
+  assertEquals(refused.review_state, "rejected_repaired_refused");
+  const untouched = reviewVerdictRow({ verdictParsed: true, verdict: "rejected", candidatesTried: 1, repairOutcome: "none" });
+  assertEquals(untouched.review_state, "rejected", "a rejection with no repair attempt was named as repaired");
+});

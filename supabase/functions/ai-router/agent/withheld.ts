@@ -401,8 +401,24 @@ export function reviewVerdictRow(input: {
   verdictParsed: boolean;
   verdict: "approved" | "retry" | "rejected";
   candidatesTried: number;
+  /**
+   * What the one repair step did with a refusal. The reviewer's verdict stays the verdict - it did say
+   * `rejected` - and the state says what happened after it, because a row reading `rejected` over an
+   * answer that was repaired and served is a row about a turn that did not happen. Measured 20 Dec,
+   * `5bcb7ea9`: rejected, repaired, served, and the row said rejected.
+   */
+  repairOutcome?: "none" | "served" | "refused";
 }): { review_verdict: "approved" | "retry" | "rejected" | null; review_state: string } {
-  if (input.verdictParsed) return { review_verdict: input.verdict, review_state: input.verdict };
+  if (input.verdictParsed) {
+    const repaired = input.verdict === "rejected" && input.repairOutcome && input.repairOutcome !== "none";
+    if (repaired) {
+      return {
+        review_verdict: input.verdict,
+        review_state: input.repairOutcome === "served" ? "rejected_repaired" : "rejected_repaired_refused",
+      };
+    }
+    return { review_verdict: input.verdict, review_state: input.verdict };
+  }
   const tried = Number.isFinite(input.candidatesTried) ? Math.max(0, Math.floor(input.candidatesTried)) : 0;
   return { review_verdict: null, review_state: tried > 0 ? "review_unavailable" : "review_not_run" };
 }

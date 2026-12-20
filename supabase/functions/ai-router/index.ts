@@ -5963,6 +5963,47 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
       });
     }
 
+    // Did the repair actually cover the objection it was asked to fix? The step executes; on 20 Dec
+    // `5bcb7ea9` it served an answer that still asked the landlord for his email - the exact sentence
+    // the reviewer had refused - and the row read as a success. So the revised text goes back to a
+    // reviewer with the objection and one question: is it covered. A no, or a reviewer that cannot
+    // answer, withholds: a repaired sentence nobody checked carries the same risk as an unreviewed
+    // draft, and this is the same rule the figure guard and the evidence check already follow - new
+    // content passes the judges the draft passed.
+    const repairCoversObjection = async (objection: string, answer: string): Promise<boolean> => {
+      const checkMessages: ChatMessage[] = [
+        { role: "system", content: "You check one thing only. You are given an objection a reviewer made about a draft answer, and a revised answer. Return only JSON: {\"verdict\":\"approved\",\"feedback\":\"short reason\"} when the revised answer no longer does what the objection named, and {\"verdict\":\"retry\",\"feedback\":\"short reason\"} when it still does. Judge the objection and nothing else about the answer." },
+        { role: "user", content: `Objection:\n${objection}\n\nRevised answer:\n${answer}` },
+      ];
+      for (const pool of reviewerPools) {
+        for (const baseCandidate of pool.candidates) {
+          if (plannerCandidatesUsed.some((used) => used.model.id === baseCandidate.model.id)) continue;
+          if (agentCancellationObserved || await checkAgentCancellation()) { agentCancellationObserved = true; return false; }
+          const candidate: Candidate = { ...baseCandidate, requestMessages: providerMessagesForModel(checkMessages, []), usageStepKey: "reviewer-repair-check", temperature: 0, maxTokens: maxTokensForModel(baseCandidate.model.model_identifier, REVIEWER_BUDGET), inputTokens: 0, outputTokens: 0, personaEnabled: false, jsonMode: true, responseSchema: REVIEW_VERDICT_SCHEMA };
+          const collectedStep = await collectStep(candidate, pool.timeoutMs, 2000);
+          if (!collectedStep.ready || !collectedStep.collected) continue;
+          const parsed = parseReviewerVerdict(collectedStep.collected.content);
+          if (!parsed) continue;
+          await recordAttempt(collectedStep.ready, "success", Date.now() - collectedStep.ready.startedAtMs);
+          return parsed.verdict === "approved";
+        }
+      }
+      return false;
+    };
+    // The repair and the check that it did what it was asked, in one place, so neither branch can
+    // serve a repaired sentence without it.
+    const reviewRepairVerified = async (feedback: string): Promise<string | null> => {
+      const answer = await reviewRepairOnce(feedback);
+      if (!answer) return null;
+      if (await repairCoversObjection(feedback, answer)) return answer;
+      await recordAnswerGate(
+        "reviewer_repair_not_covered",
+        content,
+        withheldText(content, latestUserMessage),
+        `objection=${feedback.trim().slice(0, 180)} the revised answer still does what the reviewer refused`,
+      );
+      return null;
+    };
     // Every ending that can reach a person goes through one place, and that place speaks Egyptian
     // and names nothing internal. The planner's own failure detail stays in the log, never on screen.
     const agentReplyInput = {
@@ -6116,6 +6157,8 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
     // `approved` because that is what a turn with no review at all looks like, so a gate that needs
     // "the reviewer approved this" cannot read the verdict alone.
     let reviewerVerdictParsed = false;
+    // What the one repair step did with a refusal: nothing, served a verified repair, or refused it.
+    let reviewRepairOutcome: "none" | "served" | "refused" = "none";
     let reviewFeedback = "";
     /** The reviewer's own sentence for the rewrite, which carries it as written rather than shortened. */
     let reviewFeedbackForWriter = "";
@@ -6737,8 +6780,9 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
           );
           reviewVerdict = "approved";
         } else {
-          const repaired = await reviewRepairOnce(refused);
+          const repaired = await reviewRepairVerified(refused);
           if (repaired) {
+            reviewRepairOutcome = "served";
             await recordAnswerGate(
               "reviewer_retry_replanned",
               content,
@@ -6780,9 +6824,10 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
         quotesTheDraft: reviewFeedback.trim().length > 0 && feedbackQuotesDraft(reviewFeedback, content),
         claimsEmptiedTheReply,
       })
-        ? await reviewRepairOnce(reviewFeedback)
+        ? await reviewRepairVerified(reviewFeedback)
         : null;
       if (rejectedRepair) {
+        reviewRepairOutcome = "served";
         await recordAnswerGate(
           "reviewer_rejected_replanned",
           content,
@@ -6791,6 +6836,7 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
         );
         content = rejectedRepair;
       } else if (reviewVerdict === "rejected") {
+        if (reviewFeedback.trim().length > 0) reviewRepairOutcome = "refused";
         // A rejection that quoted the sentence it refused is about content, not style: the reply is
         // not served as written. A claim was already handled above - it cost its sentence, not the
         // reply - so what reaches here is the kind a rewrite cannot fix in place.
@@ -7458,7 +7504,7 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
       // looks like, so it may only be reported when a verdict was parsed out of a reviewer's answer.
       // The state says which kind of "no verdict" it was: a pool that was asked and gave nothing
       // usable, or a review that never ran (skipped, or no reviewer in the pool).
-      ...reviewVerdictRow({ verdictParsed: reviewerVerdictParsed, verdict: reviewVerdict, candidatesTried: reviewCandidatesTried }),
+      ...reviewVerdictRow({ verdictParsed: reviewerVerdictParsed, verdict: reviewVerdict, candidatesTried: reviewCandidatesTried, repairOutcome: reviewRepairOutcome }),
       review_feedback: reviewFeedback || null,
       freshness_gate: freshnessOutcome,
       agent_failure_reason: statusFields.agent_failure_reason,
