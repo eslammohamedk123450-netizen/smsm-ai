@@ -83,7 +83,7 @@ export function claimsARefusal(sentence: string): boolean {
  */
 const QUOTED = /«[^»]*»|"[^"]*"/u;
 const REPORTED_SPEECH = /(?:قلت|قلتلي|قلت\s*لي|إنت\s*قلت|انت\s*قلت|قال|بتقول|بيقول)/u;
-export function isProtectedSentence(sentence: string): boolean {
+export function isProtectedFromRefusalClaim(sentence: string): boolean {
   if (/[؟?]\s*$/u.test(sentence)) return true;
   if (REPORTED_SPEECH.test(sentence)) return true;
   const quoted = sentence.match(QUOTED);
@@ -142,7 +142,7 @@ export function stripUnsupportedRefusalClaim(reply: string, facts: RefusalFacts 
   if (sentences.length === 0) return reply;
   const kept: string[] = [];
   for (const sentence of sentences) {
-    const claims = claimsARefusal(sentence) && !isProtectedSentence(sentence) && attributesRefusalToThisTurn(sentence, facts);
+    const claims = claimsARefusal(sentence) && !isProtectedFromRefusalClaim(sentence) && attributesRefusalToThisTurn(sentence, facts);
     if (!claims) {
       kept.push(sentence);
       continue;
