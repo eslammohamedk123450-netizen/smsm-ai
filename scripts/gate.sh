@@ -27,9 +27,12 @@
 #                                   are required - a recorded point and a publish that says it is a
 #                                   rollback - so the door is narrow and the reason is in the record.
 #
-# It needs SUPABASE_ACCESS_TOKEN (or SUPABASE_ACCESS_TOKEN_FILE) in the environment: the first step reads
-# what is deployed per function from deploy_log into .git/deploy-shas.txt, so the live-tip step compares
-# against what serves rather than against a cache of unknown age. No token is a red step, not a fallback.
+# It reads .git/deploy-shas.txt and needs no token and no network. The file is refreshed from deploy_log by
+# scripts/refresh-deployed-shas.sh as step zero of scripts/deploy-functions.sh, before the gate runs: a
+# cache of unknown age is the failure the live-tip step exists to catch, and a gate that fails for a
+# reason that is not the tree is a gate people learn to skip.
+# For a rollback it also reads .git/rollback-points.txt, written by the same step zero.
+#
 # A publish must come from dev or from a branch already merged into it; --rollback with --function is the
 # one exception, and it needs the commit's tree to be a point deploy_log records for that function.
 #
@@ -52,24 +55,31 @@ branch_name=""
 # A rollback is the one publish that may come from outside dev, and it has to say so: the flag is the
 # publisher's claim, and the tree comparison is the evidence.
 rollback_flag=0
+# Where the publish wrote the points a rollback may restore, and where the deployed shas live. Both are
+# written before the gate runs (scripts/deploy-functions.sh, step zero); the gate only reads them.
+rollback_points_path="${ROLLBACK_POINTS_FILE:-$(git rev-parse --absolute-git-dir)/rollback-points.txt}"
 while [ $# -gt 0 ]; do
   case "$1" in
     --rev) mode="commit"; rev="${2:?usage: gate.sh --rev <rev>}"; shift 2;;
     --branch) branch_name="${2:?usage: gate.sh --branch <name>}"; shift 2;;
     --worktree) mode="worktree"; shift;;
     --function) gate_function="${2:?usage: gate.sh --function <name>}"; shift 2;;
+    --rollback) rollback_flag=1; shift;;
     "") shift;;
     *) echo "usage: gate.sh [--rev <rev>] [--branch <name>] [--worktree] [--function <name>] [--rollback]" >&2; exit 2;;
   esac
 done
 
+# 3, not 2: an unknown flag is a usage error (2), and a flag the gate knows but was given without what
+# it needs is a different answer. A test can then hold the parser to accepting --rollback by exit code,
+# instead of by matching the sentence it prints.
 if [ "$rollback_flag" = "1" ] && [ -z "$gate_function" ]; then
   echo "gate: --rollback is a rollback of one function, so it needs --function <name>" >&2
-  exit 2
+  exit 3
 fi
 if [ "$rollback_flag" = "1" ] && [ "$mode" = "worktree" ]; then
   echo "gate: --rollback on a working tree is not a publish; gate the commit that will be published" >&2
-  exit 2
+  exit 3
 fi
 
 # Deno is on PATH in CI (setup-deno puts it there) and usually not on a developer's; a gate that
@@ -160,16 +170,24 @@ live_tip_check() {
   fi
 }
 
-# Step 1 reads what is deployed per function from .git/deploy-shas.txt. Measured 20 Dec: that file was
+# Step 1 compares against .git/deploy-shas.txt and does not refresh it. Measured 20 Dec: the file was
 # twelve hours old and named ai-router at 1c37ded9 while cbad816b was serving, so the step compared a
-# truth older than the thing it guards and would have passed a change that reverts newer live work. The
-# file is refreshed here, from deploy_log, in the repo (not in the extracted tree this step stands in).
-# No token, or a log that cannot be read, is red: a cache of unknown age is the failure, not the fallback.
-refresh_deployed() {
-  sh "$repo_root/scripts/refresh-deployed-shas.sh" "$repo_root"
+# truth older than the thing it guards. The refresh moved to where the deploy starts -
+# scripts/refresh-deployed-shas.sh as step zero of scripts/deploy-functions.sh - so this gate reads the
+# file, needs no token, and a run without one is still a run about the tree.
+#
+# A rollback does not contain the live tip - it restores a point that served before it - so in that mode
+# this step says what it is not comparing, and the point itself is checked against deploy_log by the
+# publish-branch step below, from the same file the publish wrote.
+live_tip_step() {
+  if [ "$rollback_flag" = "1" ]; then
+    echo "a rollback does not contain the live tip: it restores a point that served before it"
+    echo "the point is checked against deploy_log by the publish-branch step, from $rollback_points_path"
+    return 0
+  fi
+  live_tip_check "$live_tip_target"
 }
-step "what is deployed is read from the log, not a cache" refresh_deployed
-step "the change contains the live tip" live_tip_check "$live_tip_target"
+step "the change contains the live tip" live_tip_step
 # The branch going to publish has to sit on the live tip. On 17 Dec three branches reached publish
 # with a base older than the tip; the last would have dropped 280 lines of that day's work and no test
 # could see it, because the suite is green on both trees. The comparison lives in scripts/parent_check.sh
@@ -177,6 +195,11 @@ step "the change contains the live tip" live_tip_check "$live_tip_target"
 parent_check() {
   if [ "$mode" = "worktree" ]; then
     echo "a working-tree gate is not a commit gate: the branch's parent is not compared"
+    return 0
+  fi
+  if [ "$rollback_flag" = "1" ]; then
+    echo "a rollback is not based on the live tip either: the point it restores is the evidence,"
+    echo "and the publish-branch step checks that point against deploy_log"
     return 0
   fi
   sh "$repo_root/scripts/parent_check.sh" "$repo_root" "${branch_ref}" "${LIVE_TIP_REF:-origin/release/v1}"
@@ -209,13 +232,17 @@ step "the tree carries every commit the branch carried" lane_carry
 #
 # Measured 20 Dec: the deploy lane committed on release/v1, release/v1 became what serves, and nothing
 # merged it back into dev. The live tree sat three days outside dev, and telegram-webhook became
-# unpublishable because a recorded sha was not in the repo. Until 20 Dec the live telegram-webhook tree was a branch that never merged back to dev. A publish
-from dev would have dropped files that existed only there. Measured on 20 Dec; the number could
-not be reproduced afterwards because that tree was not in the repo. The rule that would
+# unpublishable because a recorded sha was not in the repo. Until 20 Dec the live telegram-webhook tree was a
+# branch that never merged back to dev. A publish from dev would have dropped files that existed only
+# there. Measured on 20 Dec; the number could not be reproduced afterwards because that tree was not in
+# the repo. The rule that would
 # have prevented it ("every commit on release/v1 merges back to dev the same day") was in one person's
 # head, and a rule in a head holds until the first person forgets. A step holds: publishing from a branch
 # that is not in dev is refused, and the refusal is measured on a fixture repository, in all three
 # directions, by exit code (supabase/functions/ai-router/dev_branch_check_test.ts).
+# The points come from a file the publish wrote (scripts/rollback_points.sh, run by
+# scripts/deploy-functions.sh as part of step zero), for the same reason the deployed shas do: the gate
+# reads files, it does not hold a token or open a socket.
 rollback_points_file=""
 dev_branch() {
   if [ "$mode" = "worktree" ]; then
@@ -224,14 +251,13 @@ dev_branch() {
   fi
   local points=""
   if [ "$rollback_flag" = "1" ]; then
-    rollback_points_file="$(mktemp)"
-    if ! bash "$repo_root/scripts/rollback_points.sh" --slug "$gate_function" --repo "$repo_root" \
-        > "$rollback_points_file" 2>&1; then
-      echo "the recorded rollback points for $gate_function could not be read, so a rollback cannot be"
-      echo "verified against one - refusing:"
-      cat "$rollback_points_file"
+    if [ ! -s "$rollback_points_path" ]; then
+      echo "no recorded rollback points for $gate_function at $rollback_points_path"
+      echo "the publish path writes it: scripts/rollback_points.sh --slug $gate_function --repo <checkout>"
+      echo "refusing rather than calling a rollback verified when nothing was compared"
       return 1
     fi
+    rollback_points_file="$rollback_points_path"
     echo "recorded points for $gate_function ($(grep -c . "$rollback_points_file") comparable):"
     sed 's/^/  /' "$rollback_points_file"
     points="$rollback_points_file"
@@ -426,9 +452,11 @@ if [ -n "$record" ]; then
   # is evidence added beside them, not a change to their shape.
   if [ "$rollback_flag" = "1" ]; then
     rb_tree="$(git -C "$repo_root" rev-parse "$sha^{tree}" 2>/dev/null || echo '?')"
-    rb_point="$(awk -v t="$rb_tree" '$1 == t { print; exit }' "$rollback_points_file" 2>/dev/null || true)"
+    # The step runs in a subshell, so what it sets does not come back here: the path, not the variable
+    # the step fills, is what this line reads.
+    rb_point="$(awk -v t="$rb_tree" '($1 == t) || (length($1) < 40 && index(t, $1) == 1) { print; exit }' \
+      "$rollback_points_path" 2>/dev/null || true)"
     printf 'ROLLBACK %s tree=%s point=%s\n' "$gate_function" "$rb_tree" "${rb_point:-<none>}" >> "$record"
   fi
-  [ -n "$rollback_points_file" ] && rm -f "$rollback_points_file"
   printf '== record written: %s\n' "$record"
 fi

@@ -29,19 +29,29 @@ Written after the 02:00 outage on 13 Dec 2026, when a feature lane deployed `ai-
 
    ```bash
    export SUPABASE_ACCESS_TOKEN=$(cat <the vault file that holds it>)
-   scripts/gate.sh --rev <the commit you are rolling back to> --function <slug> --rollback
-   scripts/deploy-functions.sh <slug> --rev <the same commit>
+   scripts/deploy-functions.sh <slug> --rev <the commit you are rolling back to> --rollback
+   ```
+
+   That one command is the publish in the right order: it reads what is deployed and the points the
+   function can go back to from `deploy_log`, runs the gate (with `--rollback`, so the gate knows the
+   commit is allowed to sit outside `dev`), and deploys only if the gate is green. If you would rather
+   see the gate's verdict before anything moves, run it first and read it:
+
+   ```bash
+   scripts/gate.sh --rev <the commit> --function <slug> --rollback   # about two minutes
    ```
 
    Budget about two minutes at 3am and run it. Do not call the vendor CLI directly to skip the wait: a
    rollback made outside the wrapper is the outage described below with an extra step.
 
-   **The gate needs a token in the environment** (`SUPABASE_ACCESS_TOKEN`, or
-   `SUPABASE_ACCESS_TOKEN_FILE` pointing at a file that holds one). Since 20 Dec its first step reads
-   what is deployed per function from `deploy_log` and writes `.git/deploy-shas.txt`, so the live-tip
-   step compares against what serves rather than against a cache of unknown age. No token is a red
-   step, not a fallback: a gate that compares yesterday's shas passes the change it exists to catch.
-   A full run is fourteen steps and about two minutes.
+   **The gate itself needs no token and no network.** It reads the tree, `.git/deploy-shas.txt` and,
+   for a rollback, `.git/rollback-points.txt`. Those two files are written by the publish, before the
+   gate: `scripts/deploy-functions.sh` refreshes them from `deploy_log` as its step zero (it needs
+   `SUPABASE_ACCESS_TOKEN`, or `SUPABASE_ACCESS_TOKEN_FILE`), and it runs the gate itself when the
+   record is missing or older than the last change in what is deployed. On 20 Dec the file the live-tip
+   step read was twelve hours old and named `ai-router` at `1c37ded9` while `cbad816b` was serving; the
+   fix is the refresh in the publish, not a token in the gate. A full run is thirteen steps and about
+   two minutes.
 
    **A publish has to come from `dev`, or from a branch already merged into it.** On 20 Dec the live
    tree had been three days outside `dev`, and a publish from `dev` would have dropped files that

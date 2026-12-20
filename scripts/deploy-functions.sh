@@ -15,18 +15,62 @@
 set -euo pipefail
 cd "$(dirname "$0")/.." || exit 1
 
-fn="${1:?usage: deploy-functions.sh <function-name> [--rev <rev>]}"
+fn="${1:?usage: deploy-functions.sh <function-name> [--rev <rev>] [--rollback]}"
 shift || true
 rev="HEAD"
-if [ "${1:-}" = "--rev" ]; then rev="${2:?--rev needs a revision}"; fi
+rollback=0
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --rev) rev="${2:?--rev needs a revision}"; shift 2;;
+    # A rollback says so at the door, and the door passes it to the gate: the flag is the publisher's
+    # claim, and the tree the commit carries is the evidence the gate checks against deploy_log.
+    --rollback) rollback=1; shift;;
+    *) echo "deploy-functions: unknown argument: $1" >&2; exit 2;;
+  esac
+done
 
 sha="$(git rev-parse "$rev")"
 short="$(git rev-parse --short "$sha")"
 record="$(git rev-parse --absolute-git-dir)/gate/${short}.txt"
 
+# STEP ZERO: what is deployed, and the points this function can go back to, are read from the log here,
+# before the gate is asked anything. The gate itself needs no token and no network - it reads files - so
+# it stays a thing that can be pointed at any commit on any machine. Measured 20 Dec: the file the
+# live-tip step read was twelve hours old and named ai-router at 1c37ded9 while cbad816b was serving.
+shas_file="$(git rev-parse --absolute-git-dir)/deploy-shas.txt"
+if ! sh "$(pwd)/scripts/refresh-deployed-shas.sh" "$(pwd)"; then
+  echo "refusing to deploy $fn: what is deployed could not be read from the log." >&2
+  echo "  a publish against a cache of unknown age is how a change that reverts live work passes." >&2
+  exit 1
+fi
+points_file="$(git rev-parse --absolute-git-dir)/rollback-points.txt"
+if ! bash "$(pwd)/scripts/rollback_points.sh" --slug "$fn" --repo "$(pwd)" > "$points_file" 2>/dev/null; then
+  : > "$points_file"
+  echo "note: deploy_log records no comparable point for $fn; a rollback gate will refuse." >&2
+fi
+
+# The gate record has to have been written AFTER the live tree last moved: a record from before it says
+# nothing about the change being deployed. The refresh above only rewrites the file when its content
+# changes, so a record made after the last real deploy still counts, and a record made before a newer
+# deploy does not.
+need_gate=0
+if [ ! -f "$record" ]; then
+  need_gate=1
+elif [ -f "$shas_file" ] && [ "$record" -ot "$shas_file" ]; then
+  # The record is not deleted - it is evidence of a gate run - it is simply not accepted for this deploy.
+  echo "the gate record for $short predates the last change in what is deployed; gating again" >&2
+  need_gate=1
+fi
+if [ "$need_gate" = "1" ]; then
+  echo "running the gate on $short (about two minutes)" >&2
+  if ! bash "$(pwd)/scripts/gate.sh" --rev "$sha" --function "$fn" ${rollback:+$([ "$rollback" = "1" ] && echo --rollback)}; then
+    echo "refusing to deploy $fn: the gate is red on $short." >&2
+    exit 1
+  fi
+fi
 if [ ! -f "$record" ]; then
   echo "refusing to deploy $fn: no gate record for $short." >&2
-  echo "run: scripts/gate.sh --rev $short" >&2
+  echo "run: scripts/gate.sh --rev $short --function $fn" >&2
   exit 1
 fi
 # The record is a marker, not a signature: anyone can write this file. What it can do is make a

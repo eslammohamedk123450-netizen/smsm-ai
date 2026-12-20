@@ -91,10 +91,17 @@ jobs:
       #
       # gate.sh extracts the commit to a temp directory and runs every step there, so the checkout this
       # job stands in is not touched and what passes is what ships. On green it writes .git/gate/<sha>.txt.
-      - name: The gate, on the revision that ships
+      # Step zero, the same one scripts/deploy-functions.sh runs before the gate: what is deployed per
+      # function is read from deploy_log into .git/deploy-shas.txt. Nothing on this path wrote that file,
+      # so step 1 had nothing per-function to compare and the gate was reading whatever a checkout left
+      # behind. The gate itself takes no token and opens no socket; the publish does.
+      - name: What is deployed, from the log
         env:
           SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
           SUPABASE_PROJECT_REF: razvryvazmqvvqkzetuo
+        run: bash scripts/refresh-deployed-shas.sh "$PWD"
+
+      - name: The gate, on the revision that ships
         run: bash scripts/gate.sh --rev "${{ steps.release.outputs.target }}"
 
       # The app was removed on 15 Dec 2026 (branch app-drop). Its four steps lived here: npm ci, the
