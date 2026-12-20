@@ -5995,7 +5995,19 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
     const reviewRepairVerified = async (feedback: string): Promise<string | null> => {
       const answer = await reviewRepairOnce(feedback);
       if (!answer) return null;
-      if (await repairCoversObjection(feedback, answer)) return answer;
+      if (await repairCoversObjection(feedback, answer)) {
+        // Both answers are recorded, not only the refusals: a check that only writes its "no" rows
+        // cannot be measured for how often it says "yes" wrongly, and a guard that says "covered"
+        // about a repair that was not covered is the same family as every other row that claimed
+        // something it had not established. The rate needs both sides.
+        await recordAnswerGate(
+          "reviewer_repair_covered",
+          content,
+          answer,
+          `objection=${feedback.trim().slice(0, 180)} the repair check found the objection addressed`,
+        );
+        return answer;
+      }
       await recordAnswerGate(
         "reviewer_repair_not_covered",
         content,
