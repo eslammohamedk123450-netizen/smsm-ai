@@ -110,10 +110,27 @@ export function withoutSourcesBlock(answer: string): string {
   return out.join("\n").trim();
 }
 
-/** True when what is left after the sources block still says something. */
+/**
+ * True when what is left after the sources block still says something.
+ *
+ * Tightened 20 Dec on the owner's instruction: «عناوين مرقّمة أو لستة لينكات مش جملة». The first version
+ * asked for eight letters after the urls were gone, and the iPhone price question walked through it with
+ * six rows of «عنوان — https://… (2026-12-20)» and no sentence anywhere - the titles left the letters
+ * behind. A row that is a list item is a row, not prose, so it goes with the block; what survives has to
+ * be more than one word, because a figure beside a title is still not a sentence.
+ */
 export function hasWordsAfterSources(answer: string): boolean {
-  // A bare list of urls is a sources block that lost its header; a url is not a sentence.
-  const body = withoutSourcesBlock(answer).replace(/https?:\/\/\S+/gu, " ");
-  // A body that is only punctuation or a bare figure is not a sentence either.
-  return body.replace(/[\s\p{P}\p{S}]/gu, "").length >= 8;
+  const lines = withoutSourcesBlock(answer)
+    .split("\n")
+    // A numbered row, a dash or a bullet is a list item. The sources block carries a header and these
+    // do not, which is why both are removed: a list without its header is still a list.
+    .filter((line) => !/^\s*(?:\d+\s*[.)\-–—]|[-•*])\s+/u.test(line));
+  const body = lines
+    .join("\n")
+    // A bare list of urls is a sources block that lost its header; a url is not a sentence.
+    .replace(/https?:\/\/\S+/gu, " ")
+    .replace(/\b\d{4}-\d{2}-\d{2}\b/gu, " ");
+  // A body that is only punctuation, a bare figure or a single word is not a sentence either.
+  const words = body.split(/[\s\p{P}\p{S}]+/u).filter((word) => word.length >= 2);
+  return words.length >= 3;
 }
