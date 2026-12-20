@@ -9,8 +9,15 @@
 // call took 11.9s had 20 seconds of its 45 left, the next step was refused, and eight turns that day
 // ended in turn_deadline at the act step with the answer already reachable. The case that failed is the
 // first test below, and it is the reason this file changed.
+//
+// The loop's own use of the rule is proved by running the loop, not by reading its source: the last
+// test below drives runAgentLoop with a turn clock and a tool call, and the two cases it runs differ
+// only in the time left when the second step would start. Read as text, a comment carrying the right
+// call would keep the old assertion green while the loop asked the wrong number - which is exactly the
+// failure this file was written for.
 
 import { assertEquals } from "jsr:@std/assert@1";
+import { runAgentLoop, type AgentTool } from "./orchestrator.ts";
 import {
   canStartStep,
   PLANNER_TYPICAL_MS,
@@ -66,8 +73,52 @@ Deno.test("the first step is planned at the planner's time and every later step 
   assertEquals(typicalMsForStep(3), STEP_TYPICAL_MS);
 });
 
-Deno.test("the loop asks the rule for the step's own kind, not the planner's number for every step", async () => {
-  const source = await Deno.readTextFile(new URL("./orchestrator.ts", import.meta.url));
-  assertEquals(source.includes("typicalMs: typicalMsForStep(index)"), true, "the loop passes the step's own typical");
-  assertEquals(source.includes("typicalMs: PLANNER_TYPICAL_MS"), false, "no step is measured at the planner's number any more");
+/**
+ * The loop, driven rather than read.
+ *
+ * Step 0 calls a tool, so the loop has to decide whether step 1 may start; step 1 answers. The only
+ * thing that differs between the two runs below is the turn clock handed in and the time step 0 spends,
+ * so the time left when step 1 is weighed is the only variable. The gap between the two measured
+ * numbers (8.3s for the planner, 9.7s for a later step) is 1.4s wide, so the second run sits inside
+ * it, with about 800ms of room on each side.
+ *
+ * The budget has to stay above a later step's own time for that run to mean anything: a budget shorter
+ * than one call is deliberately allowed to start a step with any time left at all, so a 9s budget would
+ * answer a different question than the one asked here.
+ */
+async function runTurn(wallClockMs: number, spendMs = 0): Promise<{ status: string; reason?: string; planned: number[] }> {
+  const planned: number[] = [];
+  const probe: AgentTool = { name: "probe", description: "reads nothing", effect: "read", inputSchema: { type: "object", properties: {} } };
+  const result = await runAgentLoop({
+    messages: [{ role: "user", content: "اقرا الحاجة دي" }],
+    tools: [probe],
+    maxSteps: 3,
+    wallClockMs,
+    plan: async (_messages, _tools, index) => {
+      planned.push(index);
+      if (index > 0) return { action: "respond" as const, answer: "خلاص" };
+      if (spendMs > 0) await new Promise((resolve) => setTimeout(resolve, spendMs));
+      return { action: "tool" as const, tool: "probe", input: {} };
+    },
+    execute: async () => ({ ok: true }),
+  });
+  const reason = (result as { reason?: string }).reason;
+  return { status: result.status, reason, planned };
+}
+
+Deno.test("the loop asks the rule for the step's own time, not the planner's for every step", async () => {
+  // Twenty seconds left, and the second step's own time is 9.7s: it starts and the turn is answered.
+  // The number this replaced, 28.8s, refused exactly this turn - the live failure at the top of the file.
+  const twenty = await runTurn(20_000);
+  assertEquals(twenty.planned, [0, 1], "a 20s turn starts its second step");
+  assertEquals(twenty.status, "completed");
+
+  // Twelve seconds of turn, three of them spent by the first step, so about nine are left when the
+  // second step is weighed: less than its own 9.7s, more than the planner's 8.3s. It may not start, and
+  // the turn ends as a recorded deadline instead of spending its last seconds on a call that cannot
+  // finish. A loop that asked the planner's number for every step would start it here.
+  const nine = await runTurn(12_000, 2_900);
+  assertEquals(nine.planned, [0], "9s left does not start a step that needs 9.7s");
+  assertEquals(nine.status, "failed");
+  assertEquals(nine.reason, "turn_deadline");
 });
