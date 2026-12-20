@@ -385,3 +385,24 @@ export function reviewerApprovedTheDraft(input: {
 }): boolean {
   return input.verdict === "approved" && input.verdictParsed && input.reviewerUsed;
 }
+
+/**
+ * What the review columns may say about this turn.
+ *
+ * Measured 20 Dec, `339338a8`: `review_verdict: approved` on a row whose `reviewer_model_id` was null
+ * and whose feedback was empty - no reviewer model answered, and the row reported a judgement nobody
+ * made. `reviewVerdict` is declared as `approved` because that is what a turn with no review looks
+ * like, so it is only a verdict when one was parsed out of a reviewer's answer.
+ *
+ * The state names which kind of "no verdict" it was, because they need different fixes: a pool that
+ * was asked and gave nothing usable, or a review that never ran at all.
+ */
+export function reviewVerdictRow(input: {
+  verdictParsed: boolean;
+  verdict: "approved" | "retry" | "rejected";
+  candidatesTried: number;
+}): { review_verdict: "approved" | "retry" | "rejected" | null; review_state: string } {
+  if (input.verdictParsed) return { review_verdict: input.verdict, review_state: input.verdict };
+  const tried = Number.isFinite(input.candidatesTried) ? Math.max(0, Math.floor(input.candidatesTried)) : 0;
+  return { review_verdict: null, review_state: tried > 0 ? "review_unavailable" : "review_not_run" };
+}

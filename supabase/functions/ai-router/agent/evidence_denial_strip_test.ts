@@ -9,7 +9,7 @@
 // answers anyway, and a draft whose whole body is the denial.
 
 import { assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
-import { deniesHeldEvidence, reviewerApprovedTheDraft, stripDenyingSentences } from "./withheld.ts";
+import { deniesHeldEvidence, reviewerApprovedTheDraft, reviewVerdictRow, stripDenyingSentences } from "./withheld.ts";
 
 const MAIL_ROWS = [{ tool: "gmail.search", result: JSON.stringify([{ subject: "الصيانة اتأجلت للخميس", from: "landlord@example.test" }]) }];
 
@@ -60,4 +60,17 @@ Deno.test("an approval is only an approval when a verdict was parsed out of a re
     "a retry verdict was counted as an approval");
   check(reviewerApprovedTheDraft({ verdict: "approved", verdictParsed: true, reviewerUsed: true }) === true,
     "a parsed approval was not counted as one");
+});
+
+Deno.test("a row with no reviewer verdict says so, and says which kind of none it was", () => {
+  // Measured 20 Dec, `339338a8`: approved on a row where no reviewer model answered.
+  const asked = reviewVerdictRow({ verdictParsed: false, verdict: "approved", candidatesTried: 2 });
+  assertEquals(asked.review_verdict, null, "a row with no parsed verdict reported one");
+  assertEquals(asked.review_state, "review_unavailable", "a pool that was asked and gave nothing usable was not named");
+  const never = reviewVerdictRow({ verdictParsed: false, verdict: "approved", candidatesTried: 0 });
+  assertEquals(never.review_verdict, null);
+  assertEquals(never.review_state, "review_not_run", "a review that never ran was not named");
+  const judged = reviewVerdictRow({ verdictParsed: true, verdict: "retry", candidatesTried: 1 });
+  assertEquals(judged.review_verdict, "retry");
+  assertEquals(judged.review_state, "retry");
 });

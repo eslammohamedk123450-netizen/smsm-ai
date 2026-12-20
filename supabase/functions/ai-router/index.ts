@@ -7424,9 +7424,14 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
       planner_model_id: plannerSelected?.model.id ?? null,
       summarizer_model_id: summarizerCandidateUsed?.model.id ?? null,
       reviewer_model_id: reviewerCandidateUsed?.model.id ?? null,
-      // The guard withholds before any reviewer is asked, so there is no verdict to report. Null says
-      // "nobody reviewed this", which is what happened; the initial "approved" would have claimed one.
-      review_verdict: withheldBy === "figure_guard" ? null : reviewVerdict,
+      // A verdict column has to tell "judged" from "not judged", or it reports a judgement nobody made.
+      // Measured 20 Dec, `339338a8`: `review_verdict: approved` with `reviewer_model_id: null` and
+      // `review_feedback: null` - no reviewer model ever answered, and the row said the draft was
+      // approved. `reviewVerdict` starts at `approved` because that is what a turn with no review
+      // looks like, so it may only be reported when a verdict was parsed out of a reviewer's answer.
+      // The state says which kind of "no verdict" it was: a pool that was asked and gave nothing
+      // usable, or a review that never ran (skipped, or no reviewer in the pool).
+      ...reviewVerdictRow({ verdictParsed: reviewerVerdictParsed, verdict: reviewVerdict, candidatesTried: reviewCandidatesTried }),
       review_feedback: reviewFeedback || null,
       freshness_gate: freshnessOutcome,
       agent_failure_reason: statusFields.agent_failure_reason,
@@ -8736,7 +8741,7 @@ import { leakGuard, redactLeakedIdentifiers } from "./agent/leak_guard.ts";
 import { addressesIn } from "../_shared/account_masking.ts";
 import { dropSelfConversions } from "./agent/row_quality.ts";
 import { createTurnClock, type TurnClock } from "./agent/turn_phases.ts";
-import { deniesHeldEvidence, evidenceRetryMessages, EVIDENCE_RETRY_BUDGET_MS, reviewRecord, reviewerApprovedTheDraft, shouldRetryDeniedEvidence, shouldReviseAfterReview, stripDenyingSentences, turnStatusFields, withheldEvidenceText, WITHHELD_CODES, WITHHELD_TEXT, withheldCodeFor, type WithheldBy, reviewSkipReason } from "./agent/withheld.ts";
+import { deniesHeldEvidence, evidenceRetryMessages, EVIDENCE_RETRY_BUDGET_MS, reviewRecord, reviewerApprovedTheDraft, shouldRetryDeniedEvidence, shouldReviseAfterReview, stripDenyingSentences, turnStatusFields, withheldEvidenceText, WITHHELD_CODES, WITHHELD_TEXT, withheldCodeFor, type WithheldBy, reviewSkipReason, reviewVerdictRow } from "./agent/withheld.ts";
 // The build id: the digest of the source this bundle was built from, injected by the bundling step
 // (see scripts/router-build-id.mjs). It answers "is the code that just answered me the code in this
 // tree" from the running function itself, not from a deploy log or a platform read.
