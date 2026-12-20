@@ -122,3 +122,24 @@ Deno.test("praise followed by a defect is a precise rejection, not a contradicti
     assertEquals(verdictContradictsItsFeedback({ verdict: "rejected", feedback }), false, `a precise rejection was read as a contradiction: ${feedback}`);
   }
 });
+
+Deno.test("an approval that orders a rewrite is a contradiction, not an approval", () => {
+  // Measured 20 Dec, `d04b0437` on v635: the reviewer's own sentence asks for the draft to be redone
+  // and the parsed verdict was `approved`. Serving that draft is the wrong answer under a green light.
+  assertEquals(
+    verdictContradictsItsFeedback({
+      verdict: "approved",
+      feedback:
+        "The draft says you confirmed receipt of the report, but the request asks for a reply stating the report is ready and attached. Rewrite the response to say the report is prepared and attached, keeping it formal and concise.",
+    }),
+    true,
+  );
+  // Approvals whose sentence asks for nothing are approvals, and the three measured on v635 are the test.
+  for (const feedback of [
+    "The response provides a suitable rental extension letter as requested, aligns with the tone.",
+    "The draft provides a concise apology without emojis, matching the request.",
+    "The answer correctly notes the tool limitation, provides a suitable email draft, and does not expose personal data.",
+  ]) {
+    assertEquals(verdictContradictsItsFeedback({ verdict: "approved", feedback }), false);
+  }
+});
