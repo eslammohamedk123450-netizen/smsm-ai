@@ -152,11 +152,11 @@ fi
 # One row per deploy. A failure to write it is loud but does not undo a deploy that already landed.
 body="$(python3 -c "
 import json,sys
-sql = ('insert into public.deploy_log (slug, sha, version, lane, note) values (' +
+sql = ('insert into public.deploy_log (slug, sha, version, lane, note, ezbr_sha256) values (' +
        \"'\" + sys.argv[1] + \"', '\" + sys.argv[2] + \"', \" + sys.argv[3] + ', ' +
-       \"'\" + sys.argv[4] + \"', '\" + sys.argv[5].replace(\"'\", \"''\") + \"')\")
+       \"'\" + sys.argv[4] + \"', '\" + sys.argv[5].replace(\"'\", \"''\") + \"', \" + ('null' if not sys.argv[6] else \"'\" + sys.argv[6].replace(\"'\", \"''\") + \"'\"))
 print(json.dumps({'query': sql}))
-" "$SLUG" "$SHA" "${VERSION:-0}" "$LANE" "$NOTE")"
+" "$SLUG" "$SHA" "${VERSION:-0}" "$LANE" "$NOTE" "${post_hash:-}")"
 code="$(curl -s -o /dev/null -w '%{http_code}' -X POST -H "Authorization: Bearer $MGMT" \
   -H 'content-type: application/json' -d "$body" \
   "https://api.supabase.com/v1/projects/$REF/database/query")"
