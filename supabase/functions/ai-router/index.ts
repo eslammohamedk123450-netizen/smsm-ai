@@ -555,15 +555,9 @@ function capabilityLabel(capability: ModelCapability): string {
   return capability === "vision" ? "قراءة الصور" : capability === "pdf" ? "قراءة PDF" : capability === "word" ? "قراءة Word" : capability === "video" ? "تحليل الفيديو" : capability === "gmail" ? "تحليل Gmail" : capability === "google_drive" ? "تحليل Google Drive" : capability === "github" ? "تحليل GitHub" : capability === "google_calendar" ? "قراءة Google Calendar" : "النص";
 }
 
-/**
- * The turn's own deadline, in epoch milliseconds, or 0 when no turn is running.
- *
- * One isolate serves one request, so a module-level value is the turn's value. It exists because the
- * per-call timeout cannot see the turn: three calls of fifteen seconds each are a turn of forty-five,
- * and the platform kills the isolate before the fourth one reports anything. Every call clamps its
- * own timeout to what is left, so the last call of a turn fails inside the turn instead of after it.
- */
-let turnDeadlineAtMs = 0;
+// The turn's own deadline lives in agent/turn_clock.ts: it exists because the per-call timeout cannot
+// see the turn (three calls of fifteen seconds are a turn of forty-five), and it is owned by one module
+// that always clears it, because a turn that throws must not leave a deadline in the past behind it.
 
 async function openCandidateOnce(candidate: Candidate, controller: AbortController): Promise<ReadyCandidate> {
   const lastUserPrompt = [...candidate.requestMessages].reverse().find((message) => message.role === "user");
@@ -572,7 +566,7 @@ async function openCandidateOnce(candidate: Candidate, controller: AbortControll
   const providerTimeout = (Number(candidate.provider.timeout_seconds) || 30) * 1000;
   const modelTimeout = Number(candidate.model.response_timeout_ms) || 15000;
   const callBudget = providerStreamTimeoutMs(providerTimeout, modelTimeout, longGeneration);
-  const timeoutMs = clampedCallTimeout({ callBudgetMs: callBudget, deadlineAtMs: turnDeadlineAtMs, nowMs: Date.now() });
+  const timeoutMs = clampedCallTimeout({ callBudgetMs: callBudget, deadlineAtMs: turnDeadlineAtMs(), nowMs: Date.now() });
   const startedAtMs = Date.now();
   // The Egyptian persona layer is attached here and nowhere else: every model,
   // provider, tier, fallback and continuation reaches the provider through this
@@ -5644,11 +5638,9 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
     // loop's own system messages never reach it (plannerConversation drops every system message), so a
     // correction that stays there is a retry with no information in it.
     const plannerCorrections: string[] = [];
-    // The turn's deadline gets its value here, where the loop is given its budget. Until 20 Dec this
-    // module-level value was never assigned, so the clamp inside openCandidateOnce was dead code and a
-    // call could outlive the turn that was paying for it.
-    turnDeadlineAtMs = TURN_WALL_CLOCK_MS > 0 ? Date.now() + TURN_WALL_CLOCK_MS : 0;
-    const loopResult = await runAgentLoop({
+    // The loop runs inside the turn's clock: the deadline is set on the way in and cleared in a
+    // `finally` on the way out, so a loop that throws leaves nothing for the next turn in this isolate.
+    const loopResult = await runInTurn({ wallClockMs: TURN_WALL_CLOCK_MS, nowMs: Date.now() }, () => runAgentLoop({
       messages,
       tools: policyTools,
       // The loop checks a decision against the surface its step was offered, which is re-gated
@@ -5819,9 +5811,7 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
         await updateWorkspaceStep("agent-loop", persistedStatus as "running" | "reviewing" | "waiting_approval" | "retrying" | "completed" | "failed", stepDiagnostics);
         await updateTaskLedger("agent-loop", persistedStatus === "waiting_approval" ? "running" : persistedStatus as "running" | "completed" | "failed", { kind: step.kind, tool: step.tool ?? null });
       },
-    });
-    // The loop is over, so the deadline is no longer a fact about anything this isolate is doing.
-    turnDeadlineAtMs = 0;
+    }));
     let agentCancellationObserved = loopResult.status === "cancelled";
     let agentFailureReason = loopResult.status === "completed" ? null : (loopResult as { reason?: string }).reason ?? null;
 
@@ -8609,6 +8599,7 @@ import { isolateDistributor } from "../_shared/request_distributor.ts";
 import { isConcreteSearchQuery, normalizeSearchQuery } from "../_shared/search_intent.ts";
 import { applySourcePolicy, figureDateSentence, type Subject } from "../_shared/source_policy.ts";
 import { TURN_WALL_CLOCK_MS, clampedCallTimeout } from "./agent/turn_budget.ts";
+import { runInTurn, turnDeadlineAtMs } from "./agent/turn_clock.ts";
 import { appAskIn, connectionBlock, connectionCapabilities, connectionSnapshotFor, lastConnectionState, servicesNamedIn } from "./connection_context.ts";
 import { connectorReadLanded, sameServiceReadTool } from "./read_landed.ts";
 import { readConnectionState } from "./connection_state.ts";
