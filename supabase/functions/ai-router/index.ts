@@ -7192,9 +7192,27 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
           if (retriedContent || agentCancellationObserved) break;
         }
       }
+      // A reviewer that read this draft and approved it outranks this gate. The gate protects against a
+      // false claim about the evidence, and that claim lives in a sentence, not in the whole reply: so
+      // the sentence goes and the rest of the approved draft stands. Measured 20 Dec, `572e381d` on
+      // v619: `review_verdict: approved` and `withheld_by: evidence_denial` on the same row, the whole
+      // reply replaced by one line. A reply that was only the denial has nothing left to stand, and
+      // that case still withholds.
+      const reviewerApprovedThisDraft = reviewVerdict === "approved" && reviewerCandidateUsed !== null;
+      const deniedStripped = reviewerApprovedThisDraft ? stripDenyingSentences(content, deniedEvidence) : null;
+      const strippedStands = deniedStripped !== null && deniedStripped.removed > 0 &&
+        deniedStripped.text.length >= 40 && !deniesHeldEvidence(deniedStripped.text, deniedEvidence);
       if (retriedContent) {
         await recordAnswerGate("evidence_denial_retry", content, retriedContent, `the first draft denied held evidence; the retry shipped at elapsed_ms=${elapsedMs}`);
         content = retriedContent;
+      } else if (strippedStands) {
+        await recordAnswerGate(
+          "evidence_denial_stripped",
+          content,
+          deniedStripped!.text,
+          `sentences=${deniedStripped!.removed} reviewer=approved the sentence denying held evidence was removed and the approved reply stands`,
+        );
+        content = deniedStripped!.text;
       } else {
         withheldBy = "evidence_denial";
         await recordTurnFailure({
@@ -8651,7 +8669,7 @@ import { leakGuard, redactLeakedIdentifiers } from "./agent/leak_guard.ts";
 import { addressesIn } from "../_shared/account_masking.ts";
 import { dropSelfConversions } from "./agent/row_quality.ts";
 import { createTurnClock, type TurnClock } from "./agent/turn_phases.ts";
-import { deniesHeldEvidence, evidenceRetryMessages, EVIDENCE_RETRY_BUDGET_MS, reviewRecord, shouldRetryDeniedEvidence, shouldReviseAfterReview, turnStatusFields, withheldEvidenceText, WITHHELD_CODES, WITHHELD_TEXT, withheldCodeFor, type WithheldBy, reviewSkipReason } from "./agent/withheld.ts";
+import { deniesHeldEvidence, evidenceRetryMessages, EVIDENCE_RETRY_BUDGET_MS, reviewRecord, shouldRetryDeniedEvidence, shouldReviseAfterReview, stripDenyingSentences, turnStatusFields, withheldEvidenceText, WITHHELD_CODES, WITHHELD_TEXT, withheldCodeFor, type WithheldBy, reviewSkipReason } from "./agent/withheld.ts";
 // The build id: the digest of the source this bundle was built from, injected by the bundling step
 // (see scripts/router-build-id.mjs). It answers "is the code that just answered me the code in this
 // tree" from the running function itself, not from a deploy log or a platform read.

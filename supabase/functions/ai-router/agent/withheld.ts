@@ -344,3 +344,26 @@ export function deniesHeldEvidence(content: string, toolResults: Array<{ tool: s
   }
   return false;
 }
+
+/**
+ * The sentences that deny evidence the turn already holds, taken out one at a time.
+ *
+ * Measured 20 Dec, `572e381d` on v619: the reviewer read the draft and answered `approved`, and the
+ * evidence-denial gate that runs after it replaced the whole reply with one line. A gate that protects
+ * against a false claim about the evidence is not a gate against the reply: the claim lives in a
+ * sentence, so the sentence is what goes. What stands after the removal is served; a reply that was
+ * only the denial has nothing left to stand, and that case still withholds.
+ *
+ * The same predicate decides, sentence by sentence, so this cannot drift from the whole-text check.
+ */
+export function stripDenyingSentences(
+  content: string,
+  toolResults: Array<{ tool: string; result: string }>,
+): { text: string; removed: number } {
+  const sentences = String(content ?? "")
+    .split(/(?<=[.!?؟\n])\s+/u)
+    .map((sentence) => sentence.trim())
+    .filter((sentence) => sentence.length > 0);
+  const kept = sentences.filter((sentence) => !deniesHeldEvidence(sentence, toolResults));
+  return { text: kept.join(" ").trim(), removed: sentences.length - kept.length };
+}

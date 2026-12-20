@@ -1,0 +1,50 @@
+// supabase/functions/ai-router/agent/evidence_denial_strip_test.ts
+//
+// The row that named this, 20 Dec `572e381d` on v619: `review_verdict: approved` and
+// `withheld_by: evidence_denial` on the same turn. The reviewer read the draft and approved it, and the
+// gate that protects against a false claim about the evidence replaced the whole reply with one line.
+// The claim lives in a sentence, so the sentence is what goes; the approved reply stands without it.
+//
+// These are the two shapes that were live: a draft that denies a tool result it was given and then
+// answers anyway, and a draft whose whole body is the denial.
+
+import { assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
+import { deniesHeldEvidence, stripDenyingSentences } from "./withheld.ts";
+
+const MAIL_ROWS = [{ tool: "gmail.search", result: JSON.stringify([{ subject: "الصيانة اتأجلت للخميس", from: "landlord@example.test" }]) }];
+
+function check(condition: unknown, message: string): void {
+  if (!condition) throw new Error(message);
+}
+
+Deno.test("a denial sentence leaves the approved reply standing without it", () => {
+  const draft = "مش قادرة أشوف الإيميلات دلوقتي. الرد المقترح: تمام، الصيانة يوم الخميس الجاي، وأنا موافق على الميعاد الجديد، وهكون موجود من الصبح.";
+  check(deniesHeldEvidence(draft, MAIL_ROWS), "the draft does not deny the row it was given, so this test is about nothing");
+  const stripped = stripDenyingSentences(draft, MAIL_ROWS);
+  assertEquals(stripped.removed, 1, "the sentence that denied the evidence was kept");
+  assertEquals(stripped.text, "الرد المقترح: تمام، الصيانة يوم الخميس الجاي، وأنا موافق على الميعاد الجديد، وهكون موجود من الصبح.");
+  check(!deniesHeldEvidence(stripped.text, MAIL_ROWS), "what stands still denies the evidence");
+  check(stripped.text.length >= 40, "the surviving reply is too short to be served, so the gate would withhold anyway");
+});
+
+Deno.test("a reply that is only the denial leaves nothing to serve", () => {
+  const draft = "مش قادرة أشوف الإيميلات دلوقتي.";
+  const stripped = stripDenyingSentences(draft, MAIL_ROWS);
+  assertEquals(stripped.removed, 1);
+  assertEquals(stripped.text, "");
+  check(stripped.text.length < 40, "an empty reply was measured as long enough to serve");
+});
+
+Deno.test("a reply that denies nothing is left exactly as it was", () => {
+  const draft = "الرد المقترح: تمام، الصيانة يوم الخميس الجاي، وأنا موافق على الميعاد الجديد، وهكون موجود من الصبح.";
+  const stripped = stripDenyingSentences(draft, MAIL_ROWS);
+  assertEquals(stripped.removed, 0);
+  assertEquals(stripped.text, draft);
+});
+
+Deno.test("with no tool result the gate has nothing to protect and strips nothing", () => {
+  const draft = "مش قادرة أشوف الإيميلات دلوقتي. الرد المقترح: تمام، الصيانة يوم الخميس الجاي، وأنا موافق.";
+  const stripped = stripDenyingSentences(draft, []);
+  assertEquals(stripped.removed, 0, "a sentence was removed on a turn that held no evidence");
+  assertEquals(stripped.text, draft);
+});
