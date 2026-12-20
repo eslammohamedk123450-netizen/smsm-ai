@@ -318,3 +318,20 @@ Deno.test("a question about a refusal stays a question, and a provider key that 
   const key = "المفتاح مرفوض عند المزوّد.";
   assertEquals(finalizeReply(key, { hisMessage: "إيه المشكلة؟", refusal: NO_REFUSAL }), key);
 });
+
+Deno.test("no guard may leave the person with nothing", () => {
+  // Measured 20 Dec on v603 and v605 alike: the person quoted the model's own words back to correct
+  // them, the attribution guard removed the only sentence, and the answer was silence. Silence reads
+  // worse than a wrong sentence, and it punishes the person who caught the mistake.
+  const said = finalizeReply("إنت قلت لي «البحث اترفض في اللفة دي»، وده مش صح.", {
+    hisMessage: "قلت إيه عن البحث؟",
+    hisWords: "قلت إيه عن البحث؟",
+  });
+  assertEquals(said, "مقدرتش أعمل الطلب ده دلوقتي، جرّب تاني بعد شوية.");
+  assertEquals(said.trim().length > 0, true, "the exit served an empty reply");
+  // The refusal guard's own empty case lands in the same sentence, through the same backstop.
+  assertEquals(
+    finalizeReply("البحث اترفض في اللفة دي.", { hisMessage: "بكام آيفون؟", refusal: NO_REFUSAL }),
+    "مقدرتش أعمل الطلب ده دلوقتي، جرّب تاني بعد شوية.",
+  );
+});

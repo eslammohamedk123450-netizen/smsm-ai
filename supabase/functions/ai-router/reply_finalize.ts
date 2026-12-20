@@ -27,7 +27,7 @@ import { keepGreetingWarm, readGreeting } from "../_shared/greeting_guard.ts";
 import { stripUnsolicitedIdentity } from "../_shared/identity_guard.ts";
 import { stripUnsupportedAttribution } from "../_shared/attribution_guard.ts";
 import { stripForeignLinks } from "../_shared/outbound_links.ts";
-import { refusalHappened, stripUnsupportedRefusalClaim, type RefusalFacts } from "../_shared/refusal_claim_guard.ts";
+import { stripUnsupportedRefusalClaim, type RefusalFacts } from "../_shared/refusal_claim_guard.ts";
 import { sentenceForCode } from "../_shared/turn_failure.ts";
 
 /**
@@ -119,15 +119,7 @@ export function finalizeReply(text: string, ctx: ReplyContext = {}): string {
   };
   let out = text;
   out = step("serving", out, (t) => serveAnswer(t, { readWorked: ctx.readWorked ?? false }));
-  out = step("refusal", out, (t) => {
-    const stripped = stripUnsupportedRefusalClaim(t, ctx.refusal ?? null);
-    // The claim was the whole reply, so nothing honest is left in it. The person reads the exit's own
-    // failure sentence - never an empty answer, and never a sentence about the turn's machinery.
-    if (stripped.trim().length === 0 && t.trim().length > 0 && ctx.refusal && !refusalHappened(ctx.refusal)) {
-      return sentenceForCode("no_eligible_model");
-    }
-    return stripped;
-  });
+  out = step("refusal", out, (t) => stripUnsupportedRefusalClaim(t, ctx.refusal ?? null));
   out = step("greeting", out, (t) => keepGreetingWarm(t, hisMessage, undefined, ctx.seed ?? seedOf(text)));
   out = step("attribution", out, (t) => stripUnsupportedAttribution(t, hisWords));
   out = step("identity", out, (t) => stripUnsolicitedIdentity(t, hisMessage));
@@ -137,6 +129,12 @@ export function finalizeReply(text: string, ctx: ReplyContext = {}): string {
   // the block the links are ours; before it they are still taken.
   if (!ctx.inSourcesBlock) out = step("links", out, (t) => stripForeignLinks(t, ctx.storageHosts ?? []));
   out = step("loadExcuse", out, (t) => guardLoadExcuse(t));
+  // No guard may leave the person with nothing. A guard that removed every sentence answered the turn
+  // with silence, and silence reads worse than a wrong sentence. Measured 20 Dec on v603 and on v605
+  // alike: the reply «إنت قلت لي «البحث اترفض في اللفة دي»، وده مش صح» - a person quoting the model's own
+  // words back to correct them - is one sentence, the attribution guard removed it, and the person who
+  // caught the mistake got no reply at all. The exit's own failure sentence is what he reads instead.
+  if (out.trim().length === 0 && text.trim().length > 0) return sentenceForCode("no_eligible_model");
   return out;
 }
 
