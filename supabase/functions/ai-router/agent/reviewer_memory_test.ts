@@ -28,3 +28,12 @@ Deno.test("the reviewer's message carries the block, beside the tool evidence", 
   assertEquals(source.includes("${boundedReviewerEvidence(agentEvidence).text}${memoryEvidenceForReviewer}"), true, "the reviewer's message does not carry the memory");
   assertEquals(source.includes("const memoryEvidenceForReviewer = reviewerMemoryBlock(accountMemories.person);"), true, "the block is built from somewhere other than this turn's memory");
 });
+
+Deno.test("the reviewer is told that a fact the person told us is not a thing to search for", async () => {
+  const source = await Deno.readTextFile(new URL("../index.ts", import.meta.url));
+  assertEquals(
+    source.includes("is not something to search for: the memory block is its evidence"),
+    true,
+    "the reviewer can still demand a search for a fact the person told us themselves",
+  );
+});
