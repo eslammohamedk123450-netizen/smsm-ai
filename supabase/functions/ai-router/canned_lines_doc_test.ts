@@ -33,7 +33,7 @@ import { figureDateSentence } from "../_shared/source_policy.ts";
 import { PRICE_IN_UNREADABLE_FILE_SENTENCE, unreadableFileSentence } from "../_shared/price_answer.ts";
 import { documentRefSentences } from "../_shared/document_store.ts";
 import { attachmentSentenceForMissingCapabilities } from "../_shared/attachment_sentences.ts";
-import { workSentenceFor } from "../telegram-webhook/minimal_chat.ts";
+import { priceDateSentenceFor, workSentenceFor } from "../telegram-webhook/minimal_chat.ts";
 
 const assert = (condition: unknown, message: string): void => { if (!condition) throw new Error(message); };
 
@@ -63,6 +63,11 @@ const SENTENCE_SOURCES: Record<string, () => Array<string | null>> = {
   ],
   "_shared/attachment_sentences.ts:attachmentSentenceForMissingCapabilities": () => [
     attachmentSentenceForMissingCapabilities(["vision"]),
+  ],
+  // The date is a value, not part of the sentence: the row in the table carries `…` where it goes, and this
+  // call is made with a date the window has to call old, so the function speaks instead of returning null.
+  "telegram-webhook/minimal_chat.ts:priceDateSentenceFor": () => [
+    priceDateSentenceFor([{ published: "2026-09-30" }], "الدولار بكام النهاردة؟", new Date("2026-12-20T09:00:00Z")),
   ],
   "telegram-webhook/minimal_chat.ts:workSentenceFor": () => [
     workSentenceFor([{ tool: "task.create", status: "ok" }]),
