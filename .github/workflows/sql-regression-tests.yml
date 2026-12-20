@@ -1,0 +1,55 @@
+# The SQL regression files under supabase/tests were written, reviewed, and then called by nothing.
+# A test nobody runs is a comment.
+#
+# This workflow runs every one of them against a real database when SUPABASE_DB_URL is configured,
+# and says out loud when it is not - so "the tests are green" and "the tests never ran" cannot be
+# mistaken for each other in a log.
+#
+# Each file is self-asserting: it opens a transaction, raises on the wrong state, and rolls back, so a
+# passing run leaves nothing behind. It needs a database that already has the migrations applied.
+
+name: SQL regression tests
+
+on:
+  pull_request:
+    paths:
+      - "supabase/tests/**"
+      - "supabase/migrations/**"
+      - "supabase/rollbacks/**"
+      - "scripts/run-supabase-sql-tests.mjs"
+      - ".github/workflows/sql-regression-tests.yml"
+  push:
+    branches: [dev, release/v1]
+    paths:
+      - "supabase/tests/**"
+      - "supabase/migrations/**"
+      - "scripts/run-supabase-sql-tests.mjs"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sql-regression-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  sql-tests:
+    name: Run supabase/tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+      - name: Run every SQL test under supabase/tests
+        env:
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+        run: |
+          if [ -z "$SUPABASE_DB_URL" ]; then
+            echo "SUPABASE_DB_URL is not configured; the SQL regression tests did not run."
+            exit 0
+          fi
+          if ! command -v psql >/dev/null 2>&1; then
+            sudo apt-get update -qq && sudo apt-get install -y -qq postgresql-client
+          fi
+          node scripts/run-supabase-sql-tests.mjs
