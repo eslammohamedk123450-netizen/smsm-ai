@@ -281,8 +281,8 @@ export const WITHHELD_LINES: readonly string[] = [
  * settle it.
  */
 export const NEUTRAL_LINES: readonly string[] = [
-  "مش هأقولك حاجة مش مضمونة. لو معاك لينك أو ملف عن ده، ابعتهولي وأنا أقراه وأرد عليك.",
-  "الحاجة اللي كنت هقولها مش مضمونة، فمش هأقولها. ابعتلي مصدر أو ملف وأنا أقراه وأقولك اللي فيه.",
+  "مش قدرت أجهز الطلب ده كويس، فمش هأدّيك إجابة ناقصة. قوللي تاني وأنا أعيده.",
+  "اللي كان هيتقال هنا مش مضمون، فمش هأقوله. جرّب تسألني تاني أو توضّحلي أكتر.",
 ];
 
 /**
@@ -295,9 +295,26 @@ export const NEUTRAL_LINES: readonly string[] = [
  */
 const PRICE_QUESTION = /(بكام|بكم|(?<![\p{L}])كام(?![\p{L}])|سعر|أسعار|اسعار|السعر|ثمن|بقد إيه)/u;
 
+/**
+ * A question about a time or a place, where «كام» asks which one and not how much.
+ *
+ * Measured 20 Dec by the reviewer: with the letter boundary fixed, «الاجتماع بكرة الساعة كام؟» and
+ * «القطر بيقف في محطة كام؟» were read as price questions, and the hash then chose the price line for a
+ * question about an hour. A word list cannot settle this - the same «كام» is a price in one sentence and
+ * a number of something in the next - so the intent decides, and it is checked before the price words.
+ *
+ * The patterns are narrow on purpose: «الساعة دي بكام؟» is a watch, not an hour, and it stays a price
+ * question because «دي» sits between the two words.
+ */
+const TIME_OR_PLACE_QUESTION = /(?:الساعة|ساعة)\s*(?:كام|كم)|(?:كام|كم)\s*(?:الساعة|ساعة)|امتى|إمتى|فين|محطة\s*(?:كام|كم)|(?:كام|كم)\s*محطة|(?:يوم|شهر|سنة|ساعات)\s*(?:كام|كم)|(?:ميعاد|موعد|تاريخ)/u;
+
 /** True when the withheld lines above are an answer to this question. */
 export function withheldLineFitsQuestion(question: string): boolean {
-  return PRICE_QUESTION.test(String(question ?? ""));
+  const said = String(question ?? "");
+  // Time and place first: a question that asks which hour or which station is not a question about a
+  // number someone spends, whatever word it used to ask.
+  if (TIME_OR_PLACE_QUESTION.test(said)) return false;
+  return PRICE_QUESTION.test(said);
 }
 
 /**
@@ -322,5 +339,5 @@ export function withheldText(content: string, question = ""): string {
   return lines[hash % lines.length];
 }
 
-/** The line the rest of the code reaches for when it has no draft in hand. */
-export const REVIEW_WITHHELD_TEXT = WITHHELD_LINES[0];
+// REVIEW_WITHHELD_TEXT was exported here and nothing called it: a prepared price line waiting on the
+// shelf for the next caller to pick up by accident. Removed 20 Dec on the reviewer's instruction.

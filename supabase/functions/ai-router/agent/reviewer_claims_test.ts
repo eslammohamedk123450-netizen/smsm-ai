@@ -10,7 +10,7 @@
 // came back empty, said plainly, is the truth about the turn - not a claim.
 
 import { assert, assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
-import { REVIEW_WITHHELD_TEXT, WITHHELD_LINES, feedbackQuotesDraft, stripClaimSentences, unsupportedActionClaims, verdictWithClaims, withheldText } from "./reviewer_claims.ts";
+import { WITHHELD_LINES, feedbackQuotesDraft, stripClaimSentences, unsupportedActionClaims, verdictWithClaims, withheldText } from "./reviewer_claims.ts";
 
 const CLAIM = "مش قادر أجهز الإيميل دلوقتي: البحث اللي عملته رجع من غير أي نتيجة أقدر أستخدمها.";
 
@@ -94,7 +94,7 @@ Deno.test("the wiring: a claim costs its sentence, an unquoted rejection degrade
   assert(source.includes('reviewVerdict = "retry"'), "an unquoted rejection does not degrade to a repair");
   assert(source.includes('withheldBy = claimsEmptiedTheReply ? "claim_stripped" : "reviewer"'), "a quoted rejection does not withhold the reply, or no longer names which stage withheld it");
   assert(source.includes("withheldText(content, latestUserMessage)"), "the withheld reply is not chosen for the draft it replaces");
-  assert(!source.includes("content = REVIEW_WITHHELD_TEXT"), "the one prepared withheld line is back on the claim path");
+  assert(!source.includes("content = WITHHELD_LINES[0]"), "the one prepared withheld line is back on the claim path");
 });
 
 Deno.test("«البحث رجع مفيش نتيجة» is a search claim, not a fact about a search", () => {

@@ -77,3 +77,19 @@ Deno.test("the same draft still gets the same line, so the choice stays stable",
   assertEquals(withheldText(BAD_DRAFTS[0].draft, REMINDER), withheldText(BAD_DRAFTS[0].draft, REMINDER));
   assertEquals(withheldText(BAD_DRAFTS[0].draft, "الدولار بكام؟"), withheldText(BAD_DRAFTS[0].draft, "الدولار بكام؟"));
 });
+
+// The reviewer's five cases, 20 Dec. «كام» is a price in one sentence and a count of hours or stations in
+// the next, so the intent decides before the word list does.
+Deno.test("a question about a time or a place is not a price question, whatever word it asks with", () => {
+  const notPrice = ["الاجتماع بكرة الساعة كام؟", "القطر بيقف في محطة كام؟", "فكرني بكرة الصبح الساعة ٩ أروح الدكتور"];
+  for (const question of notPrice) {
+    assertEquals(withheldLineFitsQuestion(question), false, `a non-price question was read as a price question: ${question}`);
+    const served = withheldText(BAD_DRAFTS[1].draft, question);
+    assert(NEUTRAL_LINES.includes(served), `a time or place question got the price line: ${question} -> ${served}`);
+  }
+  const price = ["الدولار بكام النهاردة؟", "آيفون ١٧ بكام؟", "الساعة دي بكام؟"];
+  for (const question of price) {
+    assertEquals(withheldLineFitsQuestion(question), true, `a price question was not recognised: ${question}`);
+    assert(WITHHELD_LINES.includes(withheldText(BAD_DRAFTS[1].draft, question)), `a price question did not get the price line: ${question}`);
+  }
+});
