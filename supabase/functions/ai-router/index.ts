@@ -5577,6 +5577,10 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
 
     const agentLoopResumeSteps = new Map<number, AgentLoopResumeStep>();
     const agentLoopDecisions = new Map<number, AgentDecision>();
+    // A second pass over the same loop (the reviewer's one repair step) numbers its steps from
+    // where the first pass stopped, so a repair never overwrites the step rows that explain the
+    // turn it is repairing. Zero for the turn's own pass.
+    let agentLoopStepBase = 0;
     if (workspaceId && internalBrainCall) {
       const { data: savedLoopRows, error: savedLoopError } = await supabase
         .from("agent_workspace_steps")
@@ -5640,24 +5644,24 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
     const plannerCorrections: string[] = [];
     // The loop runs inside the turn's clock: the deadline is set on the way in and cleared in a
     // `finally` on the way out, so a loop that throws leaves nothing for the next turn in this isolate.
-    const loopResult = await runInTurn({ wallClockMs: TURN_WALL_CLOCK_MS, nowMs: Date.now() }, () => runAgentLoop({
+    const agentLoopRun = (maxSteps: number, resumeSteps: typeof agentLoopResumeSteps | undefined) => runAgentLoop({
       messages,
       tools: policyTools,
       // The loop checks a decision against the surface its step was offered, which is re-gated
       // per planner attempt above.
       toolsFor: () => policyTools,
-      maxSteps: 5,
+      maxSteps,
       wallClockMs: TURN_WALL_CLOCK_MS,
-      resumeSteps: agentLoopResumeSteps,
+      ...(resumeSteps ? { resumeSteps } : {}),
       async onDecision(decision, index) {
-        agentLoopDecisions.set(index, decision);
+        agentLoopDecisions.set(index + agentLoopStepBase, decision);
         // The step row is the only place a finished turn can be explained after the fact, and a
         // planner that answers instead of calling a tool is only diagnosable if we know which
         // tools it was actually offered.
         // Built by agentStepRow so the row can be handed a decision and read as an object: the
         // question "did the tool this request needed arrive with its fields" is answerable from this
         // row alone, months later, and the wiring test asks the function instead of the source text.
-        await persistAgentLoopStep(index, "running", {
+        await persistAgentLoopStep(index + agentLoopStepBase, "running", {
           result: agentStepRow({
             decision,
             offeredTools: policyTools.filter((tool) => tool.available !== false).map((tool) => tool.name),
@@ -5711,8 +5715,8 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
         await recordToolExecution(tool, input, { status, reason }, status, reason);
       },
       async onToolError(tool, input, reason, index) {
-        const decision = agentLoopDecisions.get(index);
-        await persistAgentLoopStep(index, "failed", {
+        const decision = agentLoopDecisions.get(index + agentLoopStepBase);
+        await persistAgentLoopStep(index + agentLoopStepBase, "failed", {
           result: {
             ...(decision ? { decision } : {}),
             tool_result_status: "failed",
@@ -5722,8 +5726,8 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
         await recordToolExecution(tool, input, { status: "failed", reason }, "failed", "tool_execution_failed");
       },
       async onToolResult(tool, input, result, index) {
-        const decision = agentLoopDecisions.get(index);
-        await persistAgentLoopStep(index, "completed", {
+        const decision = agentLoopDecisions.get(index + agentLoopStepBase);
+        await persistAgentLoopStep(index + agentLoopStepBase, "completed", {
           result: {
             ...(decision ? { decision } : {}),
             tool_result_status: "completed",
@@ -5807,11 +5811,35 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
         else if (step.status === "failed") taskUpdates.push({ task, status: "failed" });
         const persistedStatus = step.status === "requires_confirmation" ? "waiting_approval" : step.status === "running" ? "running" : step.status;
         const stepDiagnostics = { current_step: step.kind, tool: step.tool ?? null, ...(step.error ? { error_message: step.error } : {}) };
-        await persistAgentLoopStep(step.index, persistedStatus as "running" | "waiting_approval" | "completed" | "failed", stepDiagnostics);
+        await persistAgentLoopStep(step.index + agentLoopStepBase, persistedStatus as "running" | "waiting_approval" | "completed" | "failed", stepDiagnostics);
         await updateWorkspaceStep("agent-loop", persistedStatus as "running" | "reviewing" | "waiting_approval" | "retrying" | "completed" | "failed", stepDiagnostics);
         await updateTaskLedger("agent-loop", persistedStatus === "waiting_approval" ? "running" : persistedStatus as "running" | "completed" | "failed", { kind: step.kind, tool: step.tool ?? null });
       },
-    }));
+    });
+    const loopResult = await runInTurn({ wallClockMs: TURN_WALL_CLOCK_MS, nowMs: Date.now() }, () => agentLoopRun(5, agentLoopResumeSteps));
+    // One repair step for a reviewer's refusal this path cannot carry out in place. The reviewer's
+    // words go into the note the planner reads, the step is spent inside the turn's own clock, and it
+    // happens once: a second refusal is the withhold below, unchanged. Measured 20 Dec: three of the
+    // twenty turns ended here with the reviewer asking for a tool call or a sentence removed and the
+    // path able to do neither, so the person got a failure line over work that was one step away.
+    const reviewRepairOnce = async (feedback: string): Promise<string | null> => {
+      const remainingMs = TURN_WALL_CLOCK_MS - (Date.now() - agentStartedAt);
+      // A step that cannot finish inside the clock is a deadline, not a repair.
+      if (!reviewRepairIsWorthATry({ remainingMs, correctionsUsed: plannerCorrections.length })) return null;
+      plannerCorrections.push(`المراجع رفض المسودة دي وطلب: ${feedback.slice(0, 700)}`);
+      agentLoopStepBase = loopResult.steps.length;
+      // Two steps at most: one to do what the reviewer asked - a tool call, or the rewrite itself -
+      // and one to say it. A tool call alone leaves no sentence to serve, and withholding after the
+      // work was done is the failure this exists to remove.
+      const repair = await runInTurn({ wallClockMs: remainingMs, nowMs: Date.now() }, () => agentLoopRun(2, undefined));
+      const answer = String((repair as { answer?: string }).answer ?? "").trim();
+      if (!answer) return null;
+      const held = agentEvidence.map((entry) => ({ tool: entry.tool, result: entry.result }));
+      // The repaired answer is judged exactly as the draft was: it may not deny the evidence the turn
+      // holds either.
+      if (deniesHeldEvidence(answer, held)) return null;
+      return answer;
+    };
     let agentCancellationObserved = loopResult.status === "cancelled";
     let agentFailureReason = loopResult.status === "completed" ? null : (loopResult as { reason?: string }).reason ?? null;
 
@@ -6688,6 +6716,17 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
           );
           reviewVerdict = "approved";
         } else {
+          const repaired = await reviewRepairOnce(refused);
+          if (repaired) {
+            await recordAnswerGate(
+              "reviewer_retry_replanned",
+              content,
+              repaired,
+              `feedback=${refused.slice(0, 200)} the reviewer asked for something this path cannot do in place, and one step back to the planner produced an answer`,
+            );
+            content = repaired;
+            reviewVerdict = "approved";
+          } else {
           const withheld = withheldText(content, latestUserMessage);
           withheldBy = "reviewer_retry";
           await recordAnswerGate(
@@ -6705,6 +6744,7 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
             detail: `retry_withheld feedback=${refused.slice(0, 300)}`,
             rawExcerpt: content,
           });
+          }
         }
       }
       if (reviewVerdict === "rejected") {
@@ -8645,6 +8685,7 @@ import { isConcreteSearchQuery, normalizeSearchQuery } from "../_shared/search_i
 import { applySourcePolicy, figureDateSentence, type Subject } from "../_shared/source_policy.ts";
 import { TURN_WALL_CLOCK_MS, clampedCallTimeout } from "./agent/turn_budget.ts";
 import { runInTurn, turnDeadlineAtMs } from "./agent/turn_clock.ts";
+import { reviewRepairIsWorthATry } from "./agent/review_repair.ts";
 import { appAskIn, connectionBlock, connectionCapabilities, connectionSnapshotFor, lastConnectionState, servicesNamedIn } from "./connection_context.ts";
 import { connectorReadLanded, sameServiceReadTool } from "./read_landed.ts";
 import { readConnectionState } from "./connection_state.ts";
