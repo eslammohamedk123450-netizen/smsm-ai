@@ -319,7 +319,9 @@ Deno.test("the sentence has one door, and a cause row has one writer", async () 
   // One occurrence: the import. The door produces the sentence through failureSentenceFor, which is
   // the only place a code becomes words, so no producer can build its own.
   assertEquals((source.match(/PRESSURE_ANSWER/g) ?? []).length, 1, "the sentence is produced outside the one door");
-  assert(source.includes("return failureSentenceFor(failure.reason);"), "the door stopped choosing the sentence by cause");
+  // 20 Dec: the door also takes whether the turn completed work, so a failure sentence is not wider
+  // than the row behind it. The one door still chooses the words by cause.
+  assert(source.includes("return failureSentenceFor(failure.reason, options);"), "the door stopped choosing the sentence by cause");
   // The full row and its minimum fallback, both inside writeTurnFailure.
   assertEquals((source.match(/from\("suly_turn_failures"\)/g) ?? []).length, 2, "a cause row is written outside the one writer");
   // Every path the rule names takes the door: the claim gate, the claim error, the failedResponse

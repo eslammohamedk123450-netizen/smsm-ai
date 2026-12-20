@@ -11,16 +11,15 @@ import { assertEquals } from "jsr:@std/assert@1";
 
 const ROUTER = await Deno.readTextFile(new URL("../index.ts", import.meta.url));
 
-Deno.test("the retry withholds only when the draft is not backed by the rows", () => {
-  const at = ROUTER.indexOf('withheldBy = "reviewer_retry";');
-  assertEquals(at > 0, true, "the retry's withhold is gone");
-  const before = ROUTER.slice(Math.max(0, at - 1200), at);
-  assertEquals(
-    before.includes("figureGuard(content, figureRows()).refused !== true"),
-    true,
-    "the retry withholds a draft whose figures the rows carry",
-  );
-  assertEquals(before.includes("reviewer_retry_served_backed"), true, "a served backed draft leaves no row");
+Deno.test("the retry withholds only when the draft is not backed by the rows", async () => {
+  // 20 Dec: the four outcomes moved into retryOutcome, so this asks the decision itself instead of
+  // reading a slice of index.ts. The rule is unchanged - a draft whose figures the rows carry is
+  // served, never withheld.
+  const { retryOutcome } = await import("./reviewer_claims.ts");
+  assertEquals(retryOutcome({ quotedSentences: 0, repairedStands: false, figuresBacked: true }), "served_backed");
+  assertEquals(retryOutcome({ quotedSentences: 1, repairedStands: false, figuresBacked: true }), "served_backed");
+  assertEquals(ROUTER.includes("figuresBacked: figureRows().length > 0 && figureGuard(content, figureRows()).refused !== true"), true, "the retry no longer asks the figure guard whether the draft is backed");
+  assertEquals(ROUTER.includes("reviewer_retry_served_backed"), true, "a served backed draft leaves no row");
 });
 
 Deno.test("the reviewer may not ask for a figure the evidence does not attribute to the question", () => {

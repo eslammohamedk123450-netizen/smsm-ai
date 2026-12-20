@@ -109,7 +109,7 @@ export function isLiveSourceEnding(code: string | null | undefined): boolean {
  * sentence is attributed to what happened: steps ran, then the turn stopped.
  */
 export const COMPLETED_WORK_SENTENCES: Readonly<Record<string, string>> = {
-  turn_deadline: "الطلب خد وقت أطول من المتاح، بس نفّذت جزء منه قبل ما أقف. لو محتاج الباقي قوللي.",
+  turn_deadline: "الطلب خد وقت أطول من المتاح، بس نفّذت جزء منه قبل ما أقف. لو الباقي لسه مطلوب، قوللي وأنا كمّله.",
 };
 
 export function failureSentenceFor(
