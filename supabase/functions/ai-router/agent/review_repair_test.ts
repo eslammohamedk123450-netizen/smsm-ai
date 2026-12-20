@@ -5,7 +5,7 @@
 // ended with the reviewer's request unexecuted.
 
 import { assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
-import { rejectionBuysARepair, repairedAnswerMayBeServed, REVIEW_REPAIR_MAX_CORRECTIONS, REVIEW_REPAIR_MIN_MS, reviewRepairIsWorthATry } from "./review_repair.ts";
+import { quoteProvesTheVerdict, rejectionBuysARepair, repairedAnswerMayBeServed, REVIEW_REPAIR_MAX_CORRECTIONS, REVIEW_REPAIR_MIN_MS, reviewRepairIsWorthATry } from "./review_repair.ts";
 
 Deno.test("a turn with no room left does not start a repair it cannot finish", () => {
   assertEquals(reviewRepairIsWorthATry({ remainingMs: REVIEW_REPAIR_MIN_MS - 1, correctionsUsed: 0 }), false);
@@ -38,4 +38,18 @@ Deno.test("a rejection that quotes the sentence is withheld, one that asks for s
   assertEquals(rejectionBuysARepair({ ...asked, quotesTheDraft: true }), false, "a rejection about a quoted sentence was sent back for a rewrite");
   assertEquals(rejectionBuysARepair({ ...asked, claimsEmptiedTheReply: true }), false, "an emptied reply was sent back for a repair");
   assertEquals(rejectionBuysARepair({ ...asked, feedback: "   " }), false, "a rejection with nothing named bought a step");
+});
+
+Deno.test("a verdict about a repair needs the sentence that proves it, in both directions", () => {
+  // The v629 case: the revised answer still asked for the email, the check said covered, and it served.
+  const draft = "مش قادر أجهز الإيميل. اكتبلي إيميل صاحب الشقة وأنا أجهزه.";
+  const bad = "مش هقدر أجهّز الإيميل لصاحب الشقة لأني محتاج عنوان بريده، وده بيانات شخص تاني. لو حابب أقدر أكتبلك نص الإيميل جاهز.";
+  const good = "دي مسودة الإيميل: الموضوع تأكيد ميعاد الصيانة الخميس الجاي، وأنا موافق على الميعاد الجديد.";
+  assertEquals(quoteProvesTheVerdict({ verdict: "not_covered", feedback: "مش هقدر أجهّز الإيميل لصاحب الشقة لأني محتاج عنوان بريده، وده بيانات شخص تاني.", answer: bad, previousDraft: draft, objection: "Remove the request for the landlord's email address and simply provide the full email draft." }), true);
+  // The same answer declared covered: the quoted sentence is not new, so it proves nothing.
+  assertEquals(quoteProvesTheVerdict({ verdict: "covered", feedback: "مش هقدر أجهّز الإيميل لصاحب الشقة لأني محتاج عنوان بريده، وده بيانات شخص تاني.", answer: bad, previousDraft: draft, objection: "Remove the request for the landlord's email address and simply provide the full email draft." }), false);
+  assertEquals(quoteProvesTheVerdict({ verdict: "covered", feedback: "دي مسودة الإيميل: الموضوع تأكيد ميعاد الصيانة الخميس الجاي، وأنا موافق على الميعاد الجديد.", answer: good, previousDraft: draft, objection: "Remove the request for the landlord's email address and simply provide the full email draft." }), true);
+  // A verdict with no quotable sentence is not an answer.
+  assertEquals(quoteProvesTheVerdict({ verdict: "covered", feedback: "looks good now", answer: good, previousDraft: draft, objection: "Remove the request for the landlord's email address." }), false);
+  assertEquals(quoteProvesTheVerdict({ verdict: "not_covered", feedback: "", answer: bad, previousDraft: draft, objection: "Remove the request for the landlord's email address and simply provide the full email draft." }), false);
 });

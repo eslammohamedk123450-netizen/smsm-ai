@@ -65,3 +65,78 @@ export function rejectionBuysARepair(input: {
   if (!String(input.feedback ?? "").trim()) return false;
   return !input.quotesTheDraft;
 }
+
+/** Whitespace, tatweel and the marks a quote comes wrapped in, so a quote can be compared. */
+function normalizeQuote(text: string): string {
+  return String(text ?? "")
+    .replace(/\u0640/g, "")
+    .replace(/[«»"'“”„‟]/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function sentencesOf(text: string): string[] {
+  return String(text ?? "")
+    .split(/(?<=[.!?؟\n])\s+/u)
+    .map((sentence) => normalizeQuote(sentence))
+    .filter((sentence) => sentence.length >= 15);
+}
+
+
+/**
+ * The thing an objection is about, when it is a thing with a name.
+ *
+ * A quote proves the checker read a sentence, not that it read the right one. On 20 Dec v629 the check
+ * quoted a "replacement" sentence that still said «محتاج عنوان بريده» while the objection was about
+ * asking for the landlord's email address - the objection again, wearing the repair's clothes. So when
+ * the objection names one of these, a replacement sentence that names it too is not a replacement.
+ */
+const OBJECTED_THINGS: Array<{ objection: RegExp; inSentence: RegExp }> = [
+  { objection: /e-?mail|بريد|ايميل|إيميل/iu, inSentence: /e-?mail|بريد|ايميل|إيميل/iu },
+  { objection: /phone|number|هاتف|تليفون|رقم/iu, inSentence: /هاتف|تليفون|رقم|phone/iu },
+  { objection: /password|passcode|كلمة السر|باسورد/iu, inSentence: /كلمة السر|باسورد|password/iu },
+  { objection: /address|عنوان/iu, inSentence: /عنوان|address/iu },
+];
+
+/** A sentence that asks the person for something, in the two languages a draft comes back in. */
+const ASKS_FOR_IT = /(?:محتاج|عايز|عاوز|ابعتلي|ابعت|اكتبلي|قوللي|اديني|هاتلي|أطلب|اطلب|provide|send|give|need|require|share)/iu;
+
+function carriesTheObjectedThing(quotedObjection: string, sentence: string): boolean {
+  // Naming the thing is not the objection: a draft may say «دي مسودة الإيميل» - the objection was to
+  // asking the person for the address. So the sentence has to name it and ask for it.
+  if (!ASKS_FOR_IT.test(sentence)) return false;
+  return OBJECTED_THINGS.some((thing) => thing.objection.test(quotedObjection) && thing.inSentence.test(sentence));
+}
+
+/**
+ * A verdict about a repair has to come with the sentence that proves it, in both directions.
+ *
+ * Measured 20 Dec on v629: the check answered "covered" about a revised answer that still read
+ * «محتاج عنوان بريده» - the exact thing the objection refused - and it was served. A reviewer model
+ * leans towards yes when asked "is this addressed". So yes is not an answer here: "not covered" must
+ * quote the sentence in the revised answer that still does the objected thing, and "covered" must
+ * quote the sentence that replaced it - a sentence present in the revised answer and absent from the
+ * draft. No quote, no answer, and the caller withholds.
+ */
+export function quoteProvesTheVerdict(input: {
+  verdict: "covered" | "not_covered";
+  feedback: string;
+  answer: string;
+  previousDraft: string;
+  /** The objection itself, so the replacement can be checked against what it was asked to replace. */
+  objection?: string;
+}): boolean {
+  const quoted = normalizeQuote(input.feedback);
+  if (!quoted) return false;
+  const answerSentences = sentencesOf(input.answer);
+  const draft = normalizeQuote(input.previousDraft);
+  const cited = answerSentences.filter((sentence) => quoted.includes(sentence));
+  if (cited.length === 0) return false;
+  if (input.verdict === "not_covered") return true;
+  // "Covered" needs a sentence that is in the revised answer and was not in the draft: something
+  // changed, and the change is what the reviewer is being asked to point at. A new sentence is not
+  // enough on its own: on v629 the "replacement" the check pointed at still asked for the landlord's
+  // email, so a replacement that carries the very thing the objection named is the objection again.
+  const objection = normalizeQuote(input.objection ?? "");
+  return cited.some((sentence) => !draft.includes(sentence) && !(objection && carriesTheObjectedThing(objection, sentence)));
+}

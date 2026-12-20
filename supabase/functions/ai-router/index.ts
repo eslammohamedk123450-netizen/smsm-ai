@@ -5980,7 +5980,7 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
       if (!reviewRepairIsWorthATry({ remainingMs, correctionsUsed: 0 })) return false;
       return await runInTurn({ wallClockMs: remainingMs, nowMs: Date.now() }, async () => {
       const checkMessages: ChatMessage[] = [
-        { role: "system", content: "You check one thing only. You are given an objection a reviewer made about a draft answer, and a revised answer. Return only JSON: {\"verdict\":\"approved\",\"feedback\":\"short reason\"} when the revised answer no longer does what the objection named, and {\"verdict\":\"retry\",\"feedback\":\"short reason\"} when it still does. Judge the objection and nothing else about the answer." },
+        { role: "system", content: "You check one thing only. You are given an objection a reviewer made about a draft answer, and a revised answer. Return only JSON: {\"verdict\":\"retry\",\"feedback\":\"<the exact sentence>\"} when the revised answer still does what the objection named, quoting that sentence from the revised answer word for word, and {\"verdict\":\"approved\",\"feedback\":\"<the exact sentence>\"} when it no longer does, quoting the sentence in the revised answer that replaced it and that does not appear in the original draft. A verdict without an exact quoted sentence is not an answer. Judge the objection and nothing else about the answer." },
         { role: "user", content: `Objection:\n${objection}\n\nRevised answer:\n${answer}` },
       ];
       for (const pool of reviewerPools) {
@@ -5993,7 +5993,15 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
           const parsed = parseReviewerVerdict(collectedStep.collected.content);
           if (!parsed) continue;
           await recordAttempt(collectedStep.ready, "success", Date.now() - collectedStep.ready.startedAtMs);
-          return parsed.verdict === "approved";
+          // A verdict is not an answer on its own: the sentence that proves it is. Measured 20 Dec on
+          // v629, "covered" was returned about an answer that still asked for the landlord's email.
+          return quoteProvesTheVerdict({
+            verdict: parsed.verdict === "approved" ? "covered" : "not_covered",
+            feedback: parsed.feedback ?? "",
+            answer,
+            previousDraft: content,
+            objection,
+          });
         }
       }
       return false;
@@ -8800,7 +8808,7 @@ import { isConcreteSearchQuery, normalizeSearchQuery } from "../_shared/search_i
 import { applySourcePolicy, figureDateSentence, type Subject } from "../_shared/source_policy.ts";
 import { TURN_WALL_CLOCK_MS, clampedCallTimeout } from "./agent/turn_budget.ts";
 import { runInTurn, turnDeadlineAtMs } from "./agent/turn_clock.ts";
-import { rejectionBuysARepair, repairedAnswerMayBeServed, reviewRepairIsWorthATry } from "./agent/review_repair.ts";
+import { quoteProvesTheVerdict, rejectionBuysARepair, repairedAnswerMayBeServed, reviewRepairIsWorthATry } from "./agent/review_repair.ts";
 import { appAskIn, connectionBlock, connectionCapabilities, connectionSnapshotFor, lastConnectionState, servicesNamedIn } from "./connection_context.ts";
 import { connectorReadLanded, sameServiceReadTool } from "./read_landed.ts";
 import { readConnectionState } from "./connection_state.ts";
