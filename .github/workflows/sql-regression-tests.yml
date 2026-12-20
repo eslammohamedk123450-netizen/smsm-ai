@@ -1,9 +1,12 @@
 # The SQL regression files under supabase/tests were written, reviewed, and then called by nothing.
 # A test nobody runs is a comment.
 #
-# This workflow runs every one of them against a real database. When SUPABASE_DB_URL is not
-# configured it fails with that reason instead of passing: a green check that means "nothing ran" is
-# worse than a red one that says why.
+# This workflow runs every one of them against the project database and fails when it cannot: a green
+# check that means "nothing ran" is the failure it exists to prevent.
+#
+# It needs one of these secret pairs:
+#   SUPABASE_DB_URL                                    (direct psql connection), or
+#   SUPABASE_ACCESS_TOKEN + SUPABASE_PROJECT_REF        (the Management API, no database password)
 #
 # Each file is self-asserting: it opens a transaction, raises on the wrong state, and rolls back, so a
 # passing run leaves nothing behind. It needs a database that already has the migrations applied.
@@ -44,13 +47,9 @@ jobs:
       - name: Run every SQL test under supabase/tests
         env:
           SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          SUPABASE_PROJECT_REF: ${{ secrets.SUPABASE_PROJECT_REF }}
         run: |
-          if [ -z "$SUPABASE_DB_URL" ]; then
-            echo "::error::SUPABASE_DB_URL is not configured, so the SQL regression tests cannot run."
-            echo "A green check on this job would mean \"the tests did not run\", which is the failure"
-            echo "this job exists to prevent. Add SUPABASE_DB_URL to the repository secrets, then re-run."
-            exit 1
-          fi
           if ! command -v psql >/dev/null 2>&1; then
             sudo apt-get update -qq && sudo apt-get install -y -qq postgresql-client
           fi
