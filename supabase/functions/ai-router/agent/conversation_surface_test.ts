@@ -24,9 +24,12 @@ Deno.test("the first question of a mailbox conversation needs work", () => {
   assertEquals(needsWork(MAIL_REQUEST), true, "the request that opens the mailbox no longer enters the loop");
 });
 
-Deno.test("no word list knows the follow-ups, which is why the rule cannot be a word list", () => {
+Deno.test("a follow-up the word lists never knew enters the loop too", () => {
+  // This used to assert `false`: the point was that no list knows these sentences, so a list could
+  // never be the rule. On 20 Dec the rule stopped being a list at all - every turn enters the loop -
+  // so the assertion flipped. The sentences are unchanged, and they are the reason the flip is safe.
   for (const said of FOLLOW_UPS) {
-    assertEquals(needsWork(said), false, `a list now knows ${said}, so this test no longer proves the point`);
+    assertEquals(needsWork(said), true, `the loop closed on a follow-up: ${said}`);
   }
 });
 
@@ -36,18 +39,21 @@ Deno.test("a follow-up keeps the surface the previous turn opened", () => {
   }
 });
 
-Deno.test("the surface follows the conversation, not the first message of it", () => {
-  // Still the same thread one message later.
+Deno.test("the surface no longer follows the conversation, because it is always there", () => {
+  // The three cases below are the ones this test used to separate: same thread, two messages later,
+  // and a conversation that never used a tool. All three keep the surface now, because the surface is
+  // the skill menu on every turn. What changed is not the conversation rule - it is that there is no
+  // conversation rule left to get wrong.
   assertEquals(keepsToolSurface("ومين اللي بعت التاني؟", [MAIL_REQUEST, "شكراً"]), true);
-  // Two messages after it, the mailbox is no longer what this conversation is about.
-  assertEquals(keepsToolSurface("ومين اللي بعت التاني؟", [MAIL_REQUEST, "شكراً", "تمام"]), false);
-  // And a conversation that never used a tool stays in chat.
-  assertEquals(keepsToolSurface("احكيلي نكتة", ["صباح الخير", "شكراً"]), false);
+  assertEquals(keepsToolSurface("ومين اللي بعت التاني؟", [MAIL_REQUEST, "شكراً", "تمام"]), true);
+  assertEquals(keepsToolSurface("احكيلي نكتة", ["صباح الخير", "شكراً"]), true);
 });
 
-Deno.test("a message that needs work on its own still enters the loop with no history", () => {
+Deno.test("a message that needs nothing enters the loop too, and answers without a tool", () => {
   assertEquals(keepsToolSurface(MAIL_REQUEST), true);
-  assertEquals(keepsToolSurface("احكيلي نكتة"), false);
+  // Was false. The loop opens so the model can decide; whether it calls a tool is the model's answer,
+  // not this function's.
+  assertEquals(keepsToolSurface("احكيلي نكتة"), true);
 });
 
 Deno.test("the cost is named: a greeting after a tool turn keeps the surface", () => {

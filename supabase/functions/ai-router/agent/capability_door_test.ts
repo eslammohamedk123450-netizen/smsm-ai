@@ -19,23 +19,37 @@ import {
   resolveRoute,
   routeDecisionRecord,
 } from "./capability_door.ts";
-import { FAMILY_OFFERS, familySkillIds, familySkillTools, floorFamilies, plannerSkillTools } from "./skill_tools.ts";
+import { FAMILY_OFFERS, familySkillIds, familySkillTools, floorFamilies, offeredSkillIds, plannerSkillTools } from "./skill_tools.ts";
 import { runAgentLoop, type AgentTool } from "./orchestrator.ts";
 
 const doorNames = doorFamilyNames();
 
-Deno.test("the door offers every family in the index, and nothing outside it", () => {
+Deno.test("the door names every skill this build can run, and nothing outside it", () => {
   const tool = capabilityDoorTool();
   assertEquals(tool.name, CAPABILITY_DOOR_TOOL);
-  const schema = tool.inputSchema as { properties: { family: { enum: string[] } }; required: string[] };
-  assertEquals(schema.required, ["family"]);
-  assertEquals(schema.properties.family.enum, doorNames);
-  assert(doorNames.length >= 18, `the index should cover every family, got ${doorNames.length}`);
+  // The menu is a skill list, not a family list: the model names the skill it wants instead of naming a
+  // family and hoping the right skill is inside it. 92 ids, the allow-list exactly.
+  const schema = tool.inputSchema as { properties: { skill: { enum: string[] } }; required: string[] };
+  assertEquals(schema.required, ["skill"]);
+  assertEquals(schema.properties.skill.enum, offeredSkillIds());
+  assert(offeredSkillIds().length >= 18, `the menu should cover every runnable skill, got ${offeredSkillIds().length}`);
   // The description has to carry the families in his words, or the model is choosing blind.
   for (const family of doorNames) assert(tool.description.includes(family), `the index is missing ${family}`);
   // A door changes nothing, so it is never behind an approval card of its own.
   assertEquals(tool.effect, "read");
   assertEquals(tool.requiresApproval, false);
+});
+
+Deno.test("a request no word list matched can still open the skill it needs", () => {
+  // «مين فاز في ماتش الأهلي امبارح» matched no family and the skill surface came out empty on dev,
+  // 20 Dec. The menu names every runnable skill on every turn, so the model can name one - and naming
+  // it opens its family without a single word of the request being read.
+  assertEquals(familyFromDoorInput({ skill: "gmail.search" }), "gmail");
+  assertEquals(familyFromDoorInput({ skill: "document.word" }), "documents");
+  assertEquals(familyFromDoorInput({ skill: " Gmail.Search " }), "gmail");
+  // A name that is not a skill this build runs opens nothing, and the refusal is the useful list.
+  assertEquals(familyFromDoorInput({ skill: "web.search" }), null);
+  assertEquals(familyFromDoorInput({ skill: "nope.nope" }), null);
 });
 
 Deno.test("a door answer is read in the shapes a model actually sends", () => {

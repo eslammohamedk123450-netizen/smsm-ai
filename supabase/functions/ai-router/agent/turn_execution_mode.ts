@@ -14,10 +14,8 @@
 // that names the app, and that is a property of the conversation.
 //
 // Nothing here is new logic. Every expression is the one that ran in index.ts, in the same order.
-import { needsToolWork } from "../../_shared/tool_need.ts";
 import { stripVoiceMarker } from "../../_shared/voice_marker.ts";
 import { wantsVoice } from "../../_shared/voice_request.ts";
-import { floorFamilies } from "./skill_tools.ts";
 import { resolveRequestExecutionMode, type ClassifiedIntent, type ExecutionMode, type RequestedExecutionMode } from "../execution_mode.ts";
 
 /** A short follow-up in a thread that was already about a service stays in that thread. */
@@ -59,11 +57,16 @@ export function chooseTurnExecutionMode(input: TurnExecutionModeInput): Executio
     hasConnectorRequest: input.hasConnectorRequest,
     hasAttachments: input.hasAttachments,
     internalBrainCall: input.internalBrainCall,
-    needsSkillWork: needsToolWork(message)
-      || floorFamilies(message).length > 0
-      || (isShortContinuation(message)
-        && input.previousUserMessages.slice(-2).some((previous) =>
-          needsToolWork(stripVoiceMarker(previous)) || floorFamilies(stripVoiceMarker(previous)).length > 0)),
+    // The tool loop is not gated on the sentence any more.
+    //
+    // It used to be: two word lists (tool_need.ts and the family intents) plus a follow-up test decided
+    // whether the loop opened at all, and a turn whose words missed both was answered in prose with no
+    // tool on the table. Measured on dev, 20 Dec: «مين فاز في ماتش الأهلي امبارح» and «الدولار بكام
+    // النهاردة» opened no family and the skill surface came out empty, so the model could not have
+    // called anything. The owner's instruction is that the obstacles go in one round: the loop opens,
+    // and the model decides whether it needs a tool. A turn that needs nothing pays for one surface and
+    // answers - which is what it did before, with the surface built from a word list instead.
+    needsSkillWork: true,
     voiceRequest: wantsVoice(input.latestUserMessage),
   });
 }

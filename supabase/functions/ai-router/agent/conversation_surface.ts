@@ -20,12 +20,13 @@
 // tool-using turn and turns out not to need tools, which the loop already answers; what it buys is
 // that a follow-up can never be answered by a machine with no tools in it.
 
-import { needsToolWork } from "../../_shared/tool_need.ts";
-import { floorFamilies } from "./skill_tools.ts";
 
 /** Whether a message asks for work a skill, a file or a connector has to do, by either list. */
-export function needsWork(text: string): boolean {
-  return needsToolWork(text) || floorFamilies(text).length > 0;
+export function needsWork(_text: string): boolean {
+  // Always true, and the parameter is kept so the callers do not change shape: the loop opens on the
+  // model's choice now, not on a word in the sentence. See turn_execution_mode.ts for the measurement
+  // that decided it.
+  return true;
 }
 
 /**
@@ -34,7 +35,9 @@ export function needsWork(text: string): boolean {
  * `previous` is the person's own earlier messages in this conversation, oldest first. Only the last
  * two are read: a conversation that used tools a while ago is not a conversation about them now.
  */
-export function keepsToolSurface(latest: string, previous: readonly string[] = []): boolean {
-  if (needsWork(latest)) return true;
-  return previous.slice(-2).some((earlier) => needsWork(earlier));
+export function keepsToolSurface(_latest: string, _previous: readonly string[] = []): boolean {
+  // True for every turn, because the loop opens for every turn: the surface is the skill menu and the
+  // model decides whether it needs anything from it. This function and needsWork above are kept so
+  // their callers do not change shape, not because a conversation decides anything any more.
+  return true;
 }

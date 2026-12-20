@@ -484,6 +484,21 @@ export function familySkillIds(family: string): string[] {
   return offer ? [...offer.skills] : [];
 }
 
+/**
+ * The family a skill id belongs to, or null.
+ *
+ * The menu names skills, not families: 92 ids in one enum is what the model sees, and the surface it
+ * opens is the family that id lives in. Derived from familySkillIds so there is one table, not two.
+ */
+export function familyOfSkill(id: string): string | null {
+  const key = String(id ?? "").trim().toLowerCase();
+  if (!key) return null;
+  for (const family of doorFamilyNames()) {
+    if (familySkillIds(family).some((entry) => entry.toLowerCase() === key)) return family;
+  }
+  return null;
+}
+
 /** The planner tools behind one door: only the ones this build may actually run. */
 export function familySkillTools(family: string): AgentTool[] {
   const tools: AgentTool[] = [];

@@ -25,7 +25,7 @@
 
 import { foldArabicCliticSpelling } from "../../_shared/arabic_normalize.ts";
 import type { AgentTool } from "./orchestrator.ts";
-import { FAMILY_SUMMARY, doorFamilyNames, familySkillTools, floorFamilies } from "./skill_tools.ts";
+import { FAMILY_SUMMARY, doorFamilyNames, familyOfSkill, familySkillTools, floorFamilies, offeredSkillIds } from "./skill_tools.ts";
 
 /** The families a door can open. Re-exported here because the door is the only caller that matters. */
 export { doorFamilyNames };
@@ -131,23 +131,23 @@ export function capabilityDoorTool(): AgentTool {
   return {
     name: CAPABILITY_DOOR_TOOL,
     description: [
-      "افتح عيلة المهارات اللي الطلب محتاجها. ناديها لما الطلب يحتاج شغل ومفيش أداة من اللي عندك بتعمله.",
+      "افتح المهارة اللي الطلب محتاجها. الليستة دي كل المهارات اللي النسخة دي تقدر تنفّذها، وكلها معروضة عليك دايمًا.",
       doorIndex(),
-      "اختار بالمعنى مش بالكلمة: نفس الطلب بأي صياغة أو بأي لغة بيفتح نفس العيلة.",
-      "بعد ما تناديها، مهارات العيلة بتبقى في أدواتك في الخطوة اللي بعدها، وساعتها تنفّذ المهارة نفسها. متقولش إنك عملت حاجة قبل ما المهارة تتنفّذ.",
-      "متفتحش عيلة مالهاش لازمة للطلب، والطلب البسيط اللي بتقدر ترد عليه من غير شغل متفتحش له حاجة.",
+      "اختار بالمعنى مش بالكلمة: نفس الطلب بأي صياغة أو بأي لغة بيوصلك لنفس المهارة.",
+      "بعد ما تناديها، مهارات عيلتها بتبقى في أدواتك في الخطوة اللي بعدها، وساعتها تنفّذ المهارة نفسها. متقولش إنك عملت حاجة قبل ما المهارة تتنفّذ.",
+      "لو الطلب مش محتاج شغل، رد من غير ما تناديها.",
     ].join("\n"),
     effect: "read",
     inputSchema: {
       type: "object",
       properties: {
-        family: {
+        skill: {
           type: "string",
-          enum: doorFamilyNames(),
-          description: "مفتاح العيلة زي ما هو مكتوب في القايمة",
+          enum: offeredSkillIds(),
+          description: "معرّف المهارة زي ما هو مكتوب في الليستة",
         },
       },
-      required: ["family"],
+      required: ["skill"],
       additionalProperties: false,
     },
     requiresApproval: false,
@@ -163,6 +163,13 @@ export function capabilityDoorTool(): AgentTool {
  */
 export function familyFromDoorInput(input: unknown): string | null {
   const record = input && typeof input === "object" && !Array.isArray(input) ? input as Record<string, unknown> : {};
+  // The menu names a skill; the surface it opens is that skill's family. «family» is still read so a
+  // stored call or a model that answers with the old key keeps working.
+  const named = record.skill;
+  if (typeof named === "string") {
+    const family = familyOfSkill(named);
+    if (family) return family;
+  }
   const raw = record.family ?? record.capability ?? record.name ?? record.value;
   if (typeof raw !== "string") return null;
   const cleaned = raw.trim().replace(/^["'«»]+|["'«»]+$/g, "");
