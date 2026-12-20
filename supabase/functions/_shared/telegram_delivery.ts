@@ -28,6 +28,14 @@ export interface DeliverReportResult {
   delivered: boolean;
   reason?: "not_configured" | "not_linked" | "no_chat" | "rejected" | "failed";
   detail?: string;
+  /**
+   * Telegram's own id for the message it accepted, when it sent one.
+   *
+   * Measured 20 Dec: the 8pm report recorded "delivered" from this function's verdict and nothing
+   * else, so there was no way to point at the message afterwards - a claim of delivery that cannot be
+   * checked is not evidence. The id comes from the send response and nowhere else.
+   */
+  messageId?: number;
 }
 
 export interface DeliverReportDeps {
@@ -121,7 +129,17 @@ async function sendToLinkedChat(
     if (!response.ok) {
       return { delivered: false, reason: "rejected", detail: `telegram_${response.status}` };
     }
-    return { delivered: true };
+    // The id is read from the response body, and a body that cannot be read is not a failure: the
+    // message was accepted, and saying otherwise would report a delivery that happened as lost.
+    let messageId: number | undefined;
+    try {
+      const body = await response.json() as { result?: { message_id?: unknown } };
+      const id = body?.result?.message_id;
+      if (typeof id === "number") messageId = id;
+    } catch {
+      messageId = undefined;
+    }
+    return { delivered: true, messageId };
   } catch (error) {
     return { delivered: false, reason: "failed", detail: (error as Error).message.slice(0, 200) };
   }

@@ -23,7 +23,7 @@ export const REPORT_HOUR = 20;
 /** The window the send may land in, so a scheduler tick that is a few minutes late still sends. */
 export const REPORT_WINDOW_MINUTES = 30;
 
-export type DeliveryOutcome = { delivered: boolean; reason?: string };
+export type DeliveryOutcome = { delivered: boolean; reason?: string; messageId?: number };
 
 export type CompanyReportClient = {
   from: (table: string) => any;
@@ -91,6 +91,9 @@ export async function recordReportOutcome(
       app_reason: input.app.reason ?? null,
       telegram_delivered: input.telegram.delivered,
       telegram_reason: input.telegram.reason ?? null,
+      // The message the destination accepted, by its own id. Null when nothing was sent, and null
+      // when it sent but returned no id: the two are told apart by telegram_delivered beside it.
+      telegram_message_id: input.telegram.delivered ? (input.telegram.messageId ?? null) : null,
       sent_at: input.app.delivered || input.telegram.delivered ? new Date().toISOString() : null,
     }).eq("id", id);
   } catch {
