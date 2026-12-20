@@ -26,9 +26,6 @@ export type RefusalFacts = {
   readonly toolErrors: number;
 };
 
-/** What the person reads instead, when the reply claimed a refusal that the turn's facts do not carry. */
-export const REFUSAL_NOT_HAPPENED_AR = "مفيش حاجة اترفضت في اللفة دي.";
-
 /** Whether this turn carries a refusal the reply is allowed to talk about. */
 export function refusalHappened(facts: RefusalFacts): boolean {
   return facts.refused.length > 0 || facts.toolErrors > 0;
@@ -54,11 +51,16 @@ export function claimsARefusal(clause: string): boolean {
 const CLAUSE_SPLIT = /([.!؟?\n،؛]|\s+[–—]\s+)/u;
 
 /**
- * Replace a refusal claim the turn's facts do not support.
+ * Take the unsupported claim out, and keep the honest half.
  *
- * The first claiming clause becomes the true one; any later claiming clause is dropped, because a
- * reply that repeats one false claim three ways is still one false claim. Every other clause is kept
- * as it was, separators included: this guard changes a clause, never the answer around it.
+ * Measured 19 Dec, the sentence that carried the false claim also carried the true one: «مقدرتش أجيب
+ * السعر دلوقتي – البحث اترفض في اللفة دي، ومش هقولك رقم من عندي.» Replacing the clause would have
+ * written a sentence about the turn's machinery into the person's reply, and the person does not know
+ * what a turn or a refusal is: the false clause is removed and the words around it stay exactly as the
+ * model wrote them.
+ *
+ * Returns an empty string when nothing honest is left. The caller decides what a person reads instead,
+ * because that is the exit's own sentence and not this guard's invention.
  */
 export function stripUnsupportedRefusalClaim(reply: string, facts: RefusalFacts | null | undefined): string {
   if (!reply) return reply;
@@ -66,29 +68,33 @@ export function stripUnsupportedRefusalClaim(reply: string, facts: RefusalFacts 
   if (!facts) return reply;
   if (refusalHappened(facts)) return reply;
   const parts = reply.split(CLAUSE_SPLIT);
-  let replaced = false;
-  let changed = false;
-  for (let index = 0; index < parts.length; index += 1) {
-    // Even indices are clause text, odd ones are the separator that followed them.
-    if (index % 2 === 1) continue;
-    if (!claimsARefusal(parts[index])) continue;
-    changed = true;
-    if (replaced) {
-      parts[index] = "";
-      continue;
-    }
-    parts[index] = REFUSAL_NOT_HAPPENED_AR;
-    replaced = true;
-    // The replacement is a whole sentence, so the comma that used to join the clause to the next one
-    // is a full stop followed by a comma. The rest of the reply still follows, one space later.
-    const next = parts[index + 1];
-    if (next === "،" || next === "؛") parts[index + 1] = " ";
+  // Even indices are clause text, odd ones are the separator that followed them.
+  const clauses: Array<{ text: string; after: string }> = [];
+  for (let index = 0; index < parts.length; index += 2) {
+    clauses.push({ text: parts[index] ?? "", after: parts[index + 1] ?? "" });
   }
+  let changed = false;
+  const kept = clauses.filter((clause) => {
+    const claims = claimsARefusal(clause.text);
+    if (claims) changed = true;
+    return !claims;
+  });
   if (!changed) return reply;
-  // A dropped clause takes its separator with it, so the reply does not keep a dangling comma.
-  return parts
-    .filter((part, index) => !(index % 2 === 1 && (parts[index - 1] ?? "").length === 0))
-    .join("")
-    .replace(/\s{2,}/g, " ")
-    .trim();
+  // One separator between the words that are left: a comma where the claim used to sit, a full stop
+  // where the reply already ended a sentence, and nothing after the last word.
+  let out = "";
+  kept.forEach((clause, index) => {
+    const text = clause.text.trim();
+    if (!text) return;
+    const last = index === kept.length - 1;
+    const separator = last
+      ? ""
+      : /^[.!؟?]$/u.test(clause.after.trim())
+      ? `${clause.after.trim()} `
+      : clause.after.includes("\n")
+      ? "\n"
+      : "، ";
+    out += text + separator;
+  });
+  return out.trim();
 }

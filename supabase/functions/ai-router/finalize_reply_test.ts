@@ -211,9 +211,11 @@ Deno.test("a refusal the turn did not carry is replaced, and the rest of the rep
     hisMessage: "بكام آيفون 17 برو ٢٥٦ جيجا في مصر دلوقتي؟",
     refusal: { refused: [], toolErrors: 0 },
   });
-  assertEquals(said.includes("البحث اترفض"), false, `a false refusal survived: ${said}`);
-  assert(said.includes("مفيش حاجة اترفضت في اللفة دي"), `the true sentence replaces it: ${said}`);
-  assert(said.includes("مش هقولك رقم من عندي"), `the rest of the reply stays: ${said}`);
+  assertEquals(said.includes("اترفض"), false, `a false refusal survived: ${said}`);
+  assertEquals(said.includes("اللفة"), false, `the reply talks about the turn: ${said}`);
+  assert(said.includes("مش هقولك رقم من عندي"), `the honest half stays: ${said}`);
+  assert(said.includes("مقدرتش أجيب السعر دلوقتي"), `the honest half stays: ${said}`);
+  assertEquals(said, "مقدرتش أجيب السعر دلوقتي، ومش هقولك رقم من عندي.");
 });
 
 Deno.test("a refusal the turn really carried keeps its sentence", () => {
@@ -227,6 +229,16 @@ Deno.test("a refusal the turn really carried keeps its sentence", () => {
     refusal: { refused: [], toolErrors: 1 },
   });
   assertEquals(withToolError, "البحث اترفض في اللفة دي.");
+});
+
+Deno.test("a reply that was nothing but the false claim reads the exit's own failure sentence", () => {
+  const said = finalizeReply("البحث اترفض في اللفة دي.", {
+    hisMessage: "بكام آيفون؟",
+    refusal: { refused: [], toolErrors: 0 },
+  });
+  assertEquals(said, "مقدرتش أعمل الطلب ده دلوقتي، جرّب تاني بعد شوية.");
+  assertEquals(said.includes("اللفة"), false, `the reply talks about the turn: ${said}`);
+  assertEquals(said.includes("اترفض"), false, `a false refusal survived: ${said}`);
 });
 
 Deno.test("unknown facts are not a denial: with no facts the reply is left alone", () => {

@@ -27,7 +27,8 @@ import { keepGreetingWarm, readGreeting } from "../_shared/greeting_guard.ts";
 import { stripUnsolicitedIdentity } from "../_shared/identity_guard.ts";
 import { stripUnsupportedAttribution } from "../_shared/attribution_guard.ts";
 import { stripForeignLinks } from "../_shared/outbound_links.ts";
-import { stripUnsupportedRefusalClaim, type RefusalFacts } from "../_shared/refusal_claim_guard.ts";
+import { refusalHappened, stripUnsupportedRefusalClaim, type RefusalFacts } from "../_shared/refusal_claim_guard.ts";
+import { sentenceForCode } from "../_shared/turn_failure.ts";
 
 /**
  * Which door the reply is leaving through.
@@ -118,7 +119,15 @@ export function finalizeReply(text: string, ctx: ReplyContext = {}): string {
   };
   let out = text;
   out = step("serving", out, (t) => serveAnswer(t, { readWorked: ctx.readWorked ?? false }));
-  out = step("refusal", out, (t) => stripUnsupportedRefusalClaim(t, ctx.refusal ?? null));
+  out = step("refusal", out, (t) => {
+    const stripped = stripUnsupportedRefusalClaim(t, ctx.refusal ?? null);
+    // The claim was the whole reply, so nothing honest is left in it. The person reads the exit's own
+    // failure sentence - never an empty answer, and never a sentence about the turn's machinery.
+    if (stripped.trim().length === 0 && t.trim().length > 0 && ctx.refusal && !refusalHappened(ctx.refusal)) {
+      return sentenceForCode("no_eligible_model");
+    }
+    return stripped;
+  });
   out = step("greeting", out, (t) => keepGreetingWarm(t, hisMessage, undefined, ctx.seed ?? seedOf(text)));
   out = step("attribution", out, (t) => stripUnsupportedAttribution(t, hisWords));
   out = step("identity", out, (t) => stripUnsolicitedIdentity(t, hisMessage));
