@@ -168,7 +168,9 @@ Deno.test("a task that needs three dependent steps makes three calls and one rep
       // the url in them).
       assertEquals(
         outcome.answer.text,
-        `${FINAL_TEXT}\n\nالبحث ده اللي وصلني دلوقتي.\n\nالمصادر:\n- نتيجة — https://example.com/r`,
+        // example.com is the fixture's foreign host, and a foreign source is marked in the line
+        // (owner's ruling, 20 Dec), so the marker is part of the expected reply.
+        `${FINAL_TEXT}\n\nالبحث ده اللي وصلني دلوقتي.\n\nالمصادر:\n- نتيجة — https://example.com/r · مصدر مش مصري`,
       );
       assert(!outcome.answer.text.includes("```"), "a control block reached the reply");
     }

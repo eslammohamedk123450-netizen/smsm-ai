@@ -771,7 +771,9 @@ Deno.test("the sources line is written from rows, and renders nothing when there
   ]);
   assertEquals(
     line,
-    "المصادر:\n- اليوم السابع — https://www.youm7.com/x (2026-12-16)\n- https://example.com/y",
+    // Owner's ruling, 20 Dec: a source that is not Egyptian says so beside its link. example.com is
+    // the fixture's foreign host, so the marker is part of the expected line now.
+    "المصادر:\n- اليوم السابع — https://www.youm7.com/x (2026-12-16)\n- https://example.com/y · مصدر مش مصري",
   );
 });
 Deno.test("a reply that is only a block is not delivered and opens nothing", async () => {
