@@ -335,3 +335,25 @@ Deno.test("no guard may leave the person with nothing", () => {
     "مقدرتش أعمل الطلب ده دلوقتي، جرّب تاني بعد شوية.",
   );
 });
+
+Deno.test("a stream that painted nothing serves the failure sentence once, not per sentence", () => {
+  // The parity suite caught the first version of the backstop: it fired on a sentence the guards had
+  // removed mid-answer, so a streamed reply carried the failure sentence where the JSON door carried
+  // the answer. The backstop belongs to the whole answer.
+  const his = "المشروع وصل فين؟";
+  const model = "زي ما قلت إن المشروع خلص. المشروع واقف عند خطوة الاختبار.";
+  const gate = createSentenceGate({ hisMessage: his });
+  let out = "";
+  for (let i = 0; i < model.length; i += 5) out += gate.push(model.slice(i, i + 5)).emitText;
+  out += gate.finish().emitText;
+  assertEquals(out, finalizeReply(model, { hisMessage: his }), "the stream and the JSON answer differ");
+  assertEquals(out.includes("مقدرتش أعمل الطلب"), false, `the failure sentence leaked into a working answer: ${out}`);
+
+  // And a stream where every sentence is removed says the one sentence, once.
+  const allRemoved = createSentenceGate({ hisMessage: "قلت إيه عن البحث؟", hisWords: "قلت إيه عن البحث؟" });
+  let none = "";
+  const text = "إنت قلت لي «البحث اترفض في اللفة دي»، وده مش صح.";
+  for (let i = 0; i < text.length; i += 4) none += allRemoved.push(text.slice(i, i + 4)).emitText;
+  none += allRemoved.finish().emitText;
+  assertEquals(none, "مقدرتش أعمل الطلب ده دلوقتي، جرّب تاني بعد شوية.");
+});

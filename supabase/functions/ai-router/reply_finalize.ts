@@ -75,6 +75,14 @@ export interface ReplyContext {
    * call behind them - the sentence was the model's own.
    */
   refusal?: RefusalFacts | null;
+  /**
+   * One sentence of a streamed answer, not the answer.
+   *
+   * The sentence gate finalises sentence by sentence, and a sentence the guards remove is a sentence
+   * that is not painted - that is the design. The empty-reply backstop belongs to the whole answer, so
+   * it is skipped here and the gate applies it once, at the end, if nothing was ever painted.
+   */
+  partial?: boolean;
 }
 
 /**
@@ -134,7 +142,7 @@ export function finalizeReply(text: string, ctx: ReplyContext = {}): string {
   // alike: the reply «إنت قلت لي «البحث اترفض في اللفة دي»، وده مش صح» - a person quoting the model's own
   // words back to correct them - is one sentence, the attribution guard removed it, and the person who
   // caught the mistake got no reply at all. The exit's own failure sentence is what he reads instead.
-  if (out.trim().length === 0 && text.trim().length > 0) return sentenceForCode("no_eligible_model");
+  if (!ctx.partial && out.trim().length === 0 && text.trim().length > 0) return sentenceForCode("no_eligible_model");
   return out;
 }
 
@@ -170,14 +178,19 @@ export function createSentenceGate(ctx: ReplyContext = {}, options: { maxHold?: 
   const applied: Set<ReplyGuard> = ctx.appliedGuards ?? new Set<ReplyGuard>();
   const shared: ReplyContext = { ...ctx, appliedGuards: applied };
   let inSourcesBlock = false;
-  const finalise = (text: string) => (text ? finalizeReply(text, { ...shared, inSourcesBlock }) : "");
+  const finalise = (text: string) => (text ? finalizeReply(text, { ...shared, inSourcesBlock, partial: true }) : "");
+  // How much of the answer has been painted, and whether any text arrived at all: the gate is the only
+  // place that knows both, and a stream that painted nothing is the same defect as an empty JSON reply.
+  let painted = 0;
+  let received = false;
   // A greeting turn is held whole. The greeting guard answers a greeting by replacing the answer with
   // one warm line - a decision about the answer, not about a sentence - so a gate that released the
   // first sentence and then replaced the second would send two greetings, and a different answer from
   // the JSON door. Greeting turns are one or two lines, so holding them costs nothing anyone can feel.
   const holdWhole = readGreeting(ctx.hisMessage ?? "").isGreeting;
-  const push = (text: string): { emitText: string } => {
+  const pushInner = (text: string): { emitText: string } => {
       if (!text) return { emitText: "" };
+      received = true;
       if (pendingGap) {
         // Peel the whitespace off the front and paint it now, so the two sentences stay separated.
         const gap = /^\s+/.exec(text)?.[0] ?? "";
@@ -185,7 +198,7 @@ export function createSentenceGate(ctx: ReplyContext = {}, options: { maxHold?: 
           text = text.slice(gap.length);
           pendingGap = "";
           if (!text) return { emitText: gap };
-          const rest = push(text);
+          const rest = pushInner(text);
           return { emitText: gap + rest.emitText };
         }
         pendingGap = "";
@@ -214,7 +227,9 @@ export function createSentenceGate(ctx: ReplyContext = {}, options: { maxHold?: 
         const comma = /[،,]\s*$/u.exec(complete)?.[0]?.trim() ?? "";
         const lostText = finalised.length < complete.length;
         const hadInnerComma = /[،,]\s+\S/u.test(complete);
-        const needsComma = (comma || hadInnerComma) && lostText && !/[،,]\s*$/u.test(finalised) && !/[.!؟?…]\s*$/u.test(finalised);
+        // A comma only rejoins something to something. When the guards removed the whole sentence there
+        // is nothing for the comma to join, and painting it alone puts a mark in front of the person.
+        const needsComma = finalised.length > 0 && (comma || hadInnerComma) && lostText && !/[،,]\s*$/u.test(finalised) && !/[.!؟?…]\s*$/u.test(finalised);
         const kept = needsComma ? `${finalised}${comma || "،"}` : finalised;
         // A sentence the guards removed leaves nothing to paint, and the space that followed it goes
         // with it: a leading space on the next sentence is the seam of a sentence nobody will read.
@@ -229,13 +244,22 @@ export function createSentenceGate(ctx: ReplyContext = {}, options: { maxHold?: 
       }
       return { emitText: "" };
   };
+  const push = (text: string): { emitText: string } => {
+    const result = pushInner(text);
+    painted += result.emitText.length;
+    return result;
+  };
   return {
     push,
     finish() {
       pendingGap = "";
       const held = buffer;
       buffer = "";
-      return { emitText: finalise(held) };
+      const result = finalise(held);
+      painted += result.length;
+      // Nothing was ever painted, so the person would read silence. Same sentence the JSON exit serves.
+      if (received && painted === 0) return { emitText: sentenceForCode("no_eligible_model") };
+      return { emitText: result };
     },
   };
 }
