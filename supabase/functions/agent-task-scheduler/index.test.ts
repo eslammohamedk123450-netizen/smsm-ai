@@ -49,7 +49,11 @@ Deno.test("a document summary job belongs to the worker, not to the fallback tic
   assertEquals(jobRoute("chat_work"), "chat_work");
   assertEquals(jobRoute("brain_task"), "brain_task");
   assertEquals(jobRoute("user_task"), "user_task");
-  assertEquals(jobRoute("mail_check"), "mail_check");
+  // The route is gone because the job is gone: the owner's instruction on 14 Dec was «امنعيهم
+  // يفتحوا الجيميل غير بالطلب», and the mail check job read a table that does not exist, so it
+  // never ran. A route that returns a no-op is a route someone turns back on; an unsupported
+  // job type is refused by the tick before any handler is looked for.
+  assertEquals(jobRoute("mail_check"), "unsupported");
   assertEquals(jobRoute("something_else"), "unsupported");
 });
 
