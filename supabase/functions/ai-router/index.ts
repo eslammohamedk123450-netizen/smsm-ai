@@ -5971,6 +5971,14 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
     // draft, and this is the same rule the figure guard and the evidence check already follow - new
     // content passes the judges the draft passed.
     const repairCoversObjection = async (objection: string, answer: string): Promise<boolean> => {
+      // This call runs after the repair's own runInTurn has closed, so the turn clock was empty here and
+      // the call took the pool's full timeout: the same defect the clock was added for, arriving through
+      // a new door. It runs inside the turn's clock like every other call that spends the person's
+      // time, and a check with no room left answers "not covered", which withholds - the safe
+      // direction when the check cannot be made.
+      const remainingMs = TURN_WALL_CLOCK_MS - (Date.now() - agentStartedAt);
+      if (!reviewRepairIsWorthATry({ remainingMs, correctionsUsed: 0 })) return false;
+      return await runInTurn({ wallClockMs: remainingMs, nowMs: Date.now() }, async () => {
       const checkMessages: ChatMessage[] = [
         { role: "system", content: "You check one thing only. You are given an objection a reviewer made about a draft answer, and a revised answer. Return only JSON: {\"verdict\":\"approved\",\"feedback\":\"short reason\"} when the revised answer no longer does what the objection named, and {\"verdict\":\"retry\",\"feedback\":\"short reason\"} when it still does. Judge the objection and nothing else about the answer." },
         { role: "user", content: `Objection:\n${objection}\n\nRevised answer:\n${answer}` },
@@ -5989,6 +5997,7 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
         }
       }
       return false;
+      });
     };
     // The repair and the check that it did what it was asked, in one place, so neither branch can
     // serve a repaired sentence without it.
