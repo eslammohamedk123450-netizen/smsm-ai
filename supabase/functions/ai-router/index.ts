@@ -381,6 +381,15 @@ export function withoutForeignLinks(body: unknown, hisMessage = "", hisWords = "
   // A turn with a completed connector read behind it keeps its answer: only the sentence that narrates
   // the tool is removed. Everything else still goes through the one plain reply.
   const readCompleted = String((record as Record<string, unknown>).connector_status ?? "") === "executed";
+  // What the turn refused, as the turn itself recorded it. Absent means the caller cannot say, and the
+  // refusal guard then leaves the reply alone - unknown is not a denial.
+  const refusalFacts = (() => {
+    const raw = (record as Record<string, unknown>).refusal_facts as { refused?: unknown; toolErrors?: unknown } | null | undefined;
+    if (!raw || typeof raw !== "object") return null;
+    const refused = Array.isArray(raw.refused) ? raw.refused.map((name) => String(name)) : [];
+    const toolErrors = Number(raw.toolErrors);
+    return { refused, toolErrors: Number.isFinite(toolErrors) && toolErrors > 0 ? toolErrors : 0 };
+  })();
   // The exit guards belong to the engine, not to one door, so they are one function (reply_finalize.ts)
   // that every door reaches through this exit: the serving step, the greeting answer, the two guards on
   // what she says about herself and about him, the links that are not ours, and the load excuse on a
@@ -391,6 +400,7 @@ export function withoutForeignLinks(body: unknown, hisMessage = "", hisWords = "
     hisWords,
     readWorked: readCompleted,
     storageHosts: storageHost,
+    refusal: refusalFacts,
   });
   // The link guard takes a link out of «(https://...)» and leaves the brackets behind: measured 19 Dec,
   // the reply the person read began «(). ومعرفتش أأكد رقم النهاردة.» - a place where a number used to
@@ -7315,6 +7325,12 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
           },
         }
         : {}),
+      // What this turn refused, for the exit guard that checks a reply's own claim about a refusal.
+      // The door's refused list and the tool steps that came back as errors are the whole truth of it.
+      refusal_facts: {
+        refused: [...(routeDecision?.refused ?? [])],
+        toolErrors: loopResult.steps.filter((step) => step.kind === "tool" && step.status === "failed").length,
+      },
       connector_status: connectorRequest
         ? operationalReply
           ? "unavailable_or_unverified"
@@ -7332,7 +7348,7 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
       user_metadata: userMetadata,
     };
     await finishAiRequest(agentWorkspaceStatus === "cancelled" ? "cancelled" : "completed", messageId, messageId ? null : content, info, agentWorkspaceStatus === "cancelled" ? "client_cancelled" : null);
-    if (streamRequested) return sseTextResponse(content, info, req, taskUpdates, { hisMessage: latestUserMessage, hisWords: hisWordsForGuards });
+    if (streamRequested) return sseTextResponse(content, info, req, taskUpdates, { hisMessage: latestUserMessage, hisWords: hisWordsForGuards, refusal: (info as { refusal_facts?: { refused: string[]; toolErrors: number } }).refusal_facts ?? null });
     return jsonResponse({ ...info, response: { choices: [{ message: { role: "assistant", content } }] } }, 200, req, latestUserMessage, hisWordsForGuards);
   }
 

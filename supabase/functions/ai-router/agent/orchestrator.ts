@@ -509,6 +509,15 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
         lastUncorrectedRespond = decision.answer;
         messages.push({ role: "system", content: toolCorrectionNote(toolsNow(), options.focusTools?.()) });
         console.log(JSON.stringify({ fn: "agent-loop", planner_corrected: "answered_without_tool" }));
+        // The step is closed here, with what it actually did: it answered in prose when the request
+        // needed a tool, and the loop refused that answer. Leaving the row `running` made the turn's
+        // own close rewrite it as `failed workspace_closed` - a row naming the turn's end as the
+        // reason a step failed, when the reason was the answer it gave. Measured 19 Dec on two turns
+        // (agent_workspace_steps 12:33:55Z and 14:22:17Z): step 0 `failed`, reason workspace_closed,
+        // and its recorded decision was the prose answer that had already been rejected.
+        const rejected: AgentLoopStep = { index, kind: "error", status: "failed", error: "rejected_prose_answer" };
+        steps.push(rejected);
+        await options.onStep?.(rejected);
         if (await options.isCancelled?.()) return { status: "cancelled", steps };
         continue;
       }

@@ -13,11 +13,13 @@
  *
  * The order is the order the channel already used, and it matters:
  *   1. a sentence that narrates our machinery comes out (serveAnswer)
- *   2. a greeting is answered with a greeting, not a brief (keepGreetingWarm)
- *   3. a claim about what he said, when his own words do not carry it (stripUnsupportedAttribution)
- *   4. an introduction he did not ask for (stripUnsolicitedIdentity)
- *   5. a link that is not ours (stripForeignLinks)
- *   6. a load excuse on a turn that worked (guardLoadExcuse)
+ *   2. a refusal the turn's own facts do not carry is replaced by what is true
+ *      (stripUnsupportedRefusalClaim)
+ *   3. a greeting is answered with a greeting, not a brief (keepGreetingWarm)
+ *   4. a claim about what he said, when his own words do not carry it (stripUnsupportedAttribution)
+ *   5. an introduction he did not ask for (stripUnsolicitedIdentity)
+ *   6. a link that is not ours (stripForeignLinks)
+ *   7. a load excuse on a turn that worked (guardLoadExcuse)
  */
 import { guardLoadExcuse } from "../_shared/plumbing.ts";
 import { serveAnswer } from "../_shared/served_answer.ts";
@@ -25,6 +27,7 @@ import { keepGreetingWarm, readGreeting } from "../_shared/greeting_guard.ts";
 import { stripUnsolicitedIdentity } from "../_shared/identity_guard.ts";
 import { stripUnsupportedAttribution } from "../_shared/attribution_guard.ts";
 import { stripForeignLinks } from "../_shared/outbound_links.ts";
+import { stripUnsupportedRefusalClaim, type RefusalFacts } from "../_shared/refusal_claim_guard.ts";
 
 /**
  * Which door the reply is leaving through.
@@ -63,6 +66,14 @@ export interface ReplyContext {
   appliedGuards?: Set<ReplyGuard>;
   /** Set once the stream has entered a sources block: those links are ours, and are not foreign. */
   inSourcesBlock?: boolean;
+  /**
+   * What this turn actually refused, and how many tool calls came back as errors.
+   *
+   * Absent or null means the caller cannot say, and the guard then leaves the reply alone: an unknown
+   * fact is not a denial. Measured 19 Dec, two turns said «البحث اترفض» with `refused: []` and no tool
+   * call behind them - the sentence was the model's own.
+   */
+  refusal?: RefusalFacts | null;
 }
 
 /**
@@ -83,7 +94,7 @@ function seedOf(text: string): number {
 }
 
 /** The guards, by the name the set above remembers them by. */
-export type ReplyGuard = "serving" | "greeting" | "attribution" | "identity" | "links" | "loadExcuse";
+export type ReplyGuard = "serving" | "refusal" | "greeting" | "attribution" | "identity" | "links" | "loadExcuse";
 
 /**
  * The reply a person reads.
@@ -107,6 +118,7 @@ export function finalizeReply(text: string, ctx: ReplyContext = {}): string {
   };
   let out = text;
   out = step("serving", out, (t) => serveAnswer(t, { readWorked: ctx.readWorked ?? false }));
+  out = step("refusal", out, (t) => stripUnsupportedRefusalClaim(t, ctx.refusal ?? null));
   out = step("greeting", out, (t) => keepGreetingWarm(t, hisMessage, undefined, ctx.seed ?? seedOf(text)));
   out = step("attribution", out, (t) => stripUnsupportedAttribution(t, hisWords));
   out = step("identity", out, (t) => stripUnsolicitedIdentity(t, hisMessage));

@@ -201,3 +201,43 @@ Deno.test("a guard that fired once does not fire again in the same turn", () => 
   const second = finalizeReply("ومحتاج إيه تاني؟", ctx);
   assertEquals(second, "ومحتاج إيه تاني؟", `the greeting guard fired a second time: ${second}`);
 });
+
+// The refusal claim. Measured 19 Dec, two turns: the planner answered «البحث اترفض في اللفة دي» with
+// `refused: []`, no door call and no tool result anywhere in the conversation. A claim about the
+// system that the turn's own facts do not carry is replaced by what is true; a refusal that did
+// happen keeps its sentence; and a caller that cannot say what happened changes nothing.
+Deno.test("a refusal the turn did not carry is replaced, and the rest of the reply stays", () => {
+  const said = finalizeReply("مقدرتش أجيب السعر دلوقتي – البحث اترفض في اللفة دي، ومش هقولك رقم من عندي.", {
+    hisMessage: "بكام آيفون 17 برو ٢٥٦ جيجا في مصر دلوقتي؟",
+    refusal: { refused: [], toolErrors: 0 },
+  });
+  assertEquals(said.includes("البحث اترفض"), false, `a false refusal survived: ${said}`);
+  assert(said.includes("مفيش حاجة اترفضت في اللفة دي"), `the true sentence replaces it: ${said}`);
+  assert(said.includes("مش هقولك رقم من عندي"), `the rest of the reply stays: ${said}`);
+});
+
+Deno.test("a refusal the turn really carried keeps its sentence", () => {
+  const withRefusedFamily = finalizeReply("البحث اترفض في اللفة دي.", {
+    hisMessage: "بكام آيفون؟",
+    refusal: { refused: ["search"], toolErrors: 0 },
+  });
+  assertEquals(withRefusedFamily, "البحث اترفض في اللفة دي.");
+  const withToolError = finalizeReply("البحث اترفض في اللفة دي.", {
+    hisMessage: "بكام آيفون؟",
+    refusal: { refused: [], toolErrors: 1 },
+  });
+  assertEquals(withToolError, "البحث اترفض في اللفة دي.");
+});
+
+Deno.test("unknown facts are not a denial: with no facts the reply is left alone", () => {
+  const text = "البحث اترفض في اللفة دي.";
+  assertEquals(finalizeReply(text, { hisMessage: "بكام آيفون؟" }), text);
+  assertEquals(finalizeReply(text, { hisMessage: "بكام آيفون؟", refusal: null }), text);
+});
+
+Deno.test("a sentence about a person refusing something is not a claim about the system", () => {
+  // «رفض» in a sentence about his manager is not the guard's business, and the guard reads the subject
+  // for exactly this reason.
+  const text = "المدير رفض الطلب بتاعه وخلاص.";
+  assertEquals(finalizeReply(text, { hisMessage: "إيه أخبار الطلب؟", refusal: { refused: [], toolErrors: 0 } }), text);
+});

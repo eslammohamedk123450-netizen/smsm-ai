@@ -1,5 +1,5 @@
 import { assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
-import { runAgentLoop, toolCorrectionNote, type AgentDecision, type AgentMessage, type AgentTool } from "./orchestrator.ts";
+import { runAgentLoop, toolCorrectionNote, type AgentDecision, type AgentLoopStep, type AgentMessage, type AgentTool } from "./orchestrator.ts";
 
 const tools: AgentTool[] = [
   { name: "vault.list", description: "list the vault", effect: "read", available: true },
@@ -94,4 +94,35 @@ Deno.test("no-tool correction: if the second pass cannot get a decision, the fir
   });
   assertEquals(result.status, "completed");
   if (result.status === "completed") assertEquals(result.answer, "لا توجد أداة.");
+});
+
+Deno.test("no-tool correction: the step that answered in prose is closed as rejected, not left running", async () => {
+  // Measured 19 Dec on two turns: the loop refused a prose answer and moved on without closing the
+  // step, so the row stayed `running` and the turn's own close rewrote it as `failed
+  // workspace_closed`. The row then named the turn's end as the reason the step failed, and its
+  // recorded decision was the answer that had already been refused.
+  const seen: AgentLoopStep[] = [];
+  const planner = scriptedPlanner([
+    { action: "respond", answer: "البحث اترفض في اللفة دي." },
+    { action: "tool", tool: "web.search", input: { query: "سعر آيفون" } },
+    { action: "respond", answer: "السعر اللي في النتيجة كذا." },
+  ]);
+  const result = await runAgentLoop({
+    messages: [{ role: "user", content: "بكام آيفون 17 برو النهاردة؟" }],
+    tools,
+    plan: planner.plan,
+    execute: async () => ({ data: { results: [] } }),
+    toolWorkRequired: () => true,
+    onStep: (step) => {
+      seen.push(step);
+    },
+  });
+  const rejected = result.steps.filter((step) => step.error === "rejected_prose_answer");
+  assertEquals(rejected.length, 1, "the refused answer closes its own step");
+  assertEquals(rejected[0].index, 0);
+  assertEquals(rejected[0].status, "failed");
+  // The same step reaches the caller that writes the durable row: a closure the row never hears
+  // about is the failure this test exists for.
+  assertEquals(seen.some((step) => step.error === "rejected_prose_answer" && step.index === 0), true);
+  assertEquals(result.status, "completed");
 });
