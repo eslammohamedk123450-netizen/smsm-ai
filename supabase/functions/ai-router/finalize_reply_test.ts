@@ -12,6 +12,7 @@
  */
 import { assert, assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
 import { createSentenceGate, finalizeReply, type ReplyGuard } from "./reply_finalize.ts";
+import { stripUnsupportedRefusalClaim } from "../_shared/refusal_claim_guard.ts";
 
 /** What he wrote, in the words he used. */
 const HIS_WORDS = "اصل المشروع واقف عند حتة معينة";
@@ -286,4 +287,34 @@ Deno.test("no sentence the guard lets through begins with «و» or «ف», and 
       assertEquals(clean.includes("اترفض"), false, `a sentence carries the claim: ${said}`);
     }
   }
+});
+
+// Rules 5 and 6 from the reviewer, both before the guard ever served.
+Deno.test("text inside quotes is somebody else's words and the guard leaves the sentence alone", () => {
+  // Driven on the guard itself: the exit's attribution guard also reads a sentence that opens with
+  // «إنت قلت لي», and a test through the whole chain would measure that guard instead of this one.
+  const quoted = "إنت قلت لي «البحث اترفض في اللفة دي»، وده مش صح.";
+  assertEquals(stripUnsupportedRefusalClaim(quoted, NO_REFUSAL), quoted);
+  const written = "كتبت «البحث اترفض في اللفة دي» في الملاحظات.";
+  assertEquals(stripUnsupportedRefusalClaim(written, NO_REFUSAL), written);
+});
+
+Deno.test("the noun and «ممنوع» are claims too, when the sentence places them in this turn", () => {
+  const noun = finalizeReply("الرفض جه من المزوّد في اللفة دي، فمش هقولك رقم.", {
+    hisMessage: "بكام آيفون النهاردة؟",
+    refusal: NO_REFUSAL,
+  });
+  assertEquals(noun, "مقدرتش أعمل الطلب ده دلوقتي، جرّب تاني بعد شوية.");
+  const forbidden = finalizeReply("البحث ممنوع في اللفة دي.", {
+    hisMessage: "بكام آيفون النهاردة؟",
+    refusal: NO_REFUSAL,
+  });
+  assertEquals(forbidden, "مقدرتش أعمل الطلب ده دلوقتي، جرّب تاني بعد شوية.");
+});
+
+Deno.test("a question about a refusal stays a question, and a provider key that is refused is not this turn", () => {
+  const question = "تحب أعيد البحث اللي اترفض؟";
+  assertEquals(finalizeReply(question, { hisMessage: "مفيش نتايج", refusal: NO_REFUSAL }), question);
+  const key = "المفتاح مرفوض عند المزوّد.";
+  assertEquals(finalizeReply(key, { hisMessage: "إيه المشكلة؟", refusal: NO_REFUSAL }), key);
 });

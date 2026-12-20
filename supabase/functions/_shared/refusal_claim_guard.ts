@@ -45,7 +45,7 @@ export function refusalHappened(facts: RefusalFacts): boolean {
  * on purpose - «المدير رفض الطلب» is a sentence about a person, and a guard that rewrote it would be
  * changing an answer that was true.
  */
-const REFUSAL_WORD = /(?:ا?ترفض|مرفوض|اتمنع|متحجب|اتحجب)/u;
+const REFUSAL_WORD = /(?:ا?ترفض|مرفوض|اتمنع|متحجب|اتحجب|ممنوع|الرفض)/u;
 /** What was refused, in the words a reply uses for a search or a tool. */
 const REFUSED_SUBJECT = /(?:بحث|أداة|اداة|الأدوات|الادوات|الطلب|الخدمة|الخدمه|المصدر|النتيجة|النتيجه|الويب|الإنترنت|الانترنت)/u;
 
@@ -59,9 +59,36 @@ const THIS_TURN = /(?:اللفة\s*دي|في\s*اللفة|دلوقتي|دلوق�
  */
 const NOT_THIS_TURN = /(?:امبارح|أمس|امس|قبل\s*كده|قبل\s*كدا|قبل\s*النهاردة|الأسبوع|الاسبوع|الشهر|السنة|سياسة|الشروط|شروط|الخطة|الخطه|الاشتراك|الاشتراك|باقتي|الباقة)/u;
 
+/**
+ * The noun: «الرفض جه من المزوّد».
+ *
+ * The adjective forms all name what was refused next to them; the noun carries its own subject, so it
+ * needs the verb that makes it a statement about something that happened rather than a heading.
+ */
+const REFUSAL_NOUN = /الرفض\s*(?:جه|جاء|حصل|وصل|بقى|بقا|جاي|جاي)/u;
+
 /** Whether this sentence claims a search or a tool was refused. */
 export function claimsARefusal(sentence: string): boolean {
+  if (REFUSAL_NOUN.test(sentence)) return true;
   return REFUSAL_WORD.test(sentence) && REFUSED_SUBJECT.test(sentence);
+}
+
+/**
+ * A sentence that must not be touched even when it carries the words.
+ *
+ * Three shapes, and the first is the dangerous one: text inside «» or "" is somebody else's words -
+ * often the person's own, quoted back - and removing it would delete what he said rather than a claim
+ * the model made. The second is the same thing without the marks: a sentence that reports what was
+ * said. The third is a question, which asks about a refusal instead of asserting one.
+ */
+const QUOTED = /«[^»]*»|"[^"]*"/u;
+const REPORTED_SPEECH = /(?:قلت|قلتلي|قلت\s*لي|إنت\s*قلت|انت\s*قلت|قال|بتقول|بيقول)/u;
+export function isProtectedSentence(sentence: string): boolean {
+  if (/[؟?]\s*$/u.test(sentence)) return true;
+  if (REPORTED_SPEECH.test(sentence)) return true;
+  const quoted = sentence.match(QUOTED);
+  if (quoted && claimsARefusal(quoted[0])) return true;
+  return false;
 }
 
 /** Whether this sentence attributes that refusal to the turn that just ran. */
@@ -115,7 +142,7 @@ export function stripUnsupportedRefusalClaim(reply: string, facts: RefusalFacts 
   if (sentences.length === 0) return reply;
   const kept: string[] = [];
   for (const sentence of sentences) {
-    const claims = claimsARefusal(sentence) && attributesRefusalToThisTurn(sentence, facts);
+    const claims = claimsARefusal(sentence) && !isProtectedSentence(sentence) && attributesRefusalToThisTurn(sentence, facts);
     if (!claims) {
       kept.push(sentence);
       continue;
