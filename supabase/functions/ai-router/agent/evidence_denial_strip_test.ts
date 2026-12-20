@@ -100,3 +100,25 @@ Deno.test("a verdict that contradicts its own sentence is not a verdict", () => 
   assertEquals(verdictContradictsItsFeedback({ verdict: "approved", feedback: "The answer correctly explains it." }), false);
   assertEquals(verdictContradictsItsFeedback({ verdict: "retry", feedback: "" }), false);
 });
+
+Deno.test("praise followed by a defect is a precise rejection, not a contradiction", () => {
+  // The six shapes the reviewer named on v634: three of them were served as approved by the first
+  // version of this check, because it read praise and found no order.
+  const contradictions = [
+    "The answer correctly explains the lack of email-sending capability, provides a suitable email draft, and does not expose any private data.",
+  ];
+  const rejections = [
+    "The answer correctly states the price, but it comes from a different market.",
+    "The draft is appropriate, however the source it cites does not exist.",
+    "The answer correctly summarises the report, but the date is stale.",
+    "الرد صح، بس السعر من سوق تاني.",
+    "الرد مناسب، لكن المصدر مش موجود.",
+    "The answer correctly provides the figure, except it is from an old listing.",
+  ];
+  for (const feedback of contradictions) {
+    assertEquals(verdictContradictsItsFeedback({ verdict: "rejected", feedback }), true, `not seen as a contradiction: ${feedback}`);
+  }
+  for (const feedback of rejections) {
+    assertEquals(verdictContradictsItsFeedback({ verdict: "rejected", feedback }), false, `a precise rejection was read as a contradiction: ${feedback}`);
+  }
+});

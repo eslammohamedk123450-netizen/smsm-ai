@@ -6605,8 +6605,12 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
                 `verdict=${reviewVerdict} feedback=${reviewFeedback.slice(0, 180)}`,
               );
               reviewerVerdictParsed = false;
-              reviewVerdict = "approved";
               reviewUnavailable = true;
+              // Not approved. A contradiction is "no verdict", so the draft is not served on it: it goes
+              // to the one repair step with the feedback as the objection, and what comes back is
+              // verified by quoteProvesTheVerdict. If the repair does not stand, the rejection path
+              // withholds - which is the safe direction when nobody actually judged the draft.
+              reviewVerdict = "rejected";
             }
             if (unsupported.length > 0) {
               const repaired = stripClaimSentences(content, unsupported);

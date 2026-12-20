@@ -437,6 +437,15 @@ export function reviewVerdictRow(input: {
  */
 const APPROVING_FEEDBACK = /correctly|appropriate|suitable|does not (?:invent|expose|contain)|fulfills|fulfils|matches|no policy violations/iu;
 const NAMES_AN_INSTRUCTION = /\bshould\b|\bmust\b|\bremove\b|\binstead\b|asks the user|is missing|incorrect|fails to|do not (?:ask|request|invent|claim)/iu;
+/**
+ * "It is right, but ..." is the most common shape of a precise rejection, not a contradiction.
+ *
+ * Measured 20 Dec by the reviewer on v634: three of six drafts - a price from another market, a source
+ * that does not exist, a stale date - were served as approved because the feedback praised the answer
+ * first and the instruction was phrased as a defect rather than an order. A guard that reads shape
+ * instead of meaning catches the good rejection and the bad one with the same efficiency.
+ */
+const CONTRASTS = /\bbut\b|\bhowever\b|\bexcept\b|\balthough\b|\bwhile\b|\u0628\u0633\b|\u0644\u0643\u0646|\u0628\u0633 \u0627\u0646|\u0645\u0627 \u0639\u062f\u0627|\u064a\u0639\u064a\u0628|\u063a\u0644\u0637|\u0645\u0634 \u0645\u0636\u0628\u0648\u0637|\u0645\u0634 \u0645\u0648\u062c\u0648\u062f|\u0645\u0646 \u0633\u0648\u0642|\u0642\u062f\u064a\u0645|\u0645\u0634 \u0645\u062a\u0623\u0643\u062f/iu;
 
 export function verdictContradictsItsFeedback(input: {
   verdict: "approved" | "retry" | "rejected";
@@ -446,5 +455,7 @@ export function verdictContradictsItsFeedback(input: {
   const feedback = String(input.feedback ?? "").trim();
   if (!feedback) return false;
   if (NAMES_AN_INSTRUCTION.test(feedback)) return false;
+  // A contrast or a named defect means the sentence is doing the reviewer's work, not contradicting it.
+  if (CONTRASTS.test(feedback)) return false;
   return APPROVING_FEEDBACK.test(feedback);
 }
