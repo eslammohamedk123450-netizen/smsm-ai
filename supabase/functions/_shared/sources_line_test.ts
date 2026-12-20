@@ -79,3 +79,15 @@ Deno.test("without an answer, every row is still listed", () => {
   const line = sourcesLine(rows);
   assertEquals(line!.split("\n").filter((entry) => entry.startsWith("- ")).length, 2);
 });
+
+Deno.test("a source that is not Egyptian says so beside its link", () => {
+  const rows = [
+    { url: "https://www.youm7.com/story/1", title: "تجديد الرخصة", published: "2026-12-18" },
+    { url: "https://www.gov.uk/renew-licence", title: "Renew a licence", published: "2026-12-18" },
+  ];
+  const line = sourcesLine(rows) ?? "";
+  const foreignLine = line.split("\n").find((row) => row.includes("gov.uk")) ?? "";
+  const egyptianLine = line.split("\n").find((row) => row.includes("youm7")) ?? "";
+  assertEquals(foreignLine.includes("مصدر مش مصري"), true, "a foreign source is not marked");
+  assertEquals(egyptianLine.includes("مصدر مش مصري"), false, "an Egyptian source was marked foreign");
+});

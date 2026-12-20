@@ -1928,10 +1928,12 @@ export async function handleRequest(req: Request, turnClock: TurnClock = createT
     }
     return value ?? null;
   };
-  // When each tool call began, keyed by the row's own identity. The start callback and the result
-  // callback are two writes; without this the completed row took its start from the database default
-  // at insert time, which is after the call finished - the 280 inverted rows measured on 20 Dec.
-  const toolStartedAt = new Map<string, number>();
+  // When each tool call began, one entry per call. The start callback and the result callback are two
+  // writes; without this the completed row took its start from the database default at insert time,
+  // which is after the call finished - the 280 inverted rows measured on 20 Dec. The key is the tool's
+  // name and a queue, not its input hash: two identical calls running at once are two calls, and keying
+  // them together gave the second one the first one's start and then deleted it.
+  const toolStarts = new ToolStartQueue();
   const recordToolExecution = async (
     toolName: string,
     input: Record<string, unknown> = {},
@@ -1974,17 +1976,16 @@ export async function handleRequest(req: Request, turnClock: TurnClock = createT
       tool: typeof resultRecord.tool === "string" ? resultRecord.tool : null,
       reason: typeof resultRecord.reason === "string" ? safeOperationalSummary(resultRecord.reason, 180) : refusedCode,
     } : { status };
-    const timingKey = `${registered.name}:${inputHash ?? ""}`;
     const nowMs = Date.now();
     if (status === "running" || status === "approved" || status === "pending") {
-      if (!toolStartedAt.has(timingKey)) toolStartedAt.set(timingKey, nowMs);
+      toolStarts.begin(registered.name, nowMs);
     }
-    const startedMs = toolStartedAt.get(timingKey) ?? null;
+    const startedMs = toolStarts.current(registered.name);
     const timing = status === "completed" || status === "failed" || status === "rejected"
       ? toolTiming(startedMs, nowMs)
       : { started_at: new Date(startedMs ?? nowMs).toISOString() };
-    // A second identical call is a new call with its own start, not the first one's.
-    if (status === "completed" || status === "failed" || status === "rejected") toolStartedAt.delete(timingKey);
+    // The call that just ended leaves the queue; the next identical call keeps its own start.
+    if (status === "completed" || status === "failed" || status === "rejected") toolStarts.end(registered.name);
     const baseToolLogRow = {
       request_id: billingTaskId,
       workspace_id: workspaceId,
@@ -8900,7 +8901,7 @@ import { distinctDates, unsourcedDates } from "./agent/single_date.ts";
 import { stripInstructionEchoes } from "../_shared/instruction_echo.ts";
 import { documentRefSentences, newestDocumentForConversation, readDocumentParts, recentStoredDocuments, storedFileTextForTurn, turnDocumentBlock } from "../_shared/document_store.ts";
 import { dropSecondClock, ensureNotTodaysClause } from "./agent/single_date.ts";
-import { toolTiming } from "./agent/tool_timing.ts";
+import { toolTiming, ToolStartQueue } from "./agent/tool_timing.ts";
 import { ensureFiguresCarryTheirLink, figuresMustHaveRows, figuresMustHaveRowsWithAttachments, PRICE_NO_LINKED_SOURCE_SENTENCE, stripEmptyParens, turnEvidenceRows, withUnconfirmedFigureNote } from "../_shared/price_answer.ts";
 import { isToolCallRejection, noToolsBody, shouldRetryEmptyAnswer, withNoToolsInstruction } from "./agent/provider_retry.ts";
 import { reviewerMemoryBlock } from "./agent/reviewer_memory.ts";

@@ -16,3 +16,29 @@ export function toolTiming(
   const end = Math.max(nowMs, start);
   return { started_at: new Date(start).toISOString(), completed_at: new Date(end).toISOString() };
 }
+
+/**
+ * One start per call, in order, per tool.
+ *
+ * Two identical calls running at the same time are two calls. Keying them by the input hash gave the
+ * second one the first one's start, and the first one ending deleted it, so the second row read as a
+ * call that took no time at all - a measuring tool that records zero for work that took seconds.
+ */
+export class ToolStartQueue {
+  #byTool = new Map<string, number[]>();
+
+  begin(tool: string, atMs: number): void {
+    const queue = this.#byTool.get(tool) ?? [];
+    queue.push(atMs);
+    this.#byTool.set(tool, queue);
+  }
+
+  current(tool: string): number | null {
+    const queue = this.#byTool.get(tool);
+    return queue && queue.length > 0 ? queue[0] : null;
+  }
+
+  end(tool: string): void {
+    this.#byTool.get(tool)?.shift();
+  }
+}

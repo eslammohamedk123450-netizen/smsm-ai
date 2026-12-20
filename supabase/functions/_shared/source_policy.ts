@@ -131,10 +131,16 @@ function preferredFor(host: string, subject: Subject): string | null {
 /**
  * The rows an answer may stand on, in the order they should be read.
  *
- * `subject` decides how hard the Egyptian rule is. A price asked about Egypt has to come from an
- * Egyptian page - a Vietnamese marketplace's listing is not a weaker source, it is a different
- * country's market. Every other subject may be answered from anywhere, with Egyptian pages first: the
- * Egyptian row ranks ahead, and a foreign page is kept rather than refused.
+ * `subject` decides how hard the Egyptian rule is, in three tiers (owner's rulings, 20 Dec):
+ *
+ *   price  - strict. The number asked about here comes from here: a listing in another country's market
+ *            is not a weaker source, it is a different market, and its number is a wrong number.
+ *   local  - an Egyptian page reads first and a foreign page is kept, but the sources line marks the
+ *            foreign row «مصدر مش مصري». A procedure from another country is a wrong procedure, not a
+ *            weaker source, so the person has to know which country it came from.
+ *   news   - an Egyptian page reads first, and a foreign page is kept with no condition.
+ *
+ * The row that is refused is the unreliable one, never the foreign one on its own.
  */
 export function applySourcePolicy(
   rows: readonly PolicyRow[],

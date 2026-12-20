@@ -1,5 +1,5 @@
 import { assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
-import { toolTiming } from "./tool_timing.ts";
+import { toolTiming, ToolStartQueue } from "./tool_timing.ts";
 
 Deno.test("a tool's start and end never invert, whichever clock answered", () => {
   const start = Date.parse("2026-12-20T17:01:10.000Z");
@@ -15,4 +15,15 @@ Deno.test("a tool's start and end never invert, whichever clock answered", () =>
   const unknown = toolTiming(null, start);
   assertEquals(unknown.started_at, "2026-12-20T17:01:10.000Z");
   assertEquals(unknown.completed_at, "2026-12-20T17:01:10.000Z");
+});
+
+Deno.test("two identical calls at once keep their own starts", () => {
+  const queue = new ToolStartQueue();
+  queue.begin("web.search", 1_000);
+  queue.begin("web.search", 3_000);
+  assertEquals(queue.current("web.search"), 1_000);
+  queue.end("web.search");
+  assertEquals(queue.current("web.search"), 3_000, "the second call lost its start when the first ended");
+  queue.end("web.search");
+  assertEquals(queue.current("web.search"), null);
 });

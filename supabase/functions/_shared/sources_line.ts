@@ -11,6 +11,8 @@
 // truncated copy: a url cut in half is the almost-true shape this morning was spent removing. A row
 // with no url is not a row. A result that does not parse contributes nothing.
 
+import { hostOf, isEgyptianHost } from "./source_policy.ts";
+
 export type SourceRowForLine = { url: string; title: string; published: string };
 
 /**
@@ -81,7 +83,15 @@ export function sourcesLine(rows: readonly SourceRowForLine[], options: { answer
     const existing = byUrl.get(row.url);
     if (!existing || (!existing.published && row.published)) byUrl.set(row.url, row);
   }
-  const lines = [...byUrl.values()].map((row) => `- ${row.title ? `${row.title} — ` : ""}${row.url}${row.published ? ` (${row.published})` : ""}`);
+  // A source that is not Egyptian says so beside its link. Owner's ruling, 20 Dec: a local question may
+  // be answered from a foreign page - the procedure itself may still be right - but the person has to
+  // know which country it came from, because a procedure from another country is a wrong procedure, not
+  // a weaker source. The row is marked here rather than in the answer, so it cannot be left out.
+  const lines = [...byUrl.values()].map((row) => {
+    // One rule for "is this Egyptian", read from the policy, so the line and the filter cannot drift.
+    const foreign = hostOf(row.url).length > 0 && !isEgyptianHost(hostOf(row.url));
+    return `- ${row.title ? `${row.title} — ` : ""}${row.url}${row.published ? ` (${row.published})` : ""}${foreign ? " · مصدر مش مصري" : ""}`;
+  });
   return ["المصادر:", ...lines].join("\n");
 }
 
