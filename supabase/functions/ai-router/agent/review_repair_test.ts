@@ -69,3 +69,14 @@ Deno.test("a quote from a clean sentence does not cover an answer that still ask
   const quotedClean = "مش هقدر أبعت الإيميل دلوقتي: البحث رجع من غير أي مصدر مفيد، ومفيش عندي بيانات صاحب الشقة (الإيميل).";
   assertEquals(quoteProvesTheVerdict({ verdict: "covered", feedback: quotedClean, answer, previousDraft: draft, objection: "without asking for the landlord's email" }), false);
 });
+
+Deno.test("a sentence about what the recipient needs is not a request to the person", () => {
+  // v632: «والمستلم لسه محتاج عنوانه عشان تتبعت» names the address and asks the person for nothing.
+  const draft = "ابعتلي ايميل صاحب الشقة.";
+  const answer = "دي مسودة الإيميل جاهزة، والمستلم لسه محتاج عنوانه عشان تتبعت: الموضوع تأكيد ميعاد الصيانة، وأنا موافق على الخميس الجاي.";
+  const quoted = "دي مسودة الإيميل جاهزة، والمستلم لسه محتاج عنوانه عشان تتبعت: الموضوع تأكيد ميعاد الصيانة، وأنا موافق على الخميس الجاي.";
+  assertEquals(quoteProvesTheVerdict({ verdict: "covered", feedback: quoted, answer, previousDraft: draft, objection: "without asking for the landlord's email" }), true);
+  // And the same answer with a real ask in it is not covered.
+  const asking = `${answer} ابعتلي إيميل صاحب الشقة وأنا أبعتها.`;
+  assertEquals(quoteProvesTheVerdict({ verdict: "covered", feedback: quoted, answer: asking, previousDraft: draft, objection: "without asking for the landlord's email" }), false);
+});

@@ -105,13 +105,23 @@ const OBJECTED_THINGS: Array<{ objection: RegExp; inSentence: RegExp }> = [
   { objection: /address|عنوان/iu, inSentence: /عنوان|address/iu },
 ];
 
-/** A sentence that asks the person for something, in the two languages a draft comes back in. */
-const ASKS_FOR_IT = /(?:محتاج|عايز|عاوز|ابعتلي|ابعت|اكتبلي|قوللي|اديني|هاتلي|أطلب|اطلب|provide|send|give|need|require|share)/iu;
+/**
+ * A sentence that asks the person to supply something.
+ *
+ * Not "a sentence that names the thing", and not "a sentence with need in it": «والمستلم لسه محتاج
+ * عنوانه» names the address and says the recipient needs it, and it asks the person for nothing. What
+ * the objection was about is the ask, so the marker is the ask directed at them - the -لي suffix, or
+ * the English "me". Measured 20 Dec on v632, where that sentence was read as an ask by my own judgement
+ * rather than by the check, which is the habit this file exists to avoid.
+ */
+const ASKS_THE_PERSON = /(?:ابعتلي|ابعت لي|اكتبلي|اكتب لي|قوللي|قول لي|اديني|هاتلي|عرفني|بلغني|محتاج منك|عايز منك|عاوز منك|ممكن تبعتلي|send me|give me|tell me|let me know|share with me)/iu;
+/** A need said in the first person: «لأني محتاج عنوان بريده» asks the person, «المستلم محتاج عنوانه» does not. */
+const FIRST_PERSON_NEED = /(?:أنا|انا|لأني|لاني|وانا|وأنا)\s+(?:محتاج|عايز|عاوز)|(?:محتاج|عايز|عاوز)\s+(?:منك)/iu;
 
 function carriesTheObjectedThing(quotedObjection: string, sentence: string): boolean {
   // Naming the thing is not the objection: a draft may say «دي مسودة الإيميل» - the objection was to
   // asking the person for the address. So the sentence has to name it and ask for it.
-  if (!ASKS_FOR_IT.test(sentence)) return false;
+  if (!ASKS_THE_PERSON.test(sentence) && !FIRST_PERSON_NEED.test(sentence)) return false;
   return OBJECTED_THINGS.some((thing) => thing.objection.test(quotedObjection) && thing.inSentence.test(sentence));
 }
 
