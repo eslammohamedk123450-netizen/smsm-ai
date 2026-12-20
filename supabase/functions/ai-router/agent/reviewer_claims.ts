@@ -267,8 +267,33 @@ export const WITHHELD_LINES: readonly string[] = [
   "مش هأقولك حاجة مش متأكد منها. لو معاك المصدر اللي بيتكلم عن ده، ابعتهولي وأنا أشوفه.",
 ];
 
-/** A question whose answer is a number someone acts on. The lines above answer this kind only. */
-const PRICE_QUESTION = /(بكام|بكم|\bكام\b|سعر|أسعار|اسعار|السعر|ثمن|بقد إيه)/u;
+/**
+ * What a person reads when the reply cannot be served as written and the question asked for no number.
+ *
+ * Added 20 Dec on the owner's correction. v612 read «لو مفيش بديل مناسب، الأصل يفضل» as "serve the
+ * draft", so every guard that emptied a reply put the withheld draft back: a claim that a note was
+ * saved went out with no row behind it, an unsupported figure went out, and the row still said
+ * `withheld`. The instruction meant a neutral sentence beats a price sentence, never that the blocked
+ * text goes out. A guard that hands back the text it refused is decoration.
+ *
+ * None of these mentions a number, a price or a source: the draft is gone and nothing here pretends to
+ * answer the question. It says what is true - the reply could not be stood behind - and what would
+ * settle it.
+ */
+export const NEUTRAL_LINES: readonly string[] = [
+  "مش هأقولك حاجة مش مضمونة. لو معاك لينك أو ملف عن ده، ابعتهولي وأنا أقراه وأرد عليك.",
+  "الحاجة اللي كنت هقولها مش مضمونة، فمش هأقولها. ابعتلي مصدر أو ملف وأنا أقراه وأقولك اللي فيه.",
+];
+
+/**
+ * A question whose answer is a number someone acts on. The lines above answer this kind only.
+ *
+ * The third alternative was `\bكام\b`, which is dead in this language: `\b` is a boundary in `\w`,
+ * and an Arabic letter is not `\w`, so it never matched - a guard that reads as present and answers
+ * nothing. A person writes «الدولار كام النهاردة» with the word on its own, so the alternative is
+ * written with a letter boundary, which does hold for Arabic under the `u` flag.
+ */
+const PRICE_QUESTION = /(بكام|بكم|(?<![\p{L}])كام(?![\p{L}])|سعر|أسعار|اسعار|السعر|ثمن|بقد إيه)/u;
 
 /** True when the withheld lines above are an answer to this question. */
 export function withheldLineFitsQuestion(question: string): boolean {
@@ -276,21 +301,25 @@ export function withheldLineFitsQuestion(question: string): boolean {
 }
 
 /**
- * The withheld line for this draft: stable for one draft, varied between drafts.
+ * The line for this draft: stable for one draft, varied between drafts, chosen by the question.
  *
  * Measured 20 Dec on live turns: a reminder about an appointment and a news question both reached the
  * person as «مش معايا الرقم ده بشكل أقدر أضمنه» - a price sentence answering a question that asked for
- * neither a price nor a number. The line was picked by the draft it replaced and never by the question.
- * So the question decides: a price question gets the line, and any other question keeps the draft it
- * had. A withheld draft is the person's answer with a doubt attached; a price sentence on a reminder is
- * an answer about something else.
+ * neither a price nor a number. So the question decides which family of lines answers: a price question
+ * gets WITHHELD_LINES, anything else gets NEUTRAL_LINES.
+ *
+ * And the draft is never the answer. v612 served the draft back on every non-price question, which made
+ * all four guards that empty a reply - reviewer_retry_withheld, reviewer_withheld, claim_figure_stripped,
+ * reviewer_claim_stripped - decorative: they recorded a withholding and served the withheld text. The
+ * reason is the same in all four, and it is the only reason this function exists: what is in the draft
+ * is not allowed out. Nothing here returns it.
  */
 export function withheldText(content: string, question = ""): string {
   const source = String(content ?? "");
-  if (source.trim() && !withheldLineFitsQuestion(question)) return source;
+  const lines = withheldLineFitsQuestion(question) ? WITHHELD_LINES : NEUTRAL_LINES;
   let hash = 0;
   for (let index = 0; index < source.length; index += 1) hash = (hash * 31 + source.charCodeAt(index)) >>> 0;
-  return WITHHELD_LINES[hash % WITHHELD_LINES.length];
+  return lines[hash % lines.length];
 }
 
 /** The line the rest of the code reaches for when it has no draft in hand. */
