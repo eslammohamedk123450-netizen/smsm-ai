@@ -27,6 +27,12 @@
 #                                   are required - a recorded point and a publish that says it is a
 #                                   rollback - so the door is narrow and the reason is in the record.
 #
+# It needs SUPABASE_ACCESS_TOKEN (or SUPABASE_ACCESS_TOKEN_FILE) in the environment: the first step reads
+# what is deployed per function from deploy_log into .git/deploy-shas.txt, so the live-tip step compares
+# against what serves rather than against a cache of unknown age. No token is a red step, not a fallback.
+# A publish must come from dev or from a branch already merged into it; --rollback with --function is the
+# one exception, and it needs the commit's tree to be a point deploy_log records for that function.
+#
 # On green it writes .git/gate/<sha>.txt. scripts/deploy-functions.sh refuses to deploy a function
 # without that file for the commit it is deploying, so the record is the only thing that unlocks a
 # deploy through that path.

@@ -28,12 +28,32 @@ Written after the 02:00 outage on 13 Dec 2026, when a feature lane deployed `ai-
    then. So rolling back to a commit gated earlier needs one thing first:
 
    ```bash
-   scripts/gate.sh --rev <the commit you are rolling back to>   # about 95 seconds
+   export SUPABASE_ACCESS_TOKEN=$(cat <the vault file that holds it>)
+   scripts/gate.sh --rev <the commit you are rolling back to> --function <slug> --rollback
    scripts/deploy-functions.sh <slug> --rev <the same commit>
    ```
 
-   Budget the 95 seconds at 3am and run it. Do not call the vendor CLI directly to skip the wait: a
+   Budget about two minutes at 3am and run it. Do not call the vendor CLI directly to skip the wait: a
    rollback made outside the wrapper is the outage described below with an extra step.
+
+   **The gate needs a token in the environment** (`SUPABASE_ACCESS_TOKEN`, or
+   `SUPABASE_ACCESS_TOKEN_FILE` pointing at a file that holds one). Since 20 Dec its first step reads
+   what is deployed per function from `deploy_log` and writes `.git/deploy-shas.txt`, so the live-tip
+   step compares against what serves rather than against a cache of unknown age. No token is a red
+   step, not a fallback: a gate that compares yesterday's shas passes the change it exists to catch.
+   A full run is fourteen steps and about two minutes.
+
+   **A publish has to come from `dev`, or from a branch already merged into it.** On 20 Dec the live
+   tree had been three days outside `dev`, and a publish from `dev` would have dropped files that
+   existed only on the live branch. The gate refuses a commit that is not in `dev` with
+   `publishing from a branch that is not in dev - merge it first`.
+
+   **A rollback is the one exception, and it has to say so.** `--rollback` with `--function <slug>`
+   lets a commit outside `dev` through only when its tree is a point `deploy_log` records as having
+   served that function (resolved through `scripts/deploy-equivalents.txt` when the recorded sha is in
+   no clone). Both halves are needed: the flag is the claim, the tree is the evidence. The record gets
+   a `ROLLBACK <function> tree=... point=...` line, and the message says
+   `rollback to a recorded point - allowed, and recorded as a rollback`.
 
 ## What went wrong, in one paragraph
 
