@@ -203,42 +203,60 @@ Deno.test("a guard that fired once does not fire again in the same turn", () => 
 });
 
 // The refusal claim. Measured 19 Dec, two turns: the planner answered «البحث اترفض في اللفة دي» with
-// `refused: []`, no door call and no tool result anywhere in the conversation. A claim about the
-// system that the turn's own facts do not carry is replaced by what is true; a refusal that did
-// happen keeps its sentence; and a caller that cannot say what happened changes nothing.
-Deno.test("a refusal the turn did not carry is replaced, and the rest of the reply stays", () => {
-  const said = finalizeReply("مقدرتش أجيب السعر دلوقتي – البحث اترفض في اللفة دي، ومش هقولك رقم من عندي.", {
-    hisMessage: "بكام آيفون 17 برو ٢٥٦ جيجا في مصر دلوقتي؟",
-    refusal: { refused: [], toolErrors: 0 },
+// `refused: []`, no door call and no tool result anywhere in the conversation. The guard is narrow: it
+// fires only when the sentence places the refusal in THIS turn and this turn's own facts say nothing
+// was refused. The four cases below that stay untouched are the reviewer's, verbatim: a reply may talk
+// about a refusal, and a statement about another day, a policy or a plan may be exactly right.
+const NO_REFUSAL = { refused: [], toolErrors: 0, toolCompleted: 0 };
+
+Deno.test("a this-turn refusal nothing carried takes the whole reply to the failure sentence", () => {
+  // The claim sits inside a sentence that also says something else, so the sentence is not cut open:
+  // the first version of this guard removed the clause and left a reply the person had to read around,
+  // and on the reviewer's fourth case it left a sentence beginning with «ف».
+  const said = finalizeReply("البحث اترفض في اللفة دي، فمقدرتش أجيب السعر.", {
+    hisMessage: "بكام آيفون 17 برو النهاردة؟",
+    refusal: NO_REFUSAL,
   });
+  assertEquals(said, "مقدرتش أعمل الطلب ده دلوقتي، جرّب تاني بعد شوية.");
+  assertEquals(said.includes("فمقدرتش"), false, `a fragment survived: ${said}`);
+});
+
+Deno.test("a this-turn refusal that was the whole sentence is removed and the rest of the reply stays", () => {
+  const said = finalizeReply("مقدرتش أجيب السعر دلوقتي. البحث اترفض في اللفة دي. مش هقولك رقم من عندي.", {
+    hisMessage: "بكام آيفون 17 برو النهاردة؟",
+    refusal: NO_REFUSAL,
+  });
+  assertEquals(said, "مقدرتش أجيب السعر دلوقتي. مش هقولك رقم من عندي.");
   assertEquals(said.includes("اترفض"), false, `a false refusal survived: ${said}`);
   assertEquals(said.includes("اللفة"), false, `the reply talks about the turn: ${said}`);
-  assert(said.includes("مش هقولك رقم من عندي"), `the honest half stays: ${said}`);
-  assert(said.includes("مقدرتش أجيب السعر دلوقتي"), `the honest half stays: ${said}`);
-  assertEquals(said, "مقدرتش أجيب السعر دلوقتي، ومش هقولك رقم من عندي.");
+});
+
+Deno.test("a refusal about another day stays: it may be true, and it is not this turn's claim", () => {
+  const text = "البحث اترفض امبارح عشان الخدمة كانت واقفة.";
+  assertEquals(finalizeReply(text, { hisMessage: "إيه حكاية البحث؟", refusal: NO_REFUSAL }), text);
+});
+
+Deno.test("a refusal that is a policy stays: the policy exists whether or not this turn refused", () => {
+  const text = "الطلب ده مرفوض من سياسة الاستخدام، ومش هقدر أكمله.";
+  assertEquals(finalizeReply(text, { hisMessage: "ليه الطلب واقف؟", refusal: NO_REFUSAL }), text);
+});
+
+Deno.test("a refusal about a plan stays: the plan is not this turn", () => {
+  const text = "بحثك في الخطة المجانية اترفض.";
+  assertEquals(finalizeReply(text, { hisMessage: "ليه البحث مش شغال؟", refusal: NO_REFUSAL }), text);
 });
 
 Deno.test("a refusal the turn really carried keeps its sentence", () => {
   const withRefusedFamily = finalizeReply("البحث اترفض في اللفة دي.", {
     hisMessage: "بكام آيفون؟",
-    refusal: { refused: ["search"], toolErrors: 0 },
+    refusal: { refused: ["search"], toolErrors: 0, toolCompleted: 0 },
   });
   assertEquals(withRefusedFamily, "البحث اترفض في اللفة دي.");
   const withToolError = finalizeReply("البحث اترفض في اللفة دي.", {
     hisMessage: "بكام آيفون؟",
-    refusal: { refused: [], toolErrors: 1 },
+    refusal: { refused: [], toolErrors: 1, toolCompleted: 0 },
   });
   assertEquals(withToolError, "البحث اترفض في اللفة دي.");
-});
-
-Deno.test("a reply that was nothing but the false claim reads the exit's own failure sentence", () => {
-  const said = finalizeReply("البحث اترفض في اللفة دي.", {
-    hisMessage: "بكام آيفون؟",
-    refusal: { refused: [], toolErrors: 0 },
-  });
-  assertEquals(said, "مقدرتش أعمل الطلب ده دلوقتي، جرّب تاني بعد شوية.");
-  assertEquals(said.includes("اللفة"), false, `the reply talks about the turn: ${said}`);
-  assertEquals(said.includes("اترفض"), false, `a false refusal survived: ${said}`);
 });
 
 Deno.test("unknown facts are not a denial: with no facts the reply is left alone", () => {
@@ -248,8 +266,24 @@ Deno.test("unknown facts are not a denial: with no facts the reply is left alone
 });
 
 Deno.test("a sentence about a person refusing something is not a claim about the system", () => {
-  // «رفض» in a sentence about his manager is not the guard's business, and the guard reads the subject
-  // for exactly this reason.
   const text = "المدير رفض الطلب بتاعه وخلاص.";
-  assertEquals(finalizeReply(text, { hisMessage: "إيه أخبار الطلب؟", refusal: { refused: [], toolErrors: 0 } }), text);
+  assertEquals(finalizeReply(text, { hisMessage: "إيه أخبار الطلب؟", refusal: NO_REFUSAL }), text);
+});
+
+Deno.test("no sentence the guard lets through begins with «و» or «ف», and none names the turn", () => {
+  const replies = [
+    "مقدرتش أجيب السعر دلوقتي. البحث اترفض في اللفة دي. مش هقولك رقم من عندي.",
+    "البحث اترفض في اللفة دي، فمقدرتش أجيب السعر.",
+    "البحث اترفض في اللفة دي.",
+  ];
+  for (const reply of replies) {
+    const said = finalizeReply(reply, { hisMessage: "بكام آيفون؟", refusal: NO_REFUSAL });
+    for (const sentence of said.split(/(?<=[.!؟?])\s+/u)) {
+      const clean = sentence.trim();
+      if (!clean) continue;
+      assertEquals(/^[وف]\S/u.test(clean), false, `a sentence begins with a conjunction: ${said}`);
+      assertEquals(clean.includes("اللفة"), false, `a sentence names the turn: ${said}`);
+      assertEquals(clean.includes("اترفض"), false, `a sentence carries the claim: ${said}`);
+    }
+  }
 });

@@ -384,11 +384,16 @@ export function withoutForeignLinks(body: unknown, hisMessage = "", hisWords = "
   // What the turn refused, as the turn itself recorded it. Absent means the caller cannot say, and the
   // refusal guard then leaves the reply alone - unknown is not a denial.
   const refusalFacts = (() => {
-    const raw = (record as Record<string, unknown>).refusal_facts as { refused?: unknown; toolErrors?: unknown } | null | undefined;
+    const raw = (record as Record<string, unknown>).refusal_facts as { refused?: unknown; toolErrors?: unknown; toolCompleted?: unknown } | null | undefined;
     if (!raw || typeof raw !== "object") return null;
     const refused = Array.isArray(raw.refused) ? raw.refused.map((name) => String(name)) : [];
     const toolErrors = Number(raw.toolErrors);
-    return { refused, toolErrors: Number.isFinite(toolErrors) && toolErrors > 0 ? toolErrors : 0 };
+    const toolCompleted = Number((raw as { toolCompleted?: unknown }).toolCompleted);
+    return {
+      refused,
+      toolErrors: Number.isFinite(toolErrors) && toolErrors > 0 ? toolErrors : 0,
+      toolCompleted: Number.isFinite(toolCompleted) && toolCompleted > 0 ? toolCompleted : 0,
+    };
   })();
   // The exit guards belong to the engine, not to one door, so they are one function (reply_finalize.ts)
   // that every door reaches through this exit: the serving step, the greeting answer, the two guards on
@@ -7330,6 +7335,7 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
       refusal_facts: {
         refused: [...(routeDecision?.refused ?? [])],
         toolErrors: loopResult.steps.filter((step) => step.kind === "tool" && step.status === "failed").length,
+        toolCompleted: loopResult.steps.filter((step) => step.kind === "tool" && step.status === "completed").length,
       },
       connector_status: connectorRequest
         ? operationalReply
@@ -7348,7 +7354,7 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
       user_metadata: userMetadata,
     };
     await finishAiRequest(agentWorkspaceStatus === "cancelled" ? "cancelled" : "completed", messageId, messageId ? null : content, info, agentWorkspaceStatus === "cancelled" ? "client_cancelled" : null);
-    if (streamRequested) return sseTextResponse(content, info, req, taskUpdates, { hisMessage: latestUserMessage, hisWords: hisWordsForGuards, refusal: (info as { refusal_facts?: { refused: string[]; toolErrors: number } }).refusal_facts ?? null });
+    if (streamRequested) return sseTextResponse(content, info, req, taskUpdates, { hisMessage: latestUserMessage, hisWords: hisWordsForGuards, refusal: (info as { refusal_facts?: { refused: string[]; toolErrors: number; toolCompleted: number } }).refusal_facts ?? null });
     return jsonResponse({ ...info, response: { choices: [{ message: { role: "assistant", content } }] } }, 200, req, latestUserMessage, hisWordsForGuards);
   }
 
