@@ -367,3 +367,21 @@ export function stripDenyingSentences(
   const kept = sentences.filter((sentence) => !deniesHeldEvidence(sentence, toolResults));
   return { text: kept.join(" ").trim(), removed: sentences.length - kept.length };
 }
+
+/**
+ * Whether a reviewer actually read this draft and approved it.
+ *
+ * Three facts, and the gate that reads them needs all three: the verdict in hand is `approved`, a
+ * verdict was parsed out of a reviewer's answer, and a reviewer was used. `reviewVerdict` is declared
+ * as `"approved"` because that is what a turn with no review at all looks like - the freshness gate
+ * approves drafts without any reviewer model - so the verdict alone cannot say a reviewer approved
+ * anything. A row that claims an approval it did not have is the same defect as a row that claims a
+ * repair it did not make.
+ */
+export function reviewerApprovedTheDraft(input: {
+  verdict: "approved" | "retry" | "rejected";
+  verdictParsed: boolean;
+  reviewerUsed: boolean;
+}): boolean {
+  return input.verdict === "approved" && input.verdictParsed && input.reviewerUsed;
+}

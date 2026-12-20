@@ -9,7 +9,7 @@
 // answers anyway, and a draft whose whole body is the denial.
 
 import { assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
-import { deniesHeldEvidence, stripDenyingSentences } from "./withheld.ts";
+import { deniesHeldEvidence, reviewerApprovedTheDraft, stripDenyingSentences } from "./withheld.ts";
 
 const MAIL_ROWS = [{ tool: "gmail.search", result: JSON.stringify([{ subject: "الصيانة اتأجلت للخميس", from: "landlord@example.test" }]) }];
 
@@ -47,4 +47,17 @@ Deno.test("with no tool result the gate has nothing to protect and strips nothin
   const stripped = stripDenyingSentences(draft, []);
   assertEquals(stripped.removed, 0, "a sentence was removed on a turn that held no evidence");
   assertEquals(stripped.text, draft);
+});
+
+Deno.test("an approval is only an approval when a verdict was parsed out of a reviewer's answer", () => {
+  // The freshness gate approves drafts with no reviewer model at all, so the verdict alone cannot say
+  // a reviewer read anything. Measured 20 Dec: a row that claimed an approval it did not have.
+  check(reviewerApprovedTheDraft({ verdict: "approved", verdictParsed: false, reviewerUsed: false }) === false,
+    "a turn with no parsed verdict was counted as an approval");
+  check(reviewerApprovedTheDraft({ verdict: "approved", verdictParsed: false, reviewerUsed: true }) === false,
+    "a reviewer that was called but returned no verdict was counted as an approval");
+  check(reviewerApprovedTheDraft({ verdict: "retry", verdictParsed: true, reviewerUsed: true }) === false,
+    "a retry verdict was counted as an approval");
+  check(reviewerApprovedTheDraft({ verdict: "approved", verdictParsed: true, reviewerUsed: true }) === true,
+    "a parsed approval was not counted as one");
 });

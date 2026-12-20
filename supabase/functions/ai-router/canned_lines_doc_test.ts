@@ -95,6 +95,7 @@ const NOT_A_LINE: Record<string, string> = {
   "ai-router/reply_finalize.ts:createSentenceGate": "gates a sentence it is handed; it writes none",
   "ai-router/agent/reviewer_claims.ts:ungroundedFigureSentences": "finds sentences, does not write them",
   "ai-router/agent/reviewer_claims.ts:stripClaimSentences": "removes sentences, does not write them",
+  "ai-router/agent/withheld.ts:stripDenyingSentences": "removes sentences, does not write them",
   "_shared/egyptian_persona.ts:egyptianDriftSentences": "detects drift; a hit is not a line we say",
 };
 
