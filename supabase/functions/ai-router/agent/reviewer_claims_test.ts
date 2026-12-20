@@ -93,7 +93,7 @@ Deno.test("the wiring: a claim costs its sentence, an unquoted rejection degrade
   assert(source.includes("reviewer_rejection_unquoted"), "an unquoted rejection is not recorded as degraded");
   assert(source.includes('reviewVerdict = "retry"'), "an unquoted rejection does not degrade to a repair");
   assert(source.includes('withheldBy = claimsEmptiedTheReply ? "claim_stripped" : "reviewer"'), "a quoted rejection does not withhold the reply, or no longer names which stage withheld it");
-  assert(source.includes("withheldText(content)"), "the withheld reply is not chosen for the draft it replaces");
+  assert(source.includes("withheldText(content, latestUserMessage)"), "the withheld reply is not chosen for the draft it replaces");
   assert(!source.includes("content = REVIEW_WITHHELD_TEXT"), "the one prepared withheld line is back on the claim path");
 });
 

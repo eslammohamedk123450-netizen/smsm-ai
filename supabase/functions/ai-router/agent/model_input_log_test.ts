@@ -22,8 +22,11 @@ Deno.test("an empty part contributes no heading", () => {
 
 Deno.test("a runaway input is cut, and says so", () => {
   const text = loggableModelInput({ system: "x".repeat(MODEL_INPUT_LOG_LIMIT + 500) });
-  assertEquals(text.length, MODEL_INPUT_LOG_LIMIT + "\n…[cut]".length);
-  assert(text.endsWith("…[cut]"), text.slice(-20));
+  // The marker carries the length the input really had, so a cut input is still measurable.
+  const marker = /\[cut at (\d+) of (\d+)\]$/u.exec(text);
+  assert(marker !== null, text.slice(-40));
+  assertEquals(Number(marker![1]), MODEL_INPUT_LOG_LIMIT);
+  assertEquals(Number(marker![2]), MODEL_INPUT_LOG_LIMIT + 500 + "## system\n".length);
 });
 
 Deno.test("a failed turn or a reviewed turn is kept, an ordinary success is not", () => {
