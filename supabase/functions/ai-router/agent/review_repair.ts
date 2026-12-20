@@ -71,6 +71,13 @@ function normalizeQuote(text: string): string {
   return String(text ?? "")
     .replace(/\u0640/g, "")
     .replace(/[«»"'“”„‟]/g, "")
+    // The same word spelled two ways is the same word: a model that writes «اتاكدت» for «اتأكدت» must
+    // not have a sound repair withheld because the quote did not match byte for byte. This corrects the
+    // text being compared, not the judgement being made.
+    .replace(/[\u064B-\u0652\u0670]/g, "")
+    .replace(/[أإآ]/g, "ا")
+    .replace(/ى/g, "ي")
+    .replace(/ه(?=[\s.!?؟،,؛:]|$)/g, "ة")
     .replace(/\s+/g, " ")
     .trim();
 }

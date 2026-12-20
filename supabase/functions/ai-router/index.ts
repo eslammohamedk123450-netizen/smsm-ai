@@ -5989,7 +5989,7 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
       // time, and a check with no room left answers "not covered", which withholds - the safe
       // direction when the check cannot be made.
       const remainingMs = TURN_WALL_CLOCK_MS - (Date.now() - agentStartedAt);
-      if (!reviewRepairIsWorthATry({ remainingMs, correctionsUsed: 0 })) return false;
+      if (!reviewRepairIsWorthATry({ remainingMs, correctionsUsed: plannerCorrections.length })) return false;
       return await runInTurn({ wallClockMs: remainingMs, nowMs: Date.now() }, async () => {
       const checkMessages: ChatMessage[] = [
         { role: "system", content: "You check one thing only. You are given an objection a reviewer made about a draft answer, and a revised answer. Return only JSON: {\"verdict\":\"retry\",\"feedback\":\"<the exact sentence>\"} when the revised answer still does what the objection named, quoting that sentence from the revised answer word for word, and {\"verdict\":\"approved\",\"feedback\":\"<the exact sentence>\"} when it no longer does, quoting the sentence in the revised answer that replaced it and that does not appear in the original draft. A verdict without an exact quoted sentence is not an answer. Judge the objection and nothing else about the answer." },

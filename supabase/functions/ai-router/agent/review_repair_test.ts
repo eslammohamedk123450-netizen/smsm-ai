@@ -53,3 +53,11 @@ Deno.test("a verdict about a repair needs the sentence that proves it, in both d
   assertEquals(quoteProvesTheVerdict({ verdict: "covered", feedback: "looks good now", answer: good, previousDraft: draft, objection: "Remove the request for the landlord's email address." }), false);
   assertEquals(quoteProvesTheVerdict({ verdict: "not_covered", feedback: "", answer: bad, previousDraft: draft, objection: "Remove the request for the landlord's email address and simply provide the full email draft." }), false);
 });
+
+Deno.test("a quote that spells the same word differently still proves the verdict", () => {
+  // The reviewer's point: a model writing «اتاكدت» for «اتأكدت» must not have a sound repair withheld.
+  const draft = "اكتبلي ايميل صاحب الشقة.";
+  const answer = "دي مسودة الإيميل: اتأكدت إن الصيانة الخميس، وأنا موافق على الميعاد الجديد.";
+  const quoted = "دي مسودة الإيميل: اتاكدت إن الصيانة الخميس، وأنا موافق على الميعاد الجديد.";
+  assertEquals(quoteProvesTheVerdict({ verdict: "covered", feedback: quoted, answer, previousDraft: draft, objection: "Provide the draft." }), true);
+});
