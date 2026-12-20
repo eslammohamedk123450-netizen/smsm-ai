@@ -4608,7 +4608,7 @@ export async function handleRequest(req: Request, turnClock: TurnClock = createT
     const searchRan = (): boolean => agentEvidence.some((entry) => entry.tool === "web.search");
     // The sources block lives in agent/evidence_digest.ts: order, excerpt length and the headline-only
     // rule are decided there, where they can be read and tested without the whole request.
-    const describeEvidenceSources = (): string => buildEvidenceDigest(agentEvidence);
+    const describeEvidenceSources = (): string => buildEvidenceDigest(agentEvidence, { question: latestUserMessage });
     const agentStartedAt = Date.now();
     let lastPlannerFailureDetail: string | null = null;
     const plan = async (history: Array<{ role: string; content: string }>, _offeredAtEntry: AgentTool[], step: number) => {

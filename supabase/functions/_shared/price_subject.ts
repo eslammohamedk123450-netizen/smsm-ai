@@ -88,6 +88,16 @@ const RULES: readonly Rule[] = [
   },
 ];
 
+/**
+ * Whether the question asks for a price at all. The sentence about a price's date may only be added to a
+ * price question: a dated source on a news question is not a stale price, it is a source.
+ */
+const PRICE_WORDS = /سعر|أسعار|اسعار|بكام|تمن|كام\s+يوصل|بكامه/u;
+
+export function asksForPrice(question: string | undefined): boolean {
+  return PRICE_WORDS.test(String(question ?? ""));
+}
+
 /** The articles and prepositions Arabic writes onto the front of a word. One is lifted, never two. */
 const PREFIX = /^(?:وال|بال|كال|فال|لل|ال|و|ف|ب|ك|ل)/u;
 

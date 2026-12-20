@@ -18,6 +18,7 @@
 // What is left is three facts and one order: what kind of host a row is, when the row says it was
 // published, whether the newest row is today's, and the order a person accepts the kinds in.
 
+import { isTooOld, asksForPrice, priceSubjectFor } from "./price_subject.ts";
 /** The kinds of page a search row can be, for the question "would a person accept this?". */
 export type SourceKind = "news" | "official" | "reference" | "social" | "notice" | "unknown";
 
@@ -125,6 +126,26 @@ export function dateClause(newest: string, today: string, arabic = true): string
   return arabic
     ? `أحدث مصدر عندي بتاريخ ${newest}، مش النهاردة.`
     : `The newest source I have is dated ${newest}, not today.`;
+}
+
+/**
+ * The sentence a price answer owes when its newest price is older than its subject allows.
+ *
+ * The news sentence above fires when the newest row is older than today, and only when the search asked for
+ * a day window. A price is different: two days is old for a currency and not for a tonne of iron, and the
+ * search may not have asked for a window at all. So the subject decides, and the sentence names the date
+ * instead of letting the answer say «النهاردة».
+ *
+ * It says nothing about the row being removed: the old price stays in the list, because an old price is
+ * real information and "I found nothing" would be a worse answer than "this is dated 30 September".
+ */
+export function priceDateClause(newest: string, today: string, question: string): string {
+  if (!asksForPrice(question)) return "";
+  const subject = priceSubjectFor(question);
+  if (subject.maxAgeDays === null) return "";
+  if (!newest) return "";
+  if (!isTooOld(newest, today, subject.maxAgeDays)) return "";
+  return `أحدث سعر عندي بتاريخ ${newest}، مش النهاردة.`;
 }
 
 /** The label a person reads next to a row, or "" for the ordinary page nobody had to classify. */

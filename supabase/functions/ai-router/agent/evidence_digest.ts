@@ -25,7 +25,7 @@
 
 import { collectSourceDates } from "../../_shared/source_dates.ts";
 import { searchAnswerCoversNothing } from "../../_shared/freshness.ts";
-import { classifySource, dateClause, hostOf, rankSources, sourceLabel, type SourceKind } from "../../_shared/source_quality.ts";
+import { classifySource, dateClause, hostOf, priceDateClause, rankSources, sourceLabel, type SourceKind } from "../../_shared/source_quality.ts";
 import { excerptForAnswer, formatEvidenceRow, formatUndatedEvidenceRow } from "./evidence_rows.ts";
 
 export type EvidenceEntry = { tool: string; result: string };
@@ -166,7 +166,7 @@ function askedForDay(entries: EvidenceEntry[]): boolean {
   return false;
 }
 
-export function buildEvidenceDigest(entries: EvidenceEntry[], options: { now?: Date } = {}): string {
+export function buildEvidenceDigest(entries: EvidenceEntry[], options: { now?: Date; question?: string } = {}): string {
   const rows = labelledRows(entries);
   const providerAnswers: string[] = [];
   for (const entry of entries.slice(-2)) {
@@ -187,9 +187,13 @@ export function buildEvidenceDigest(entries: EvidenceEntry[], options: { now?: D
     if (!row.date) return `${label}${formatUndatedEvidenceRow(item, { compact: row.compact })}`;
     return `${label}${formatEvidenceRow({ ...item, date: row.date, clear: row.clear }, { compact: row.compact })}`;
   });
-  // The date sentence, when the search asked for a day window and the newest row is older than today.
+  // The date sentence, when the search asked for a day window and the newest row is older than today -
+  // and, on a price question, when the newest price is older than its subject allows. A price is the case
+  // the day window was never going to catch: the window is what the search asked for, and the subject is
+  // what the price is. Measured on v607, the dollar answered from a page dated 2026-09-30 beside «النهاردة».
   const newest = rows.map((row) => row.date).filter(Boolean).sort().at(-1) ?? "";
-  const dated = askedForDay(entries) ? dateClause(newest, todayInCairo(options.now)) : "";
+  const priceDated = options.question ? priceDateClause(newest, todayInCairo(options.now), options.question) : "";
+  const dated = priceDated || (askedForDay(entries) ? dateClause(newest, todayInCairo(options.now)) : "");
   // The provider's own summary comes last: it is a summary, not a source.
   return [...new Set([...lines, ...providerAnswers, ...(dated ? [dated] : [])])].slice(0, DIGEST_ROWS + 3).join("\n");
 }
