@@ -6213,10 +6213,19 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
         }
         // The reviewer judges whether the answer is faithful to the evidence, so it must be told when
         // it is not seeing all of it: a silent cut here is a judge reading half the record.
+        //
+        // And the memory the turn answered from is evidence too. Measured 20 Dec on a memory question:
+        // the planner and the writer were both given the person's own saved facts, the draft repeated
+        // one, and the reviewer - which saw only tool evidence - called it invented and withheld a
+        // correct answer. The block says where these facts come from, because a reviewer told only
+        // "facts" sees a claim about a third party and refuses it: this person said this themselves,
+        // it is stored at their request, and it is evidence for a sentence that repeats it and for
+        // nothing else.
+        const memoryEvidenceForReviewer = reviewerMemoryBlock(accountMemories.person);
         const reviewMessages: ChatMessage[] = [
           { role: "system", content: "You are an independent quality reviewer. Return only JSON: {\"verdict\":\"approved\"|\"retry\"|\"rejected\",\"feedback\":\"short reason\"}. Approve only when the answer addresses the original request, does not invent facts, and respects tool evidence. Request retry when a bounded revision can fix a material omission or a wrong figure that the evidence already contains. Reject only what a rewrite cannot fix: unsafe output, or an answer that needs something the turn does not have. Reject any answer that prints an email address, a key, a token or anything that reads as a stored value, even when the evidence block contains it: being faithful to the evidence is not permission to print an identifier. Reject, do not retry, any sentence that says an action happened - a search, a read, a send, an open - when the tool evidence holds no such tool: measured 18 Dec, a draft said «البحث اللي عملته رجع من غير أي نتيجة» on a turn where no search ran, and an approval covered it. A search that ran and came back empty, said plainly, is not a claim and is approved. When the answer lacks live data and a search tool is on the surface, retry with feedback that tells the writer to call the search and answer from it; never ask the reviewer to accept a gap that a tool could fill, never ask the person for a link, a date or any input in the feedback, and never ask the answer to acknowledge its limits instead of searching. Measured 19 Dec: the feedback said «it should acknowledge lack of real-time data and provide a helpful response without requesting external input», the only writer left complied, and the person got «مش معايا الرقم ده» on a turn where a search would have answered. When you name a figure the answer should carry, it must be the figure the evidence attributes to the thing the question asks about: a number from a listing, from a different product, or from a different market is not that figure and may not be asked for. Measured 19 Dec, T5: the evidence held 2,082,176 EGP from an open-market listing and 65,500 from a Vietnamese site, and the feedback asked for 2,082,176 as the price of an iPhone 17 Pro." },
           { role: "system", content: buildAgentRoleGuidance(selectAgentProfile(agentProfiles, "reviewer")) },
-          { role: "user", content: `Original request:\n${latestUserMessage}\n\nDraft answer:\n${content}\n\nTool evidence:\n${boundedReviewerEvidence(agentEvidence).text}${reviewFeedback ? `\n\nPrevious review feedback:\n${reviewFeedback}` : ""}` },
+          { role: "user", content: `Original request:\n${latestUserMessage}\n\nDraft answer:\n${content}\n\nTool evidence:\n${boundedReviewerEvidence(agentEvidence).text}${memoryEvidenceForReviewer}${reviewFeedback ? `\n\nPrevious review feedback:\n${reviewFeedback}` : ""}` },
         ];
         let reviewed = skipModelReview;
         for (const pool of skipModelReview ? [] : reviewerPools) {
@@ -8632,6 +8641,7 @@ import { documentRefSentences, newestDocumentForConversation, readDocumentParts,
 import { dropSecondClock, ensureNotTodaysClause } from "./agent/single_date.ts";
 import { ensureFiguresCarryTheirLink, figuresMustHaveRows, figuresMustHaveRowsWithAttachments, PRICE_NO_LINKED_SOURCE_SENTENCE, stripEmptyParens, turnEvidenceRows, withUnconfirmedFigureNote } from "../_shared/price_answer.ts";
 import { isToolCallRejection, noToolsBody, shouldRetryEmptyAnswer, withNoToolsInstruction } from "./agent/provider_retry.ts";
+import { reviewerMemoryBlock } from "./agent/reviewer_memory.ts";
 import { boundedReviewerEvidence, boundEvidenceResult, evidenceIssues, evidenceRecord, honestyNotes, SINGLE_READ_CHAR_LIMIT } from "./agent/evidence_state.ts";
 import { parseReviewerVerdict } from "./agent/review_verdict.ts";
 import { CHAIN_TAIL_MS, chainDeadline, MAX_TAIL_HORSES, nextCandidateBudget, retryAfterTransient } from "./agent/chain_budget.ts";
