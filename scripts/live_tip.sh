@@ -71,6 +71,26 @@ compare_ref() {
 #      from public.deploy_log, which is what a deploy actually records.
 #   2. the per-function files scripts/deploy-functions.sh writes on a successful deploy.
 #   3. nothing - and then the branch-head comparison runs and says so.
+# A recorded sha the checkout does not have, with a verified equivalent that it does.
+#
+# Measured 20 Dec: telegram-webhook was recorded as deployed at 1be9eaf0, a branch that was cut from
+# 4e7fd3b5, carried one change, and was never pushed - so the sha exists nowhere and this check refused
+# every publish of that function from 17 Dec onwards. The refusal was right (passing blind is how five
+# branches went through on 16 Dec) but it made the door people actually use unpublishable.
+#
+# So the equivalence is written down and checked, not assumed: scripts/deploy-equivalents.txt holds
+# "<recorded-sha> <equivalent-sha> <how it was verified>" lines, and the equivalent has to be a commit in
+# this checkout AND in the change's history. A row with no equivalent still refuses exactly as before.
+equivalents_file="$repo/scripts/deploy-equivalents.txt"
+equivalent_for() {
+  [ -f "$equivalents_file" ] || return 1
+  awk -v want="$1" '$1 == want { print $2; exit }' "$equivalents_file"
+}
+note_for() {
+  [ -f "$equivalents_file" ] || return 1
+  awk -v want="$1" '{ if ($1 == want) { $1=""; $2=""; sub(/^[ \t]+/, ""); print; exit } }' "$equivalents_file"
+}
+
 shas_file="${DEPLOYED_SHAS_FILE:-$(git -C "$repo" rev-parse --absolute-git-dir)/deploy-shas.txt}"
 if [ -f "$shas_file" ]; then
   checked=0
@@ -80,8 +100,14 @@ if [ -f "$shas_file" ]; then
     [ -n "${fn:-}" ] || continue
     if [ -n "$only" ] && [ "$fn" != "$only" ]; then continue; fi
     if ! git -C "$repo" cat-file -e "$deployed^{commit}" 2>/dev/null; then
-      echo "$fn is recorded as deployed at $deployed ($shas_file), a commit this checkout does not have - refusing rather than passing blind"
-      exit 1
+      equivalent="$(equivalent_for "$deployed" || true)"
+      if [ -n "${equivalent:-}" ] && git -C "$repo" cat-file -e "$equivalent^{commit}" 2>/dev/null; then
+        echo "  $fn: recorded at $deployed, which this checkout does not have; the verified equivalent $equivalent is used instead ($(note_for "$deployed"))"
+        deployed="$equivalent"
+      else
+        echo "$fn is recorded as deployed at $deployed ($shas_file), a commit this checkout does not have - refusing rather than passing blind"
+        exit 1
+      fi
     fi
     checked=$((checked + 1))
     if git -C "$repo" merge-base --is-ancestor "$deployed" "$target" 2>/dev/null; then

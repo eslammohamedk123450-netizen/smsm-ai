@@ -1,0 +1,6 @@
+# A recorded deploy sha this repo does not have, and the commit that stands for the same content.
+#
+# Each line: <recorded-sha> <equivalent-sha> <how it was verified>
+# The equivalent must be a commit in the checkout and in the change's history; a sha with no line here
+# is refused exactly as before. Nothing is assumed: the note says what was measured.
+1be9eaf0 fb37e0b5 telegram-webhook v200: the recorded sha was a branch cut from 4e7fd3b5 carrying one change and never pushed, so it exists in no clone. Rebuilt as 30b86d65 = 4e7fd3b5 + cherry-pick fb37e0b5, and measured against the served bytes: all 87 modules of that tree's telegram-webhook graph appear verbatim in the deployed body, 0 missing. fb37e0b5 is the commit of the one change, and both it and its base 4e7fd3b5 are in this checkout, so the comparison runs on the content that actually serves.
