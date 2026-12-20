@@ -134,7 +134,9 @@ if [ "$mode" = "worktree" ]; then
 else
   sha="$(git rev-parse "$rev")" || { echo "gate: cannot resolve $rev" >&2; exit 2; }
   tree="$(mktemp -d)"
-  trap 'rm -rf "$tree"' EXIT
+  # One EXIT trap for the whole gate: a second `trap ... EXIT` replaces this one, and the extraction
+  # directory would be left behind. Measured on 20 Dec: a successful run leaked one /tmp dir that way.
+  trap 'rm -rf "$tree"; rm -f "${migration_summary:-}"' EXIT
   git archive "$sha" | tar -x -C "$tree" || { echo "gate: cannot extract $sha" >&2; exit 2; }
   record="$(git rev-parse --absolute-git-dir)/gate/$(git rev-parse --short "$sha").txt"
   live_tip_target="$sha"
@@ -258,17 +260,32 @@ dev_branch() {
       return 1
     fi
     rollback_points_file="$rollback_points_path"
+    # Cleared first: a refused rollback must not leave a previous run's point lying where the record reads.
+    : > "$(git -C "$repo_root" rev-parse --absolute-git-dir)/gate-rollback.txt"
     echo "recorded points for $gate_function ($(grep -c . "$rollback_points_file") comparable):"
     sed 's/^/  /' "$rollback_points_file"
     points="$rollback_points_file"
   fi
+  # The check's own output is printed unchanged and kept: the line that says which point matched is the
+  # evidence the record needs.
+  local out="" status=0
   if [ -n "$branch_name" ]; then
-    sh "$repo_root/scripts/dev_branch_check.sh" --repo "$repo_root" --rev "$sha" \
-      --dev "${DEV_REF:-origin/dev}" --branch "origin/${branch_name}" ${points:+--rollback-points "$points"}
+    out="$(sh "$repo_root/scripts/dev_branch_check.sh" --repo "$repo_root" --rev "$sha" \
+      --dev "${DEV_REF:-origin/dev}" --branch "origin/${branch_name}" ${points:+--rollback-points "$points"} 2>&1)" || status=$?
   else
-    sh "$repo_root/scripts/dev_branch_check.sh" --repo "$repo_root" --rev "$sha" \
-      --dev "${DEV_REF:-origin/dev}" ${points:+--rollback-points "$points"}
+    out="$(sh "$repo_root/scripts/dev_branch_check.sh" --repo "$repo_root" --rev "$sha" \
+      --dev "${DEV_REF:-origin/dev}" ${points:+--rollback-points "$points"} 2>&1)" || status=$?
   fi
+  [ -n "$out" ] && printf '%s\n' "$out"
+  [ "$status" -ne 0 ] && return 1
+  if [ "$rollback_flag" = "1" ]; then
+    # This function runs inside step()'s command substitution, so nothing it sets survives to the record
+    # block at the end of the gate. The point that matched is written where that block can read it.
+    # The points file itself is the publish's (step zero wrote it), so it is not removed here.
+    printf '%s\n' "$out" | sed -n 's/^ *tree \(.*\) is a recorded point: \(.*\)$/\1 \2/p' \
+      > "$(git -C "$repo_root" rev-parse --absolute-git-dir)/gate-rollback.txt"
+  fi
+  return 0
 }
 step "the publish comes from a branch that is in dev" dev_branch
 # A rollback file in supabase/migrations would execute as a migration on the next push.
@@ -452,10 +469,8 @@ if [ -n "$record" ]; then
   # is evidence added beside them, not a change to their shape.
   if [ "$rollback_flag" = "1" ]; then
     rb_tree="$(git -C "$repo_root" rev-parse "$sha^{tree}" 2>/dev/null || echo '?')"
-    # The step runs in a subshell, so what it sets does not come back here: the path, not the variable
-    # the step fills, is what this line reads.
-    rb_point="$(awk -v t="$rb_tree" '($1 == t) || (length($1) < 40 && index(t, $1) == 1) { print; exit }' \
-      "$rollback_points_path" 2>/dev/null || true)"
+    # The step runs in a subshell, so the point it matched is written to a file it leaves for this block.
+    rb_point="$(cat "$(git -C "$repo_root" rev-parse --absolute-git-dir)/gate-rollback.txt" 2>/dev/null || true)"
     printf 'ROLLBACK %s tree=%s point=%s\n' "$gate_function" "$rb_tree" "${rb_point:-<none>}" >> "$record"
   fi
   printf '== record written: %s\n' "$record"

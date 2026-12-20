@@ -44,7 +44,9 @@ Written after the 02:00 outage on 13 Dec 2026, when a feature lane deployed `ai-
    Budget about two minutes at 3am and run it. Do not call the vendor CLI directly to skip the wait: a
    rollback made outside the wrapper is the outage described below with an extra step.
 
-   **The gate itself needs no token and no network.** It reads the tree, `.git/deploy-shas.txt` and,
+   **The gate itself needs no token and no network.** (Precisely: "offline" here means it needs no token
+   and does not go red without a network - not that it makes no network calls at all. In commit mode it
+   still tries a `git fetch` of the refs it compares, and ignores a failure.) It reads the tree, `.git/deploy-shas.txt` and,
    for a rollback, `.git/rollback-points.txt`. Those two files are written by the publish, before the
    gate: `scripts/deploy-functions.sh` refreshes them from `deploy_log` as its step zero (it needs
    `SUPABASE_ACCESS_TOKEN`, or `SUPABASE_ACCESS_TOKEN_FILE`), and it runs the gate itself when the
