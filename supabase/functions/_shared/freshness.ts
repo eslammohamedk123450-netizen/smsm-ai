@@ -285,14 +285,7 @@ export function resolveFreshnessClaim(input: { content: string; sourceDate: stri
   // clause added to a reply that already had the day - are all shapes two writers produce.
   const base = stripModelDates(content);
   const stripped = base !== content;
-  if (!(input.ageDays > 0)) {
-    // Not stale, and the date rule still runs: one writer means the model's date never survives, and
-    // the source's day is stated in its place. Measured on v649, request 474e3f1c: a reply opened
-    // «النهاردة الإثنين 21 ديسمبر 2026» because the strip only ran when the figure was stale.
-    const dated = dateFreshSentences(base, input.sourceDate, input.priceQuestion);
-    if (dated.changed || stripped) return { text: dated.text, outcome: "dated" };
-    return { text: base, outcome: "clean" };
-  }
+  if (!(input.ageDays > 0)) return { text: base, outcome: stripped ? "clean" : "clean" };
   if (input.priceQuestion && input.ageDays < 30) {
     const dated = dateFreshSentences(base, input.sourceDate, true);
     if (dated.changed || stripped) return { text: dated.text, outcome: "dated" };
