@@ -6048,7 +6048,7 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
       // malformed, and this fallback answered «مش معايا وصول للكالندر بتاعك» about a connected
       // calendar - a confident statement about his own account that nothing had checked. The honest
       // ending for a tool turn that ran nothing is the no-tool sentence, not an invented reason.
-      const toolWorkUnmet = toolWorkRequiredFor(stripVoiceMarker(latestUserMessage), routeDecision.door)
+      const toolWorkUnmet = toolWorkRequiredFor(stripVoiceMarker(latestUserMessage), routeDecision.door, { documentProvided: Boolean(pendingDocument || storedFileText) })
         && completedToolSteps === 0;
       if (toolWorkUnmet) {
         console.warn(JSON.stringify({ fn: "ai-router", direct_answer_fallback: "refused_for_tool_turn", planner_failure_detail: lastPlannerFailureDetail }));
@@ -6247,7 +6247,7 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
       answer: content,
       // The words, or the family the model itself opened: a door call is the model saying this turn
       // needs that family, so answering with no step leaves the requirement it named unmet.
-      toolWorkRequired: toolWorkRequiredFor(stripVoiceMarker(latestUserMessage), routeDecision.door),
+      toolWorkRequired: toolWorkRequiredFor(stripVoiceMarker(latestUserMessage), routeDecision.door, { documentProvided: Boolean(pendingDocument || storedFileText) }),
       writtenDeliverable,
     });
     if (noToolCompletion) {
@@ -7841,11 +7841,18 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
     // A turn that serves the refusal sentence is not a success, whatever the loop reported. The row
     // is what a reader uses to say what happened; "success" on a refusal is the defect that muddled
     // 18:13 tonight.
-    const servedRefusal = Boolean(operationalReply && !figureGateServedHonestSentence) || noToolCompletion;
+    // A turn the reviewer approved, whose answer was served, is not a refusal whatever the loop
+    // counted. Measured 21 Dec on two invoice turns: the reply carried the file's own total and due
+    // date, the verdict was `approved`, `withheld_by` was null - and the row said
+    // `no_tool_ran_refusal`, which is the row every monitor and the benchmark's own reason string
+    // read. A row that calls a delivered answer a refusal is a row lying about a success, and it
+    // makes a real failure indistinguishable from a healthy turn.
+    const noToolRefusal = noToolCompletion && !(reviewVerdict === "approved" && withheldBy === null);
+    const servedRefusal = Boolean(operationalReply && !figureGateServedHonestSentence) || noToolRefusal;
     await recordEvent(
       selected?.model ?? null,
       servedRefusal ? "error" : "success",
-      servedRefusal ? (noToolCompletion ? "no_tool_ran_refusal" : "agent_operational_outcome") : null,
+      servedRefusal ? (noToolRefusal ? "no_tool_ran_refusal" : "agent_operational_outcome") : null,
     );
     const billing = await finalizeBilling(billingCandidate, content, agentWorkspaceStatus === "cancelled" ? "client_cancelled" : "agent", Boolean(billingCandidate));
     // One answer to "did this turn deliver", shared by the envelope and the records. A withheld answer

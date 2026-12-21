@@ -183,7 +183,18 @@ export const NOT_REACHED_FROM_CHAT: Record<string, string> = {
  * the model opened the calendar, ran no tool, and answered «حساب جوجل كالندر مش مربوط لسه» as if it
  * had looked. The words had not matched, so this guard had nothing to refuse and the sentence shipped.
  */
-export function toolWorkRequiredFor(message: string, doorFamilies: string[] = []): boolean {
+export function toolWorkRequiredFor(
+  message: string,
+  doorFamilies: string[] = [],
+  options: { documentProvided?: boolean } = {},
+): boolean {
+  // A file that arrived with the message is the source itself, and no tool produces it. Measured
+  // 21 Dec, T4: an invoice came in the message, the writer read it and answered with its total and
+  // due date, and the loop - told the turn needed tool work - recorded `rejected_prose_answer` and
+  // closed the turn as `no_tool_ran_refusal`. The reply was right, the reviewer approved it, and the
+  // row said failure: every monitor reads those rows, so a healthy turn looked broken and a broken
+  // one looked the same.
+  if (options.documentProvided) return false;
   if (needsToolWork(message)) return true;
   return doorFamilies.length > 0;
 }
