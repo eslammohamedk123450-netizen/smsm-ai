@@ -577,15 +577,19 @@ async function handleModelHealthCheckRequest(request: Request): Promise<Response
   catch { return jsonResponse({ error: "Model test failed." }, 500); }
 }
 
-Deno.serve(async (request: Request) => {
-  const configuredOrigins = Deno.env.get("WEB_CORS_ORIGIN") ?? "";
-  const preflight = handleCorsPreflight(request, configuredOrigins);
-  if (preflight) return preflight;
-  let response: Response;
-  try {
-    response = await handleModelHealthCheckRequest(request);
-  } catch {
-    response = jsonResponse({ error: "Model health check failed." }, 500);
-  }
-  return withCors(request, response, configuredOrigins);
-});
+// Served only when this file is the entrypoint. Without the guard, importing it from a test binds port
+// 8000, and the gate passes only because it runs with -A: the defect hid behind the gate. Measured 21 Dec.
+if (import.meta.main) {
+  Deno.serve(async (request: Request) => {
+    const configuredOrigins = Deno.env.get("WEB_CORS_ORIGIN") ?? "";
+    const preflight = handleCorsPreflight(request, configuredOrigins);
+    if (preflight) return preflight;
+    let response: Response;
+    try {
+      response = await handleModelHealthCheckRequest(request);
+    } catch {
+      response = jsonResponse({ error: "Model health check failed." }, 500);
+    }
+    return withCors(request, response, configuredOrigins);
+  });
+}

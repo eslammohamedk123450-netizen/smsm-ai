@@ -9,9 +9,15 @@
 # Two tokens, two permissions: reading what a function serves needs edge_functions_write, writing the row
 # needs database access. Measured 21 Dec - each token answers 403 on the other half.
 #
-# usage: deploy-row.sh <slug> <sha> <lane> <note>
+# usage: deploy-row.sh [--dry-run] <slug> <sha> <lane> <note>
+#
+# --dry-run builds the row and prints it without writing. Added 21 Dec after two test runs wrote two rows
+# for one publish on the live table: a script that is tested against the ledger it guards is a script that
+# edits the ledger while it is being checked.
 set -uo pipefail
 
+dry=0
+if [ "${1:-}" = "--dry-run" ]; then dry=1; shift; fi
 slug=${1:-}
 sha=${2:-}
 lane=${3:-$slug}
@@ -66,6 +72,10 @@ esc() { printf '%s' "$1" | sed "s/'/''/g"; }
 # same next id and one of them lost its row. The sequence is set to max(id) first, because rows written by
 # hand carried explicit ids and left it behind.
 query "select setval('deploy_log_id_seq', greatest((select coalesce(max(id),0) from deploy_log), 1)) as v" > /dev/null
+if [ "$dry" = "1" ]; then
+  echo "deploy-row --dry-run: would write slug=$slug sha=$sha version=$version corrects=$corrects_sql bytes=$ezbr note=$note"
+  exit 0
+fi
 result=$(query "insert into deploy_log (slug, sha, version, lane, note, deployed_at, corrects_version, ezbr_sha256) values ('$(esc "$slug")', '$(esc "$sha")', $version, '$(esc "$lane")', '$(esc "$note")', now(), $corrects_sql, '$ezbr') returning id")
 case "$result" in
   *'"id"'*) echo "deploy-row: row written for $slug v$version ($sha), bytes $ezbr"; exit 0 ;;
