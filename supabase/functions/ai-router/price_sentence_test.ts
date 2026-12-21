@@ -1,0 +1,110 @@
+// The price answer is built by code from the row, and an empty price reply fails here.
+//
+// Measured on the live build, 21 Dec, v667 turn `83155bd9`: a price question came back as «(url)» under a
+// sources line - the model wrote the price, three guards edited its sentence, and the body that survived
+// said nothing. Owner's ruling the same day: the price path does not pass the freshness gate, and the
+// sentence is composed from the kept row - the figure, its unit, the source, the source's date - so the
+// model has no say in it. What has no row behind it is not said.
+//
+// These tests hold the composed sentence, not a call: the last test is the one the owner named, that a
+// price turn never serves an empty body while a kept row carries a figure.
+
+import { assertEquals, assertMatch, assertStringIncludes } from "jsr:@std/assert@1";
+import { buildPriceSentence, PRICE_NO_FIGURE_SENTENCE } from "../_shared/price_sentence.ts";
+
+const ROW = {
+  url: "https://www.youm7.com/story/2026/12/20/dollar",
+  title: "الدولار يسجل 54.02 جنيه اليوم - اليوم السابع",
+  published: "2026-12-20",
+};
+
+Deno.test("a kept figure becomes one sentence with the number, the unit, the source and the source's date", () => {
+  const sentence = buildPriceSentence({
+    figures: [{ value: "54.02", url: ROW.url }],
+    rows: [ROW],
+  });
+  assertEquals(sentence.kind, "figure");
+  assertEquals(sentence.figure, "54.02");
+  assertEquals(sentence.source, "youm7.com");
+  assertEquals(sentence.date, "2026-12-20");
+  assertStringIncludes(sentence.text, "54.02 جنيه");
+  assertStringIncludes(sentence.text, "youm7.com");
+  // The date is the source's, in the Arabic a person reads - not an ISO field inside a sentence.
+  assertStringIncludes(sentence.text, "بتاريخ ٢٠ ديسمبر");
+  assertStringIncludes(sentence.text, ROW.url);
+});
+
+Deno.test("a row that states no date gets no date, and the sentence says so", () => {
+  const sentence = buildPriceSentence({
+    figures: [{ value: "270", url: "https://example.com/iron" }],
+    rows: [{ url: "https://example.com/iron", title: "سعر الحديد", published: "" }],
+  });
+  assertEquals(sentence.kind, "figure");
+  assertEquals(sentence.date, null);
+  assertStringIncludes(sentence.text, "270 جنيه");
+  assertStringIncludes(sentence.text, "من غير تاريخ ظاهر على الصفحة");
+  // No clock is not a source: a sentence with no dated row names no date and no day-word.
+  assertEquals(/\d{4}-\d{2}-\d{2}/u.test(sentence.text), false);
+  assertEquals(/(?:النهاردة|النهارده|اليوم)/u.test(sentence.text), false);
+});
+
+Deno.test("a figure whose page is not in the kept rows is not said at all", () => {
+  const sentence = buildPriceSentence({
+    figures: [{ value: "54.02", url: "https://nowhere.example/x" }],
+    rows: [ROW],
+  });
+  assertEquals(sentence.kind, "none");
+  assertEquals(sentence.text, PRICE_NO_FIGURE_SENTENCE);
+  assertEquals(sentence.figure, null);
+});
+
+Deno.test("no figures means the sentence that says there is no figure", () => {
+  const sentence = buildPriceSentence({ figures: [], rows: [ROW] });
+  assertEquals(sentence.kind, "none");
+  assertEquals(sentence.text, PRICE_NO_FIGURE_SENTENCE);
+  assertMatch(sentence.text, /مفيش رقم سعر/u);
+});
+
+Deno.test("two figures that differ are said as two, each with its own source", () => {
+  const sentence = buildPriceSentence({
+    figures: [
+      { value: "54.02", url: ROW.url },
+      { value: "54.16", url: "https://www.almasryalyoum.com/news/details/1" },
+    ],
+    rows: [
+      ROW,
+      { url: "https://www.almasryalyoum.com/news/details/1", title: "الدولار اليوم", published: "2026-12-20" },
+    ],
+  });
+  assertEquals(sentence.kind, "range");
+  assertStringIncludes(sentence.text, "مختلفين");
+  assertStringIncludes(sentence.text, "54.02");
+  assertStringIncludes(sentence.text, "54.16");
+  assertStringIncludes(sentence.text, "youm7.com");
+  assertStringIncludes(sentence.text, "almasryalyoum.com");
+});
+
+Deno.test("the same figure on two pages is one sentence, not a range against itself", () => {
+  const second = { url: "https://www.almasryalyoum.com/news/details/1", title: "الدولار", published: "2026-12-20" };
+  const sentence = buildPriceSentence({
+    figures: [{ value: "54.02", url: ROW.url }, { value: "54.02", url: second.url }],
+    rows: [ROW, second],
+  });
+  assertEquals(sentence.kind, "figure");
+  assertEquals(sentence.text.split("54.02").length - 1, 1);
+});
+
+Deno.test("a price turn never serves an empty body: the sentence is there with a row, and the honest one without", () => {
+  // The owner's test, 21 Dec: «لفة سعر ترجع رقم وتاريخ ومصدر، أو جملة صريحة إنه مفيش رقم. الرد الفاضي
+  // يسقط التست.» The composed text is what is served on this path, so the assertion is on it: no branch
+  // returns an empty or whitespace-only body.
+  const withFigure = buildPriceSentence({ figures: [{ value: "50.85", url: ROW.url }], rows: [ROW] });
+  const withoutFigure = buildPriceSentence({ figures: [], rows: [ROW] });
+  for (const sentence of [withFigure, withoutFigure]) {
+    assertEquals(sentence.text.trim().length > 0, true, "a price turn served an empty body");
+  }
+  assertStringIncludes(withFigure.text, "50.85");
+  assertStringIncludes(withFigure.text, "youm7.com");
+  assertStringIncludes(withFigure.text, "٢٠ ديسمبر");
+  assertEquals(withoutFigure.text, PRICE_NO_FIGURE_SENTENCE);
+});

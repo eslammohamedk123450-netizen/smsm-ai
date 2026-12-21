@@ -35,7 +35,7 @@ import { buildGoalsLine, buildGoalsPrompt, buildPersonaPrompt } from "../_shared
 import { loadSkillCostGate } from "../_shared/skill_cost_gate.ts";
 import { buildDeliveryDirective } from "../_shared/file_and_link_intent.ts";
 import { answerVaultChatQuestion, vaultChatInstruction } from "../_shared/vault_chat_context.ts";
-import { buildEgyptGrounding, detectEgyptIntent, figuresFromSearchResults, type EgyptGrounding } from "../_shared/egypt_grounding.ts";
+import { buildEgyptGrounding, detectEgyptIntent, figuresFromSearchResults, publishedDate, type EgyptGrounding } from "../_shared/egypt_grounding.ts";
 import { buildLearnedSkillsContext, extractExplicitSkillLearningRequest, makeSkillTitle, searchLearnedSkills, storeLearnedSkillCandidate } from "../_shared/learned_skills.ts";
 import { normalizeFeatureKey } from "../_shared/prompt_keys.ts";
 import { capabilityDeclaredByAnyModel, capabilityForMime, modelCapabilitiesForAttachments, supportsModelCapabilities, type ModelCapability } from "../_shared/model_capabilities.ts";
@@ -7114,49 +7114,51 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
         });
       }
     }
-    // A price answer's number and its link are one sentence. The block gives every line a URL and says
-    // every number must carry it, and the live reply printed the number with no link (16 Dec): a prompt
-    // rule is what already failed, so this is a check on the composed sentence. A price figure with no
-    // link on its line takes the link of the source line its number came from; a price figure that
-    // appears in no source line loses its sentence, because there is no page behind it to point at.
+    // The price answer is a sentence the code writes, from the row the turn kept.
+    //
+    // Measured on v667, `83155bd9`: the model wrote the price, the figure gate rewrote the sentence onto its
+    // link, the freshness band cut it, and the person got «(url)» under a sources line. Three guards edited
+    // the model's answer and the answer that came out said nothing. Owner's ruling, 21 Dec: on this path the
+    // sentence is composed from {the figure, its unit, the source, the source's date}, the model has no say
+    // in it, and the price path does not pass the freshness gate at all. A sentence built from the row cannot
+    // lose its figure, because the figure is its input; a turn with no sourced figure serves the sentence
+    // that says so instead of nothing.
     // A price question is a price question whether the grounding block ran or the loop searched for it.
     const priceIntentThisTurn = egyptGrounding?.kind === "price" || egyptIntent?.kind === "price";
     if (
-      loopResult.status === "completed" && priceIntentThisTurn && withheldBy === null &&
+      loopResult.status === "completed" && priceIntentThisTurn &&
       !agentCancellationObserved && !(await checkAgentCancellation())
     ) {
-      // The list is the pages this turn's own search returned. When the turn searched nothing there is
-      // no page behind any number, and an empty list is the honest input: the guard then drops the
-      // price sentences and the person gets the sentence that says so.
-      const searchedFigures = figuresFromSearchResults(searchResultsThisTurn());
-      const offeredFigures = searchedFigures.length > 0 ? searchedFigures : (egyptGrounding?.figures ?? []);
-      const linked = ensureFiguresCarryTheirLink(content, offeredFigures);
-      if (linked.rewritten > 0 || linked.unconfirmed > 0) {
-        // A dropped figure leaves nothing sourced to stand on, so the person gets the honest sentence
-        // and not a paragraph that talks around the missing price. Measured 16 Dec: the figure went,
-        // the paragraph stayed, and the turn then closed as "I understood but did not do it" - a
-        // machine sentence about a turn where we did the work and refused an unsourced number.
-        // One line says the figure is not confirmed; the reply itself is untouched. The sentence that
-        // used to replace it is kept only for a turn whose body is empty for some other reason, which
-        // is now the only case it is true of.
-        // The note is about a figure that stands on nothing. When another sentence in the same reply
-        // was rewritten onto its source, the blanket sentence called a sourced number unconfirmed:
-        // measured on v648, `c0e93e04` - «الرقم ده مش متأكد منه» under a number that carried its own
-        // page and its date. Restored 21 Dec after the revert took it out with the date work.
-        const after = (linked.unconfirmed > 0 && linked.rewritten === 0) || linked.emptied
-          ? withUnconfirmedFigureNote(linked.text, FIGURE_UNCONFIRMED_NOTE)
-          : linked.text;
-        await recordAnswerGate(
-          "price_figure_link",
-          content,
-          after,
-          `rewritten=${linked.rewritten} unconfirmed=${linked.unconfirmed} offered=${offeredFigures.length} from=${searchedFigures.length > 0 ? "turn_search" : "egypt_block"}`,
-        );
-        content = after;
-        figureGateServedHonestSentence = true;
-      }
+      // The rows are the pages this turn's own search returned, each with the date the search gave it. When
+      // the turn searched nothing there is no page behind any number, and an empty list is the honest input:
+      // the sentence then says there is no figure. The reviewer's withholding is not hidden by this: the
+      // sentence stands on a row, so it is served, and the row below records that a draft was withheld.
+      const searched = searchResultsThisTurn();
+      const searchedFigures = figuresFromSearchResults(searched);
+      const figures = searchedFigures.length > 0 ? searchedFigures : (egyptGrounding?.figures ?? []);
+      const rows = searched.length > 0
+        ? searched
+          .map((item) => ({
+            url: String((item as { url?: unknown }).url ?? "").trim(),
+            title: String((item as { title?: unknown }).title ?? "").trim(),
+            published: publishedDate((item as { published_date?: unknown }).published_date) ?? "",
+          }))
+          .filter((row) => row.url.length > 0)
+        : (egyptGrounding?.rows ?? []);
+      const composed = buildPriceSentence({ figures, rows });
+      await recordAnswerGate(
+        "price_sentence_by_code",
+        content,
+        composed.text,
+        `kind=${composed.kind} figure=${composed.figure ?? "none"} source=${composed.source ?? "none"} date=${composed.date ?? "none"} figures=${figures.length} rows=${rows.length} from=${searchedFigures.length > 0 ? "turn_search" : "egypt_block"} reviewer_withheld=${withheldBy ?? "none"}`,
+      );
+      content = composed.text;
+      freshnessOutcome = "price_sentence_by_code";
+      figureGateServedHonestSentence = true;
     }
-    if (loopResult.status === "completed" && withheldBy === null && !agentCancellationObserved) {
+    // The price path is not here: its sentence was composed from the row a step above, and dating or cutting
+    // it again is what emptied it on v667.
+    if (loopResult.status === "completed" && withheldBy === null && !agentCancellationObserved && !priceIntentThisTurn) {
       const newest = answerFreshnessDate(content, evidenceRows(), freshnessNewest());
       if (newest && daysBetween(newest.date, todayInCairo()) > 0) {
         if (claimsFreshWording(content)) {
@@ -9109,7 +9111,8 @@ import { toolTiming, ToolStartQueue } from "./agent/tool_timing.ts";
 import { applyPolicyToSearchRows, nextSearchRefused, type SearchRow } from "./agent/search_policy_step.ts";
 import { searchTimeRange } from "../_shared/search_range.ts";
 import { recordDocumentFailure } from "../_shared/document_failure_record.ts";
-import { ensureFiguresCarryTheirLink, figuresMustHaveRows, figuresMustHaveRowsWithAttachments, PRICE_NO_LINKED_SOURCE_SENTENCE, stripEmptyParens, turnEvidenceRows, withUnconfirmedFigureNote } from "../_shared/price_answer.ts";
+import { buildPriceSentence } from "../_shared/price_sentence.ts";
+import { figuresMustHaveRows, figuresMustHaveRowsWithAttachments, PRICE_NO_LINKED_SOURCE_SENTENCE, stripEmptyParens, turnEvidenceRows, withUnconfirmedFigureNote } from "../_shared/price_answer.ts";
 import { isToolCallRejection, noToolsBody, shouldRetryEmptyAnswer, withNoToolsInstruction } from "./agent/provider_retry.ts";
 import { reviewerMemoryBlock } from "./agent/reviewer_memory.ts";
 import { boundedReviewerEvidence, boundEvidenceResult, evidenceIssues, evidenceRecord, honestyNotes, SINGLE_READ_CHAR_LIMIT } from "./agent/evidence_state.ts";
