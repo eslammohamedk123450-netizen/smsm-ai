@@ -189,13 +189,17 @@ async function dropProbeSourced(
     if (sources.length > 0) {
       const { data: conversations, error: conversationError } = await supabase
         .from("suly_conversations")
-        .select("id, title, is_test")
+        .select("id, is_test")
         .in("id", sources);
       if (conversationError) throw new Error(conversationError.message);
       for (const row of (Array.isArray(conversations) ? conversations : []) as Record<string, unknown>[]) {
         const id = String(row.id ?? "");
-        const title = String(row.title ?? "").toLowerCase();
-        if (row.is_test === true || title.includes("harness")) testSources.add(id);
+        // The flag the harness sets, and nothing about the words in the conversation. A title is the
+        // first message (`telegram-webhook/handler.ts:472`), so «إيه رأيك في الharness الجديد؟» from a
+        // real person made every memory of that conversation disappear on 21 Dec. The writer was
+        // fixed first and this lock kept the same hole; a second lock that catches real memories is
+        // worse than no second lock.
+        if (row.is_test === true) testSources.add(id);
       }
     }
     return memories.filter((memory) => {
