@@ -97,6 +97,8 @@ fi
 
 failures=0
 steps_run=0
+skipped=0
+skipped_names=""
 # The count the gate tells on itself. It comes from this file's own step lines, so a green cannot
 # claim ten and run six: every step prints its index as it starts, and the record carries the names.
 steps_expected="$(grep -cE '^step ' "$0" 2>/dev/null || true)"
@@ -110,7 +112,16 @@ step() {
   printf '== [%s/%s] %s ... ' "$steps_run" "$steps_expected" "$name"
   local out
   local started=$SECONDS
-  if out="$(cd "$tree" && "$@" 2>&1)"; then
+  local code=0
+  out="$(cd "$tree" && "$@" 2>&1)" || code=$?
+  if [ "$code" = "3" ]; then
+    # 3 is the step saying it did not run: a step that cannot run is not a step that passed, and the
+    # record names it so a green cannot be read as fifteen.
+    skipped=$((skipped + 1))
+    skipped_names="${skipped_names}${name}
+"
+    printf 'SKIPPED (%s)\n' "$(printf '%s' "$out" | head -1)"
+  elif [ "$code" = "0" ]; then
     printf 'PASS (%ss)\n' "$((SECONDS - started))"
   else
     printf 'FAIL (%ss)\n' "$((SECONDS - started))"
@@ -410,6 +421,19 @@ step "every test under supabase/functions" "$deno_bin" test -A --node-modules-di
 # the history is repaired, which is how a guard gets skipped. Only a version missing beyond them is
 # red. An absent or empty snapshot is red, never green: "I could not see the list" is not "nothing is
 # missing", and that is the in=0/out=0 lesson in one line.
+# The harness gate: four replies a person would recognise, sent through the door, read the way he reads
+# them. It is the only step that needs the network and a token, so it runs when they are given and says
+# so when they are not - a step that stayed quiet about a missing token would be the shape this gate was
+# built to refuse. Wired 21 Dec after the owner found it written and connected to nothing.
+harness_gate() {
+  if [ "${HARNESS_ACCESS_TOKEN:-}" = "" ] || [ "${SUPABASE_MANAGEMENT_TOKEN:-}" = "" ] || [ "${HARNESS_USER_ID:-}" = "" ]; then
+    printf 'SKIPPED (no harness env: needs SUPABASE_URL, SUPABASE_ANON_KEY, HARNESS_ACCESS_TOKEN, SUPABASE_MANAGEMENT_TOKEN, HARNESS_USER_ID)\n'
+    return 3
+  fi
+  [ "$gate_function" = "ai-router" ] || { printf 'SKIPPED (not an ai-router publish)\n'; return 3; }
+  node scripts/harness-gate.mjs
+}
+
 migration_tree() {
   local snapshot="scripts/schema-migrations.txt" baseline="scripts/migration-tree-baseline.txt"
   local recorded tree_versions missing line version new=0 known=0
@@ -460,6 +484,7 @@ EOF
 }
 migration_summary="$(mktemp)"
 step "every migration the snapshot records has a file in the tree" migration_tree
+step "the harness gate: four replies through the door" harness_gate
 printf '   %s\n' "$(cat "$migration_summary" 2>/dev/null)"
 
 

@@ -4598,6 +4598,10 @@ export async function handleRequest(req: Request, turnClock: TurnClock = createT
      * The figure guard needs the pages the model read, not a summary of them: the price has to be read
      * off the same row whose url it will be cited with.
      */
+    // The rows the source policy accepted, by url. The evidence entry keeps the search's own answer,
+    // written before the policy ran, so reading it back hands out the rows the policy refused: the
+    // reviewer saw eg.opensooq.com - a sales listing the policy drops by name - printed as source one.
+    const acceptedSearchUrls = new Set<string>();
     const searchResultsThisTurn = (): Array<Record<string, unknown>> => {
       const rows: Array<Record<string, unknown>> = [];
       for (const entry of agentEvidence) {
@@ -4606,7 +4610,10 @@ export async function handleRequest(req: Request, turnClock: TurnClock = createT
         try { parsed = JSON.parse(entry.result); } catch { parsed = null; }
         const data = asRecord(asRecord(parsed)?.data);
         const results = Array.isArray(data?.results) ? data!.results as Array<Record<string, unknown>> : [];
-        for (const item of results) rows.push(item);
+        for (const item of results) {
+          const url = String((item as { url?: unknown }).url ?? "").trim();
+          if (url.length > 0 && acceptedSearchUrls.has(url)) rows.push(item);
+        }
       }
       return rows;
     };
@@ -5794,6 +5801,7 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
             // which is the shape that produced the 2,082,176 EGP phone.
             searchRefusedEveryRow = nextSearchRefused(searchRefusedEveryRow, { kind: "search", refusedEveryRow: policyStep.refusedEveryRow });
             rows.splice(0, rows.length, ...policyStep.kept);
+            for (const kept of policyStep.kept) acceptedSearchUrls.add(String((kept as { url?: unknown }).url ?? "").trim());
             if (policyStep.refusedEveryRow) {
               await recordAnswerGate("search_source_policy_empty", "", "", policyStep.reason);
               await recordTurnFailure({
@@ -6517,6 +6525,7 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
                 { subject: askedSubject },
               );
               const keptUrls = new Set(policy.kept.map((verdict) => verdict.row.url));
+              for (const kept of keptUrls) acceptedSearchUrls.add(String(kept).trim());
               const newestKeptDate = policy.kept.map((verdict) => String(verdict.row.pageDate ?? verdict.row.published ?? "").trim()).filter((value) => value.length > 0).sort().at(-1) ?? "";
               // The policy's order is the order the answer reads them in: an Egyptian page ranks ahead
               // of a foreign one. Filtering the search's own order kept whichever the engine liked

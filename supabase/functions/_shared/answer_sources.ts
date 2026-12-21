@@ -61,18 +61,39 @@ export function codeSourcesBlock(rows: readonly SourceRow[], limit = 5): string 
 }
 
 /**
- * Remove a sources header the model wrote when its block carries no link.
+ * Remove the sources block the model wrote, so the code's block can stand alone.
  *
- * A block with a link is left alone: the model cited a page and the person can open it. A header whose
- * lines carry no address is what the live reply had, and it is replaced by the code's block.
+ * One rule, and it does not look at links: the header goes, the lines that are source entries go with
+ * it, and the first ordinary sentence ends the block. Two headers in one reply and a date sentence
+ * swallowed by the block both came from a rule that only removed the header when it had no link.
  */
-export function dropLinklessSourcesBlock(answer: string): { text: string; dropped: boolean } {
+const HEADER = /^\s*(?:المصادر|المصدر|Sources)\s*:?\s*$/iu;
+const ENTRY = /^\s*(?:[-•*–]|\d+[.)]|[٠-٩]+[.)]|\[)/u;
+const LINKISH = /https?:\/\/|\[[^\]]+\]\([^)]+\)/u;
+
+export function dropModelSourcesBlock(answer: string): { text: string; dropped: boolean } {
   const lines = String(answer ?? "").split("\n");
-  const at = lines.findIndex((line) => /^\s*(?:المصادر|Sources)\s*:?\s*$/u.test(line));
-  if (at < 0) return { text: String(answer ?? ""), dropped: false };
-  const tail = lines.slice(at).join("\n");
-  if (/https?:\/\//u.test(tail)) return { text: String(answer ?? ""), dropped: false };
-  return { text: lines.slice(0, at).join("\n").trimEnd(), dropped: true };
+  const kept: string[] = [];
+  let dropped = false;
+  let inBlock = false;
+  for (const line of lines) {
+    if (HEADER.test(line)) {
+      dropped = true;
+      inBlock = true;
+      continue;
+    }
+    if (inBlock) {
+      if (line.trim().length === 0) continue;
+      if (ENTRY.test(line) || LINKISH.test(line)) {
+        dropped = true;
+        continue;
+      }
+      inBlock = false;
+    }
+    kept.push(line);
+  }
+  const text = kept.join("\n").replace(/\n{3,}/gu, "\n\n").trimEnd();
+  return { text, dropped };
 }
 
 /** The answer with one sources block: the code's, built from the rows it used. */
@@ -80,7 +101,7 @@ export function withCodeSources(answer: string, rows: readonly SourceRow[]): { t
   const used = rowsUsedByAnswer(answer, rows);
   const block = codeSourcesBlock(used);
   if (!block) return { text: answer, changed: false };
-  const stripped = dropLinklessSourcesBlock(answer);
+  const stripped = dropModelSourcesBlock(answer);
   const body = stripped.text.trimEnd();
   const next = body.length === 0 ? block : `${body}\n\n${block}`;
   return { text: next, changed: next !== answer };
