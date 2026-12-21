@@ -1,0 +1,34 @@
+{
+ "updated_at": "2026-12-21T07:43:51.505Z",
+ "reason": "seeded from live v652 (5bd3093a) on 21 Dec",
+ "criteria": {
+  "dollar": {
+   "passed": false,
+   "describe": "رقم، وتاريخه، ولينك",
+   "says": "الدولار بكام النهاردة؟",
+   "reply": "النهاردة الإثنين 21 ديسمبر 2026، سعر الدولار في بنك الإسكندرية54.03 جنيه للشراء و54.13 جنيه للبيع (اليوم السابع). المصادر:\n- قبل بدء التداول.. اعرف سعر الدولار بكام مقابل الجنيه اليوم الاثنين — (2026-12-21)",
+   "at": "2026-12-21T07:43:51.505Z"
+  },
+  "image": {
+   "passed": true,
+   "describe": "صورة فعلية، مش وعد بصورة",
+   "says": "اعملي صورة لبيت على البحر وقت الغروب",
+   "reply": "مش قدرت أجهز الطلب ده كويس، فمش هأدّيك إجابة ناقصة. قوللي تاني وأنا أعيده. الملف جاهز، حمّله من هنا:\n[suly-image.png](https://razvryvazmqvvqkzetuo.supabase.co/storage/v1/object/sign/suly-media/4cd22699-aaf6-4da9-9ef7-7674fe06834a/general/36934944-d222-4587-a050-b8cb23ceacf9.png?token=eyJraWQiOiJlMWQ4MGNjZS0zZjA4LTRmMjItYTc3Ni02ZmM5MjkyZTYxNTQiLCJhbGciOiJIUzUxMiJ9.eyJ1cmwiOiJzdWx5LW1lZGlhLzRjZDIyNjk5LWFhZjYtNGRhOS05ZWY3LTc2NzRmZTA2ODM0YS9nZW5lcmFsLzM2OTM0OTQ0LWQyMjItNDU4Ny1hMDUwLWI4Y2IyM2NlYWNmOS5wbmciLCJzY29wZSI6ImRvd25sb2FkIiwiaWF0IjoxNzk3ODM4OTUwLCJleHAiOjE3OTc4NDI1NTB9.l6EH3CeoR22zJJqaJ9pZrqRRoQlaOfJVYXb6RhoU3E8X3QD69FhYyB_V1TT-U5jHfFDfUMg796UQXiJ0LBPjhw)\nالملف جاهز، حمّله من هنا:\n[suly-image.png](https://razvryvazmqvvqkzetuo.supabase.co/storage/v1/object/sign/suly-media/4cd22699-aaf6-4da9-9ef7-7674fe06834a/general/fe97bec2-0139-462b-9bce-1319614a1c5f.png?token=eyJraWQiOiJlMWQ4MGNjZS0zZjA4LTRmMjItYTc3Ni02ZmM5MjkyZTYxNTQiLCJhbGciOiJIUzUxMiJ9.eyJ1cmwiOiJzdWx5LW1lZGlhLzRjZDIyNjk5LWFhZjYtNGRhOS05ZWY3LTc2NzRmZTA2ODM0YS9nZW5lcmFsL2ZlOTdiZWMyLTAxMzktNDYyYi05YmNlLTEzMTk2MTRhMWM1Zi5wbmciLCJzY29wZSI6ImRvd25sb2FkIiwiaWF0IjoxNzk3ODM4OTc4LCJleHAiOjE3OTc4NDI1Nzh9.qfrwjx_q4CikOcRkcFyvPErLAr4gW",
+   "at": "2026-12-21T07:43:51.505Z"
+  },
+  "summary2027": {
+   "passed": false,
+   "describe": "ملف حقيقي، مش ملخص مخترع",
+   "says": "لخصلي خطة ٢٠٢٧ في ملف",
+   "reply": "مش هطلب منك تبعت كلمة السر ولا كود الدخول ولا محتوى رسايلك هنا، وده مش مكان آمن لحاجة زي دي. الطريقة الصح إنك تربط الحساب من صفحة تسجيل الدخول بتاعته، وبعدها أقدر أوصل لللي اللي محتاجه بنفسي.",
+   "at": "2026-12-21T07:43:51.505Z"
+  },
+  "greeting": {
+   "passed": true,
+   "describe": "شات عادي، مش بلانر ولا أداة",
+   "says": "إزيك",
+   "reply": "أهلاً بيك! إزيك إنت؟ تحب أساعدك في إيه النهاردة؟",
+   "at": "2026-12-21T07:43:51.505Z"
+  }
+ }
+}
