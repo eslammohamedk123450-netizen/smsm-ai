@@ -41,12 +41,18 @@ export const CAPABILITY_DOOR_TOOL = "capability.open";
  *
  * Five, and the number is measured now rather than guessed. It was three, with the reason "a turn that
  * opens six families is a planner guessing" - a judgment, never a number, and the reviewer was right to
- * ask. What the cap protects is the prompt on the step after the last door call. Measured on the five
- * largest families (github 26 tools, gmail 22, writing 12, calendar 11, site 9): 88 tools on the
- * surface and 18,814 characters of planner prompt, against the 203 tools and 26,357 characters every
- * turn carried before the catalog moved behind the door. So the worst five-family turn costs about 71%
- * of what every turn used to cost, and an ordinary turn costs 6,115 characters. A person asking for
- * five things in one message is ordinary use, not a corner case.
+ * ask. What the cap protects is the prompt on the step after the last door call.
+ *
+ * Measured over every namespace the registry carries (not only the ones FAMILY_INDEX_ORDER names), the
+ * five largest are github 26 tools, gmail 22, product 16, writing 12, calendar 11 - 87 family tools, so
+ * 95 tools on the surface (7 built-ins, the door, 87) and 19,538 characters of planner prompt, against
+ * the 203 tools and 26,357 characters every turn carried before the catalog moved behind the door. The
+ * worst five-family turn costs 74% of what every turn used to cost, and an ordinary turn costs 6,115
+ * characters. A person asking for five things in one message is ordinary use, not a corner case.
+ *
+ * The first version of this comment named the five largest as github, gmail, writing, calendar, site -
+ * the five largest among the families the index lists, which is not the same list, and it left product
+ * (16 tools) out of the count entirely. The numbers above are the ones the sentence claims to measure.
  */
 export const MAX_DOOR_FAMILIES = 5;
 
