@@ -1808,6 +1808,7 @@ export async function handleRequest(req: Request, turnClock: TurnClock = createT
           }
         }
         documentBlock = turnDocumentBlock({
+          sentInThisMessage: true,
           name: stored.name,
           text: pendingDocument.text,
           refLine: documentRefLine(stored.id, stored.name, stored.labels, stored.parts),
@@ -1860,9 +1861,18 @@ export async function handleRequest(req: Request, turnClock: TurnClock = createT
   const storedFileBlock = storedFileText
     ? `${storedFileText.envelope}\n\nلو حد سأل عن قدرتك: إنت بتقرا الملفات اللي بتوصل في اللفة، والملف ده متخزن على حسابه ومقروء عندك دلوقتي. مفيش نفي عام إنك مش بتقرا ملفات.`
     : null;
+  // The document block rides with the message it belongs to, not with the system prompt. Measured
+  // 21 Dec: in the system prompt it read as a fact about the account, and the model asked the person to
+  // send a file it was already holding.
+  if (documentBlock) {
+    const lastUserAt = messages.findLastIndex((entry) => entry.role === "user");
+    if (lastUserAt >= 0) {
+      messages[lastUserAt] = { ...messages[lastUserAt], content: `${documentBlock}\n\n${messages[lastUserAt].content}` };
+    }
+  }
   let systemPrompt = prunedPrompt
-    ? buildPrunedSystemPrompt([referenceBlock, documentBlock, storedDocumentsBlock, storedFileBlock])
-    : [identityContext.systemPrompt, personaPromptBlock, referenceBlock, storedDocumentsBlock, storedFileBlock, documentBlock].filter(Boolean).join("\n\n");
+    ? buildPrunedSystemPrompt([referenceBlock, storedDocumentsBlock, storedFileBlock])
+    : [identityContext.systemPrompt, personaPromptBlock, referenceBlock, storedDocumentsBlock, storedFileBlock].filter(Boolean).join("\n\n");
   // A message he asked for is the answer, on every door and in both modes: the draft instruction is
   // part of the prompt rather than a rule in the persona layer, because it is about the shape of the
   // deliverable and not about who she is.

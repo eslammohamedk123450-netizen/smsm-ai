@@ -39,3 +39,17 @@ Deno.test("the literal the files patch wrote is replaced, not kept beside the he
   // the helper, there are two answers to one question and one of them is wrong.
   check(!source.includes("مش قادرة أفتحه أو أقراه"), "the old literal sentence is back in the router");
 });
+
+Deno.test("a file sent in this message says so, so the model has no gap to fill", async () => {
+  const { turnDocumentBlock } = await import("./document_store.ts");
+  const block = turnDocumentBlock({
+    name: "فاتورة-النور.pdf",
+    text: "فاتورة كهرباء — المبلغ 412 جنيه",
+    sentInThisMessage: true,
+  });
+  check(block.includes("بعت الملف «فاتورة-النور.pdf» في الرسالة دي"), "the block does not say the person sent it");
+  check(block.includes("412"), "the content is not in the block");
+  check(block.includes("مش على إنه هيبعته تاني"), "the block does not close the ask-again gap");
+  const stored = turnDocumentBlock({ name: "قديم.pdf", text: "نص", refLine: "[ملف اتخزن]" });
+  check(!stored.includes("في الرسالة دي"), "a stored file is described as sent in this message");
+});

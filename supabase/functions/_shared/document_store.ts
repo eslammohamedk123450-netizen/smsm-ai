@@ -635,6 +635,13 @@ export function turnDocumentBlock(input: {
   text: string;
   refLine?: string | null;
   answer?: string | null;
+  /**
+   * The file arrived in this message. Measured 21 Dec, turn 1125ce64: the block said only that the file
+   * was stored on the account, the question sat in the user message with no reference to it, and the
+   * model answered «لو تبعت الفاتورة نفسها هنا» while the invoice was in its own prompt. A block that
+   * says the person sent it in this message, and rides with the message, leaves no gap to fill.
+   */
+  sentInThisMessage?: boolean;
 }): string {
   const carried = String(input.text ?? "");
   const envelope = documentEnvelope(
@@ -642,7 +649,10 @@ export function turnDocumentBlock(input: {
     carried.slice(0, TURN_DOCUMENT_MAX_CHARS),
     carried.length,
   );
-  return [input.refLine ?? "", envelope, input.answer ?? ""].filter((part) => part.trim().length > 0).join("\n\n");
+  const sent = input.sentInThisMessage
+    ? `المستخدم بعت الملف «${input.name}» في الرسالة دي، ومحتواه تحت. السؤال عنها بيتبني على المحتوى ده مش على إنه هيبعته تاني.`
+    : "";
+  return [input.refLine ?? "", sent, envelope, input.answer ?? ""].filter((part) => part.trim().length > 0).join("\n\n");
 }
 
 /**
