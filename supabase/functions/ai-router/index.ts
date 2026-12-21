@@ -1799,12 +1799,11 @@ export async function handleRequest(req: Request, turnClock: TurnClock = createT
             if (answer.found) partAnswer = answer.text;
           } catch (error) {
             console.error("Could not answer from the document for this turn:", error instanceof Error ? error.message : String(error));
-            await recordTurnFailure({
+            await recordDocumentFailure(recordTurnFailure, {
               requestId: billingTaskId,
-              step: "act",
               reason: "document_answer_failed",
-              detail: (error instanceof Error ? error.message : String(error)).slice(0, 300),
-            }).catch(() => undefined);
+              detail: error instanceof Error ? error.message : String(error),
+            });
           }
         }
         documentBlock = turnDocumentBlock({
@@ -1837,12 +1836,11 @@ export async function handleRequest(req: Request, turnClock: TurnClock = createT
     const detail = error instanceof Error ? error.message : String(error);
     console.error("Could not resolve the document for this turn:", detail);
     if (pendingDocument) documentBlock = documentArrivedNotStored(pendingDocument.name);
-    await recordTurnFailure({
+    await recordDocumentFailure(recordTurnFailure, {
       requestId: billingTaskId,
-      step: "act",
       reason: "document_resolve_failed",
-      detail: detail.slice(0, 300),
-    }).catch(() => undefined);
+      detail,
+    });
   }
   // A file the account already holds is a fact of the account, and the model cannot deny what it is
   // not told. The owner's decision, 17 Dec: one line with the name and the date, nothing of the
@@ -9014,6 +9012,7 @@ import { documentRefSentences, newestDocumentForConversation, readDocumentParts,
 import { dropSecondClock, ensureNotTodaysClause } from "./agent/single_date.ts";
 import { toolTiming, ToolStartQueue } from "./agent/tool_timing.ts";
 import { applyPolicyToSearchRows, nextSearchRefused, type SearchRow } from "./agent/search_policy_step.ts";
+import { recordDocumentFailure } from "../_shared/document_failure_record.ts";
 import { ensureFiguresCarryTheirLink, figuresMustHaveRows, figuresMustHaveRowsWithAttachments, PRICE_NO_LINKED_SOURCE_SENTENCE, stripEmptyParens, turnEvidenceRows, withUnconfirmedFigureNote } from "../_shared/price_answer.ts";
 import { isToolCallRejection, noToolsBody, shouldRetryEmptyAnswer, withNoToolsInstruction } from "./agent/provider_retry.ts";
 import { reviewerMemoryBlock } from "./agent/reviewer_memory.ts";
