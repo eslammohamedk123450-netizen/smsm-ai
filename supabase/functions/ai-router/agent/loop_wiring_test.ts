@@ -159,7 +159,10 @@ Deno.test("wiring: a dropped figure keeps the reply with one warning line, and d
   // sentence onto its link is gone from this file. The guarantee this test holds is unchanged: the turn
   // is served with a sentence and is not closed as an operational outcome. What changed is where the
   // sentence comes from, so the assertion moves to that call and to the row it writes.
-  check(text.includes("buildPriceSentence({ figures, rows })"), "the price answer is no longer composed from the kept rows");
+  check(text.includes("buildPriceSentence({ figures: onTheirPage, rows })"), "the price answer is no longer composed from the figures their own pages carry");
+  // Owner's ruling, 21 Dec: the snippet is not the source, the page is. A figure reaches the sentence only
+  // through the page check, or the number is one nobody can verify.
+  check(text.includes("figuresOnTheirPage("), "the snippet is trusted as a source again");
   // Owner's ruling, 21 Dec: a row the reviewer withheld states no figure and no date, so the sentence is
   // built from nothing in that case. The wiring is two branches, and both have to be here.
   check(text.includes("withheldBy !== null") && text.includes("buildPriceSentence({ figures: [], rows: [] })"),
