@@ -71,9 +71,13 @@ export const REVIEW_VERDICT_SCHEMA: ResponseSchema = {
     type: "object",
     properties: {
       verdict: { type: "string", enum: ["approved", "retry", "rejected"] },
+      // Which numbered criterion failed, or "none". The verdict is then computed from this rather than
+      // chosen: measured 21 Dec, the same sentence was approved once and refused twice because the
+      // reviewer prompt held two rules that both applied and nothing ordered them.
+      criterion: { type: "string", enum: ["C1", "C2", "C3", "C4", "C5", "C6", "C7", "none"] },
       feedback: { type: "string" },
     },
-    required: ["verdict", "feedback"],
+    required: ["verdict", "criterion", "feedback"],
     additionalProperties: false,
   },
 };
