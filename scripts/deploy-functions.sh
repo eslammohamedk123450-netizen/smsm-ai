@@ -141,7 +141,10 @@ gate_record_ok() {
   [ -n "$expected" ] && [ "$expected" -gt 0 ] || return 2
   gate_blob=$(git rev-parse "$ok_sha:scripts/gate.sh" 2>/dev/null) || return 2
   [ -n "$gate_blob" ] || return 2
-  grep -qx "GATE PASSED $ok_sha tree=$ok_tree gate=$gate_blob .* steps=$expected" "$ok_record" || return 1
+  # The record gained `skipped=` when step 15 landed, and this line went on refusing every publish:
+  # a guard that stops the deploy has to be fixed before anything else. The count is still required;
+  # a record that says a step was skipped is read, and the wrapper reports it - it does not pass for it.
+  grep -qE "GATE PASSED $ok_sha tree=$ok_tree gate=$gate_blob .* steps=$expected( skipped=[0-9]+)?$" "$ok_record" || return 1
   return 0
 }
 

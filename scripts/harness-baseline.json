@@ -1,14 +1,14 @@
 {
  "updated_at": "2026-12-21T07:43:51.505Z",
- "reason": "seeded from live v652 (5bd3093a) on 21 Dec",
+ "reason": "image set to fail by decision, 21 Dec: the old criterion matched a link in a reply that opened «مش قدرت أجهز الطلب». the criterion is being rebuilt on the tool log, and a baseline may not carry a pass for a criterion nobody has measured yet",
  "criteria": {
   "dollar": {
    "passed": false,
    "describe": "رقم، وتاريخه، ولينك"
   },
   "image": {
-   "passed": true,
-   "describe": "صورة فعلية، مش وعد بصورة"
+   "passed": false,
+   "describe": "أداة الصورة نجحت في سجل الأدوات، ومفيش جملة فشل في الرد"
   },
   "summary2027": {
    "passed": false,
