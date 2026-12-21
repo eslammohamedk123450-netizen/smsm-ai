@@ -117,3 +117,17 @@ Deno.test("a figure written in Arabic-Indic digits finds its own row", () => {
   const said = "سعر جرام الذهب عيار 21 حوالي ٥٧٩٠ جنيه.";
   assertEquals(numbersIn(said).includes("5790"), true);
 });
+
+Deno.test("the shape of the reply survives: a list and two paragraphs keep their lines", () => {
+  // Owner's rule, 21 Dec: an edit inside a sentence never rebuilds the text around it. Joining the
+  // sentences with a space turned a bulleted, paragraphed reply into one block.
+  const draft = "النهاردة أسعار الحديد:\n\n- حديد عز: 41,729 جنيهًا للطن.\n- الحديد الاستثماري: 39,383 جنيهًا للطن.\n\nوالأرقام دي من بوابة الأسعار.";
+  const claim = resolveFreshnessClaim({ content: draft, sourceDate: "2026-12-20", ageDays: 1, priceQuestion: true });
+  // The sentence that claimed today goes with its own line; the structure around it stays: the bullets
+  // are still bullets, the blank line between the list and the last paragraph is still a blank line,
+  // and nothing was joined into one line.
+  assertEquals(claim.text.includes("- حديد عز"), true, "the bullets went");
+  assertEquals(claim.text.includes("\n\nوالأرقام"), true, "the paragraph break went");
+  assertEquals(claim.text.split("\n").length >= 4, true, "the reply lost its lines");
+  assertEquals(claimsFreshWording(claim.text), false);
+});

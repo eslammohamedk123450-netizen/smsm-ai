@@ -320,7 +320,18 @@ export function resolveFreshnessClaim(input: { content: string; sourceDate: stri
 
 /** Drop the sentences that claim today, so the dated clause stands alone. */
 export const stripFreshWordingSentences = (content: string): string => {
-  const sentences = content.split(SENTENCE_BREAK).filter((part) => part.trim().length > 0);
-  const kept = sentences.filter((sentence) => !FRESH_CLAIM.test(sentence));
-  return dropOrphanedOpening(content.trim(), kept.join(" ").trim());
+  // The sentence goes, the thing between it and the next one stays. Joining with a space swallowed the
+  // newlines, the bullets and the blank line between paragraphs: measured 21 Dec, a reply with a list
+  // and two paragraphs came out as one block, which is not a badly formatted answer, it is an unreadable
+  // one. Owner's rule: an edit inside a sentence never rebuilds the text around it.
+  const parts = content.split(FRESH_SPLIT);
+  const out: string[] = [];
+  for (const part of parts) {
+    if (part.length === 0) continue;
+    if (/^\s+$/u.test(part)) { out.push(part); continue; }
+    if (FRESH_CLAIM.test(part)) continue;
+    out.push(part);
+  }
+  const text = out.join("").replace(/^\s+/u, "").replace(/[ \t]{2,}/gu, " ").trim();
+  return dropOrphanedOpening(content.trim(), text);
 };
