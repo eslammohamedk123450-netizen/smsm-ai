@@ -174,3 +174,47 @@ export function buildPriceSentence(input: {
     date: isoDateOf(two[0].row) || null,
   };
 }
+
+/**
+ * The figures whose own page, opened, states them.
+ *
+ * Owner's ruling, 21 Dec, after the harness gate served «20 جنيه من cbe.org.eg» for the dollar: the
+ * snippet is not a source, the page is. Every guard built that day passed - a source, a date, a row, a
+ * sentence written by code - and the number came from a search snippet of a page that carries no number
+ * at all (cbe.org.eg returns 200 with 269 bytes of a JS shell). A number nobody can check is a claim, so
+ * a figure is stated only when the page its row cites, opened, contains it. A page that does not open, or
+ * opens without the figure, keeps its place in the sources list and gives no number.
+ */
+export async function figuresOnTheirPage(input: {
+  figures: readonly PriceSentenceFigure[];
+  rows: readonly PriceSentenceRow[];
+  /** The page behind a url as text, or null when it does not open. */
+  readPage: (url: string) => Promise<string | null>;
+}): Promise<PriceSentenceFigure[]> {
+  const known = new Set((input.rows ?? []).map((row) => String(row?.url ?? "").trim()).filter((url) => url.length > 0));
+  const pages = new Map<string, string | null>();
+  const kept: PriceSentenceFigure[] = [];
+  for (const figure of input.figures ?? []) {
+    const url = String(figure?.url ?? "").trim();
+    const value = bare(String(figure?.value ?? ""));
+    if (!url || !known.has(url) || value.length === 0) continue;
+    if (!pages.has(url)) {
+      let text: string | null = null;
+      try {
+        text = await input.readPage(url);
+      } catch {
+        text = null;
+      }
+      pages.set(url, text);
+    }
+    const page = pages.get(url) ?? null;
+    if (page === null) continue;
+    // The page's digits, read the way the figure was: Arabic-Indic to ASCII, separators out. A page that
+    // states the figure to more places than the snippet quoted still carries it.
+    const hay = String(page)
+      .replace(/[٠-٩]/gu, (digit) => String("٠١٢٣٤٥٦٧٨٩".indexOf(digit)))
+      .replace(/[,٬\s]/gu, "");
+    if (hay.includes(value)) kept.push(figure);
+  }
+  return kept;
+}

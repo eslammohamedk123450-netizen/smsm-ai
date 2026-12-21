@@ -35,7 +35,7 @@ import { buildGoalsLine, buildGoalsPrompt, buildPersonaPrompt } from "../_shared
 import { loadSkillCostGate } from "../_shared/skill_cost_gate.ts";
 import { buildDeliveryDirective } from "../_shared/file_and_link_intent.ts";
 import { answerVaultChatQuestion, vaultChatInstruction } from "../_shared/vault_chat_context.ts";
-import { buildEgyptGrounding, detectEgyptIntent, figuresFromSearchResults, publishedDate, type EgyptGrounding } from "../_shared/egypt_grounding.ts";
+import { buildEgyptGrounding, detectEgyptIntent, figuresFromSearchResults, publishedDate, readPricePage, type EgyptGrounding } from "../_shared/egypt_grounding.ts";
 import { buildLearnedSkillsContext, extractExplicitSkillLearningRequest, makeSkillTitle, searchLearnedSkills, storeLearnedSkillCandidate } from "../_shared/learned_skills.ts";
 import { normalizeFeatureKey } from "../_shared/prompt_keys.ts";
 import { capabilityDeclaredByAnyModel, capabilityForMime, modelCapabilitiesForAttachments, supportsModelCapabilities, type ModelCapability } from "../_shared/model_capabilities.ts";
@@ -7151,14 +7151,23 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
       // `reviewer_withheld` while the reply carries the number is a row that contradicts itself. Owner's
       // ruling: a withheld row states no figure and no date; the person gets the sentence for no accepted
       // source, and the gate row keeps saying a draft was withheld.
+      // The snippet is not a source; the page is. Measured 21 Dec by the harness gate: the dollar reply
+      // served «20 جنيه من cbe.org.eg», a figure lifted from a snippet of a page that returns 269 bytes of
+      // JS shell and states no number. Owner's ruling: a figure is stated only when the page its row cites,
+      // opened, contains it; otherwise the page stays in the sources list and no number is served.
+      const onTheirPage = await figuresOnTheirPage({
+        figures,
+        rows,
+        readPage: (url) => readPricePage(url, fetch as unknown as Parameters<typeof readPricePage>[1]),
+      });
       const composed = withheldBy !== null
         ? buildPriceSentence({ figures: [], rows: [] })
-        : buildPriceSentence({ figures, rows });
+        : buildPriceSentence({ figures: onTheirPage, rows });
       await recordAnswerGate(
         "price_sentence_by_code",
         content,
         composed.text,
-        `kind=${composed.kind} figure=${composed.figures.join(",") || "none"} source=${composed.sources.join(",") || "none"} date=${composed.dates.join(",") || "none"} figures=${figures.length} rows=${rows.length} from=${searchedFigures.length > 0 ? "turn_search" : "egypt_block"} reviewer_withheld=${withheldBy ?? "none"}`,
+        `kind=${composed.kind} on_page=${onTheirPage.length}/${figures.length} figure=${composed.figures.join(",") || "none"} source=${composed.sources.join(",") || "none"} date=${composed.dates.join(",") || "none"} figures=${figures.length} rows=${rows.length} from=${searchedFigures.length > 0 ? "turn_search" : "egypt_block"} reviewer_withheld=${withheldBy ?? "none"}`,
       );
       content = composed.text;
       freshnessOutcome = "price_sentence_by_code";
@@ -9123,7 +9132,7 @@ import { toolTiming, ToolStartQueue } from "./agent/tool_timing.ts";
 import { applyPolicyToSearchRows, nextSearchRefused, type SearchRow } from "./agent/search_policy_step.ts";
 import { searchTimeRange } from "../_shared/search_range.ts";
 import { recordDocumentFailure } from "../_shared/document_failure_record.ts";
-import { buildPriceSentence } from "../_shared/price_sentence.ts";
+import { buildPriceSentence, figuresOnTheirPage } from "../_shared/price_sentence.ts";
 import { figuresMustHaveRows, figuresMustHaveRowsWithAttachments, PRICE_NO_LINKED_SOURCE_SENTENCE, stripEmptyParens, turnEvidenceRows, withUnconfirmedFigureNote } from "../_shared/price_answer.ts";
 import { isToolCallRejection, noToolsBody, shouldRetryEmptyAnswer, withNoToolsInstruction } from "./agent/provider_retry.ts";
 import { reviewerMemoryBlock } from "./agent/reviewer_memory.ts";

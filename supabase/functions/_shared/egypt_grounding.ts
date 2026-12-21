@@ -503,7 +503,7 @@ export function priceSearchQuery(text: string, now: Date = new Date()): string {
 }
 
 /** The page behind a hit, as text. A snippet is not the page, so the page is what gets read. */
-async function readPricePage(url: string, fetchImpl: EgyptFetchLike): Promise<string | null> {
+export async function readPricePage(url: string, fetchImpl: EgyptFetchLike): Promise<string | null> {
   try {
     const response = await fetchImpl(url, { headers: { "User-Agent": USER_AGENT } });
     if (!response.ok) return null;

@@ -10,7 +10,7 @@
 // price turn never serves an empty body while a kept row carries a figure.
 
 import { assertEquals, assertMatch, assertStringIncludes } from "jsr:@std/assert@1";
-import { buildPriceSentence, PRICE_NO_FIGURE_SENTENCE } from "../_shared/price_sentence.ts";
+import { buildPriceSentence, figuresOnTheirPage, PRICE_NO_FIGURE_SENTENCE } from "../_shared/price_sentence.ts";
 
 const ROW = {
   url: "https://www.youm7.com/story/2026/12/20/dollar",
@@ -165,4 +165,51 @@ Deno.test("a price turn never serves an empty body: the sentence is there with a
   assertStringIncludes(withFigure.text, "youm7.com");
   assertStringIncludes(withFigure.text, "٢٠ ديسمبر");
   assertEquals(withoutFigure.text, PRICE_NO_FIGURE_SENTENCE);
+});
+
+Deno.test("a page that opens without the figure gives no number, not a number from its snippet", async () => {
+  // Owner's ruling, 21 Dec, after the harness gate served «20 جنيه من cbe.org.eg» for the dollar:
+  // cbe.org.eg returns 200 with 269 bytes of a JS shell and states no figure at all, and the 20 came from
+  // the snippet. The snippet is not a source; the page is.
+  const shell = "<html><head><script>var a=1;</script></head><body></body></html>";
+  const kept = await figuresOnTheirPage({
+    figures: [{ value: "20", url: "https://www.cbe.org.eg/en/exchange-rates" }],
+    rows: [{ url: "https://www.cbe.org.eg/en/exchange-rates", title: "Exchange Rates", published: "2026-12-21" }],
+    readPage: async () => shell,
+  });
+  assertEquals(kept.length, 0);
+  const sentence = buildPriceSentence({ figures: kept, rows: [] });
+  assertEquals(sentence.text, PRICE_NO_FIGURE_SENTENCE);
+  assertEquals(sentence.text.includes("20 جنيه"), false);
+});
+
+Deno.test("a page that states the figure keeps it, with its date", async () => {
+  const kept = await figuresOnTheirPage({
+    figures: [{ value: "54.02", url: ROW.url }],
+    rows: [ROW],
+    readPage: async () => "<p>سعر الدولار 54.02 جنيه للبيع اليوم</p>",
+  });
+  assertEquals(kept.length, 1);
+  const sentence = buildPriceSentence({ figures: kept, rows: [ROW] });
+  assertStringIncludes(sentence.text, "54.02 جنيه");
+});
+
+Deno.test("a page that does not open gives no number", async () => {
+  const kept = await figuresOnTheirPage({
+    figures: [{ value: "54.02", url: ROW.url }],
+    rows: [ROW],
+    readPage: async () => null,
+  });
+  assertEquals(kept.length, 0);
+});
+
+Deno.test("a figure whose page is not in the rows is never fetched", async () => {
+  let asked = 0;
+  const kept = await figuresOnTheirPage({
+    figures: [{ value: "54.02", url: "https://nowhere.example/x" }],
+    rows: [ROW],
+    readPage: async () => { asked += 1; return "54.02"; },
+  });
+  assertEquals(kept.length, 0);
+  assertEquals(asked, 0);
 });
