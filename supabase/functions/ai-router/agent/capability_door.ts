@@ -16,8 +16,11 @@
 // the lines come from FAMILY_SUMMARY, and the skills come from the registry itself.
 //
 // The two rules this module enforces in code, not in a comment:
-//   1. The floor is a floor. A family the message's own words opened is on the surface, and no door
-//      call can take it off. resolveRoute only ever adds.
+//   1. The door is the only way to a skill. Nothing reads the message's words to decide what the
+//      planner is offered: the surface carries the door, and the family on it arrives because the
+//      model asked for it. The word list that used to answer first (`plannerSkillTools`, and the
+//      floor `resolveRoute` seeded from the sentence) is gone - with it in place the door was never
+//      called at all, because the regex had already put the skill on the surface.
 //   2. The door opens a write family, and the card still stops the write. Nothing here marks a write
 //      skill as runnable: the skills keep the approval they already carry from the registry
 //      (`requiresApproval` on `effect === "write"`), and the loop stops at the card before any
@@ -25,7 +28,7 @@
 
 import { foldArabicCliticSpelling } from "../../_shared/arabic_normalize.ts";
 import type { AgentTool } from "./orchestrator.ts";
-import { FAMILY_SUMMARY, doorFamilyNames, familyOfSkill, familySkillTools, floorFamilies, offeredSkillIds } from "./skill_tools.ts";
+import { FAMILY_SUMMARY, doorFamilyNames, familyOfSkill, familySkillTools, offeredSkillIds } from "./skill_tools.ts";
 
 /** The families a door can open. Re-exported here because the door is the only caller that matters. */
 export { doorFamilyNames };
@@ -37,8 +40,7 @@ export const CAPABILITY_DOOR_TOOL = "capability.open";
  * How many families one turn may open through the door.
  *
  * Three, because a turn that opens six families is a turn whose planner is guessing, and every extra
- * family is a paid tool block on the next step. The floor is not capped: those families came from the
- * message itself, and dropping one would be the silent miss this whole change is about.
+ * family is a paid tool block on the next step.
  */
 export const MAX_DOOR_FAMILIES = 3;
 
@@ -182,14 +184,12 @@ export function familyFromDoorInput(input: unknown): string | null {
   return alias && known.includes(alias) ? alias : null;
 }
 
-export type RouteSource = "none" | "floor" | "door" | "floor+door";
+export type RouteSource = "none" | "door";
 
 export interface RouteDecision {
-  /** Families the message's own words opened. Never removed by anything downstream. */
-  floor: string[];
-  /** Families the door opened, in the order they were called, minus any the floor already had. */
+  /** Families the door opened, in the order they were called. */
   door: string[];
-  /** What the surface carries: the floor first, then the door. Always a superset of `floor`. */
+  /** What the surface carries. The door's families, and nothing else. */
   offered: string[];
   /** Door calls that named a family this build does not have. Recorded, never fatal. */
   refused: string[];
@@ -199,14 +199,13 @@ export interface RouteDecision {
 }
 
 /**
- * One decision for one turn: what the words opened, what the door opened, and what the surface holds.
+ * One decision for one turn: what the door opened, and what the surface holds.
  *
- * The floor cannot be argued with. `offered` is built by adding, never by filtering, so a door call
- * for another family cannot close the mailbox a word already opened. That is the whole failure this
- * change is about, and it is a property of this function rather than a rule someone has to remember.
+ * `text` is still the parameter's first field because every caller passes the turn's sentence and the
+ * record of a turn names it; nothing in this function reads it any more. The words are what a person
+ * said, not a routing table.
  */
 export function resolveRoute(input: { text: string; doorCalls?: readonly string[] }): RouteDecision {
-  const floor = floorFamilies(input.text);
   const door: string[] = [];
   const refused: string[] = [];
   const dropped: string[] = [];
@@ -216,22 +215,16 @@ export function resolveRoute(input: { text: string; doorCalls?: readonly string[
       refused.push(String(call));
       continue;
     }
-    if (floor.includes(family) || door.includes(family)) continue;
+    if (door.includes(family)) continue;
     if (door.length >= MAX_DOOR_FAMILIES) {
       dropped.push(family);
       continue;
     }
     door.push(family);
   }
-  const offered = [...floor, ...door];
-  const source: RouteSource = floor.length > 0 && door.length > 0
-    ? "floor+door"
-    : floor.length > 0
-    ? "floor"
-    : door.length > 0
-    ? "door"
-    : "none";
-  return { floor, door, offered, refused, dropped, source };
+  const offered = [...door];
+  const source: RouteSource = door.length > 0 ? "door" : "none";
+  return { door, offered, refused, dropped, source };
 }
 
 /**
@@ -271,7 +264,6 @@ export function routeDecisionRecord(
   extra: Record<string, unknown> = {},
 ): Record<string, unknown> {
   return {
-    floor: decision.floor,
     door: decision.door,
     offered: decision.offered,
     refused: decision.refused,

@@ -1,7 +1,6 @@
 import { isFeatureResourceRequest, buildFeatureSystemContext, type FeatureContext } from "./feature_resource_context.ts";
 import { activateFeatureByCode, checkFeatureActivationRateLimit, getFeatureContext } from "./feature_flags.ts";
 import { needsToolWork } from "./tool_need.ts";
-import { floorFamilies } from "../ai-router/agent/skill_tools.ts";
 
 Deno.test("ordinary greetings do not request private feature resources", () => {
   for (const message of ["هلا", "إزيك", "صباح الخير", "تمام", "شكراً"]) {
@@ -37,7 +36,9 @@ Deno.test("a lecture request and a study explanation both reach a surface where 
   if (!needsToolWork(delivery)) throw new Error("a lecture delivery must reach the tool loop");
   const explanation = "اشرحلي محاضرة المحاسبة";
   if (isFeatureResourceRequest(explanation)) throw new Error("study explanation should not request a file");
-  if (floorFamilies(explanation).length === 0) throw new Error("a study explanation must open a family, which opens the loop");
+  // The loop opens for every auto turn now (turn_execution_mode.ts), so the explanation does not need a
+  // family of its own to reach it; what matters here is that it is not read as a file request.
+  if (!needsToolWork(explanation) && isFeatureResourceRequest(explanation)) throw new Error("a study explanation was read as a file request");
   if (needsToolWork("هلا")) throw new Error("a greeting must not open the tool loop");
 });
 

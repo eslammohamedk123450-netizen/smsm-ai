@@ -13,9 +13,10 @@
 //     sentence that only mentions today does not search;
 //   * a draft that says it searched when no search ran is refused.
 
-import { assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
+import { assert, assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
 import { classifyPreRoute } from "./pre_route.ts";
-import { plannerSkillTools } from "./skill_tools.ts";
+import { capabilityDoorTool, doorToolsFor, resolveRoute } from "./capability_door.ts";
+import { familySkillIds, familySkillTools, offeredSkillIds } from "./skill_tools.ts";
 import { runAgentLoop, type AgentDecision, type AgentTool } from "./orchestrator.ts";
 import { claimsSearchRan, guardSearchClaims } from "./search_answer.ts";
 import { guardPictureClaims } from "../file_delivery.ts";
@@ -23,10 +24,6 @@ import { getAgentTools } from "./tool_registry.ts";
 
 const PICTURE_ASK = "اعمل لي صورة قطة بتشرب قهوة على البحر";
 const PICTURE_MENTION = "الصورة دي حلوة";
-
-function offered(text: string): string[] {
-  return plannerSkillTools(text).map((tool) => tool.name);
-}
 
 function scripted(decisions: AgentDecision[]) {
   const seen: number[] = [];
@@ -41,15 +38,17 @@ function scripted(decisions: AgentDecision[]) {
   };
 }
 
-Deno.test("a picture that is asked for reaches the model, and the picture tool is on its surface", async () => {
+Deno.test("a picture that is asked for reaches the model, and its skill is one door call away", async () => {
   // Nothing is dispatched before a model reads the sentence.
   assertEquals(classifyPreRoute(PICTURE_ASK), null);
-  // And the capability is reachable: the media door offers the generator for this sentence.
-  assertEquals(offered(PICTURE_ASK).includes("media.image_generate"), true);
+  // And the capability is reachable: the door's menu names the generator, and its family carries it.
+  assert(offeredSkillIds().includes("media.image_generate"), "the picture skill is not in the door's menu");
+  assert(familySkillIds("media").includes("media.image_generate"), "the media family does not carry the generator");
 
-  // The choice runs end to end: a planner that picks the tool gets it executed and the file back.
-  const tools: AgentTool[] = plannerSkillTools(PICTURE_ASK);
+  // The choice runs end to end: the model opens the media family, picks the generator, and gets the file.
+  const tools: AgentTool[] = [capabilityDoorTool(), ...familySkillTools("media")];
   const planner = scripted([
+    { action: "tool", tool: "capability.open", input: { skill: "media.image_generate" } },
     { action: "tool", tool: "media.image_generate", input: { prompt: "قطة بتشرب قهوة على البحر" } },
     { action: "respond", answer: "اتفضل الصورة" },
   ]);
@@ -65,14 +64,15 @@ Deno.test("a picture that is asked for reaches the model, and the picture tool i
     toolWorkRequired: () => true,
   });
   assertEquals(result.status, "completed");
-  assertEquals(ran, ["media.image_generate"]);
+  assertEquals(ran, ["capability.open", "media.image_generate"]);
 });
 
-Deno.test("a picture that is only mentioned is not a request for one", () => {
-  // No pre-route, and no picture tool on the surface, so there is nothing for the model to mistake for
-  // an ask. This is the half the old word list existed to protect, and it is now the offer that holds.
+Deno.test("a picture that is only mentioned opens nothing", () => {
+  // The words decide nothing in either direction now. A sentence that mentions a picture and a
+  // sentence that asks for one arrive at the same surface - the door - and the model chooses.
   assertEquals(classifyPreRoute(PICTURE_MENTION), null);
-  assertEquals(offered(PICTURE_MENTION).includes("media.image_generate"), false);
+  assertEquals(doorToolsFor(resolveRoute({ text: PICTURE_MENTION })).map((tool) => tool.name), []);
+  assertEquals(doorToolsFor(resolveRoute({ text: PICTURE_ASK })).map((tool) => tool.name), []);
 });
 
 Deno.test("a live question reaches the model with the search tool on its surface, and no step is forced", async () => {

@@ -9,9 +9,9 @@
 // is not migrated at all, and the test fails on anything in between.
 
 import { assert, assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
-import { isNormalizedWord } from "../../_shared/arabic_normalize.ts";
+import { isNormalizedWord, matchesArabic, normalizeArabicText } from "../../_shared/arabic_normalize.ts";
 import { FAMILY_TERMS, needsToolWork } from "../../_shared/tool_need.ts";
-import { FAMILY_OFFERS, floorFamilies, plannerSkillTools } from "./skill_tools.ts";
+import { FAMILY_OFFERS } from "./skill_tools.ts";
 
 /**
  * The families whose lists have been moved onto the normaliser.
@@ -67,20 +67,22 @@ Deno.test("a migrated family is named the same way in both lists", () => {
   }
 });
 
-Deno.test("the sentence that failed now opens the family through the words in both lists", () => {
+Deno.test("the sentence that failed still matches its family's own words in both lists", () => {
+  // «ظبطلي السيرة الذاتية» matched nothing anywhere on 14 Dec. The lists still read this sentence for
+  // the memory tag and for the link pre-route, so both still have to see it.
   const sentence = "ظبطلي السيرة الذاتية";
   assertEquals(needsToolWork(sentence), true, "the work list still misses it");
-  assertEquals(floorFamilies(sentence), ["cv"], "the door list still misses it");
-  assert(plannerSkillTools(sentence).some((tool) => tool.name.startsWith("cv.")), "no cv skill is offered");
+  assertEquals(matchesArabic(FAMILY_OFFERS.cv.intent, sentence, normalizeArabicText(sentence).text), true, "the door list still misses it");
   // And the plain forms still work, which is what the normaliser must never cost.
-  assertEquals(floorFamilies("عايز سيرة ذاتية"), ["cv"]);
+  assertEquals(matchesArabic(FAMILY_OFFERS.cv.intent, "عايز سيرة ذاتية", normalizeArabicText("عايز سيرة ذاتية").text), true);
   assertEquals(needsToolWork("عايز سيرة ذاتية"), true);
 });
 
 Deno.test("a family that has not been migrated keeps its own words working", () => {
   // The migration is incremental on purpose, so the raw lists must be untouched: if the normaliser ever
   // replaced them instead of being tried beside them, these would fail.
-  assertEquals(floorFamilies("شوف مواعيدي بكرة"), ["calendar"]);
-  assertEquals(floorFamilies("اقرا آخر إيميل جالي"), ["gmail"]);
+  for (const [family, sentence] of [["calendar", "شوف مواعيدي بكرة"], ["gmail", "اقرا آخر إيميل جالي"]] as const) {
+    assertEquals(matchesArabic(FAMILY_OFFERS[family].intent, sentence, normalizeArabicText(sentence).text), true, `${family} lost "${sentence}"`);
+  }
   assertEquals(needsToolWork("شوف مواعيدي بكرة"), true);
 });

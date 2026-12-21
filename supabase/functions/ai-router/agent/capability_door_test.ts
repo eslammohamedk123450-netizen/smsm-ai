@@ -1,10 +1,12 @@
 // supabase/functions/ai-router/agent/capability_door_test.ts
 //
-// The two rules of the door, as tests: the floor cannot be closed, and the door cannot run a write.
+// The two rules of the door, as tests: the door is the only way to a skill, and it cannot run a write.
 //
-// These are the two ways this change could hurt him. A door that closes what his own words opened is
-// the silent miss we are removing, moved one layer down. A door that opens a write family and lets it
-// run without the card is a change to his accounts made by a model that was asked a question.
+// These are the two ways this change could hurt him. A skill that arrives on the surface without the
+// model asking for it is the word list rebuilt one layer down, and it is the reason the door went
+// uncalled: whatever the regex had already offered, the model did not have to ask for. A door that
+// opens a write family and lets it run without the card is a change to his accounts made by a model
+// that was asked a question.
 
 import { assert, assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
 import {
@@ -19,7 +21,7 @@ import {
   resolveRoute,
   routeDecisionRecord,
 } from "./capability_door.ts";
-import { FAMILY_OFFERS, familySkillIds, familySkillTools, floorFamilies, offeredSkillIds, plannerSkillTools } from "./skill_tools.ts";
+import { FAMILY_OFFERS, familySkillIds, familySkillTools, offeredSkillIds } from "./skill_tools.ts";
 import { runAgentLoop, type AgentTool } from "./orchestrator.ts";
 
 const doorNames = doorFamilyNames();
@@ -64,136 +66,71 @@ Deno.test("a door answer is read in the shapes a model actually sends", () => {
   assertEquals(familyFromDoorInput(null), null);
 });
 
-Deno.test("the floor is a floor: a family the words opened cannot be closed by the door", () => {
-  const text = "شوف مواعيدي بكرة الصبح";
-  const floor = floorFamilies(text);
-  assert(floor.includes("calendar"), `the words should open the calendar, got ${floor.join(",")}`);
-  // Every shape of door answer, including one for another family and one that names nothing.
-  for (const doorCalls of [[], ["gmail"], ["gmail", "github", "documents"], ["nonsense"], ["calendar"]]) {
-    const decision = resolveRoute({ text, doorCalls });
-    assertEquals(decision.floor, floor);
-    for (const family of floor) {
-      assert(decision.offered.includes(family), `door calls ${doorCalls.join(",")} closed the floor family ${family}`);
-    }
-    assert(decision.offered.length >= floor.length);
+Deno.test("the words open nothing: the door is the only way to a skill", () => {
+  // Every one of these sentences matched a family's regex before this change, and the family's skills
+  // were on the planner's surface without the model asking for them. That is what made the door
+  // uncalled: the answer was already there. Now the surface carries the door and nothing else, and the
+  // family arrives because the model named it.
+  for (const text of [
+    "شوف مواعيدي بكرة الصبح",
+    "اقرا آخر إيميل جالي",
+    "اكتبلي خطاب رسمي للبنك",
+    "اعمل لي ملف Word فيه مقال",
+    "فكريني بعد عشر دقايق أشرب مياه",
+    "مين فاز في ماتش الأهلي امبارح",
+  ]) {
+    const decision = resolveRoute({ text });
+    assertEquals(decision.offered, [], `"${text}" still opened a family from its words`);
+    assertEquals(decision.source, "none", `"${text}" reports a route it did not take`);
+    assertEquals(doorToolsFor(decision), [], `"${text}" still put a skill on the surface`);
   }
 });
 
-Deno.test("the floor holds for every family in the index, not only the calendar", () => {
-  // One sentence per family that its own words open. If a future change makes resolveRoute subtract,
-  // this test fails on the family that was subtracted rather than on a comment nobody reads.
-  const floorSentences: Record<string, string> = {
-    gmail: "اقرا آخر إيميل جالي",
-    calendar: "مواعيدي بكرة",
-    drive: "دور في الدرايف",
-    github: "افتح ريبو smsm-ai",
-    writing: "اكتبلي خطاب رسمي",
-    study: "لخص لي الفصل التاني",
-    cv: "جهزلي سيرة ذاتية",
-    content: "اكتبلي بوست عن المنتج",
-    design: "اعملي لوجو بسيط",
-    site: "اعمل موقع للفكرة دي",
-    montage: "عايز مونتاج للفيديو",
-    voice: "عايز ملاحظات اجتماع النهاردة",
-    goals: "إيه أهدافي؟",
-    vault: "اعرض لي المفاتيح في الخزنة",
-    company: "إيه حالة شركتي؟",
-    invites: "هات لينك الدعوة",
-    contributions: "إيه مساهماتي؟",
-    documents: "اعمل ملف Word",
-    reading: "لخص لي https://example.com/a",
-    research: "ابحثلي بعمق عن أسعار الشقق في طنطا",
-    media: "اعملي صورة لقطة",
-    // Added with the tasks family: the sentence is the patch's own live failure («فكريني بعد عشر
-    // دقايق أشرب مياه»), not an invented one. The map exists to prove every family in the index has
-    // a floor sentence; a family with no entry is the map being incomplete, not the test being wrong.
-    tasks: "فكريني بعد عشر دقايق أشرب مياه",
-  };
+Deno.test("every family in the index opens by name through the door", () => {
+  // The door's menu names skills, and a skill belongs to one family. Whatever a person says, the family
+  // it lives in is reachable by asking for it - so no family is behind a word list that has to match.
   for (const family of doorNames) {
-    const text = floorSentences[family];
-    assert(typeof text === "string", `no floor sentence for ${family}`);
-    const floor = floorFamilies(text);
-    assert(floor.includes(family), `the words should open ${family} from "${text}", got ${floor.join(",")}`);
-    const decision = resolveRoute({ text, doorCalls: ["github", "company", "vault"] });
-    assert(decision.offered.includes(family), `the door closed ${family}`);
+    const decision = resolveRoute({ text: "", doorCalls: [family] });
+    assertEquals(decision.offered, [family], `the door did not open ${family}`);
+    assertEquals(decision.source, "door");
+    const tools = doorToolsFor(decision).map((tool) => tool.name);
+    assert(tools.length > 0, `${family} opened but carries no runnable tool`);
+    for (const tool of familySkillTools(family)) {
+      assert(tools.includes(tool.name), `${family}: ${tool.name} is runnable and was left off the surface`);
+    }
   }
 });
 
-Deno.test("«من حساب <handle>» reaches GitHub, and a bank account does not", () => {
-  // 14 Dec: «اقرا الملف من حساب eslammohamedk123450-netizen» opened documents only, so no GitHub tool
-  // was on the surface and nothing in the turn could read the file. The rule is the shape - a handle
-  // after «حساب» - not the word, because the word is how the filter he hates gets rebuilt.
-  for (const text of [
-    "اقرا الملف من حساب eslammohamedk123450-netizen",
-    "هات لي الملفات من حساب smsm-ai",
-    "اقرا ملف README.md من ريبو smsm-ai",
-    "هات محتوى ملف package.json من المستودع بتاعي",
-  ]) {
-    const floor = floorFamilies(text);
-    assert(floor.includes("github"), `"${text}" should reach github, got ${floor.join(",")}`);
-  }
-  // The same word about money is not a repository and must not open one.
-  for (const text of [
-    "حوّل لي كشف حساب البنك لملف pdf",
-    "ابعتلي رصيد حساب البنك pdf",
-    "فاتورة حساب الكهربا",
-    "عايز ملخص حساب الشهر",
-  ]) {
-    const floor = floorFamilies(text);
-    assert(!floor.includes("github"), `"${text}" opened github: ${floor.join(",")}`);
-  }
-});
-
-Deno.test("a file named inside a repository is offered one reader, not two", () => {
-  // «اقرا ملف README.md من ريبو smsm-ai» used to offer documents.read beside github.read_file. Both
-  // cannot be right, and the model picking the document reader fails on a file that lives in a repo.
-  // Same rule as the web.search ambiguity one layer down: never offer two tools that cannot both win.
-  for (const text of [
-    "اقرا ملف README.md من ريبو smsm-ai",
-    "هات محتوى ملف package.json من المستودع بتاعي",
-    "لخص لي المستند اللي في الريبو",
-    "اقرا الملف من حساب eslammohamedk123450-netizen",
-  ]) {
-    const floor = floorFamilies(text);
-    assert(floor.includes("github"), `"${text}" lost github: ${floor.join(",")}`);
-    assert(!floor.includes("documents"), `"${text}" still offers the document reader: ${floor.join(",")}`);
-    const offered = resolveRoute({ text }).offered;
-    assert(!offered.includes("documents"), `the surface still carries documents for "${text}"`);
-  }
-  // Making a document is the one case where both families are the right answer.
-  const made = floorFamilies("اعمل لي مستند عن الريبو بتاعي");
-  assert(made.includes("documents") && made.includes("github"), `got ${made.join(",")}`);
-});
-
-Deno.test("a depth word opens the research family, the word «ابحث» does not", () => {
-  // `web.search` is one call and already works; `research.deep_search` spends a search call and then
-  // opens pages, so the family opens on the depth words only and every quick search keeps the cheap
-  // path. Its spend is bounded by DEEP_SEARCH_MAX_PAGES, held by a test in the skill's own file.
-  for (const text of [
-    "ابحثلي بعمق عن أسعار الشقق في طنطا",
-    "اعمل بحث معمق عن أفضل شركات الشحن",
-    "عايز بحث شامل بمصادر عن الذكاء الاصطناعي في التعليم",
-    "deep research on EV prices in Egypt",
-  ]) {
-    const floor = floorFamilies(text);
-    assert(floor.includes("research"), `"${text}" should open research, got ${floor.join(",")}`);
-    assert(resolveRoute({ text }).offered.includes("research"), `the surface lost research for "${text}"`);
-    assert(familySkillTools("research").some((tool) => tool.name === "research.deep_search"), "the family has no runnable skill");
-  }
-  for (const text of [
-    "ابحث عن آخر أخبار الذهب",
-    "ابحث لي عن فندق في القاهرة بكرة",
-    "ابحث في ريبو smsm-ai عن loop guard",
-    "ابحث في الدرايف عن العقد",
-  ]) {
-    assert(!floorFamilies(text).includes("research"), `"${text}" opened the deep path`);
-  }
-  assert(floorFamilies("ابحث في ريبو smsm-ai عن loop guard").includes("github"));
+Deno.test("a sentence no word list matched reaches its skill through the door", async () => {
+  // The whole route in one loop: the model reads the sentence, names the family it needs, and the skill
+  // it named is executed on the next step. The sentence here matches no family word, which is the case
+  // the regex could not serve at all.
+  const calendar = familySkillTools("calendar");
+  const skill = calendar.find((tool) => tool.name === "calendar.list_events");
+  assert(skill, "calendar.list_events should be runnable");
+  const decisions = [
+    { action: "tool" as const, tool: CAPABILITY_DOOR_TOOL, input: { skill: "calendar.list_events" } },
+    { action: "tool" as const, tool: "calendar.list_events", input: { range: "tomorrow" } },
+    { action: "respond" as const, answer: "عندك اجتماعين بكرة." },
+  ];
+  const executed: string[] = [];
+  const result = await runAgentLoop({
+    messages: [{ role: "user", content: "إيه اللي ورايا بكرة؟" }],
+    tools: [capabilityDoorTool(), skill],
+    maxSteps: 4,
+    confirmedWrite: false,
+    plan: async () => decisions.shift() ?? { action: "respond", answer: "خلاص." },
+    execute: async (tool: string) => {
+      executed.push(tool);
+      return { ok: true, result: "09:00 مراجعة، 14:00 مكالمة" };
+    },
+  });
+  assertEquals(result.status, "completed");
+  assertEquals(executed, [CAPABILITY_DOOR_TOOL, "calendar.list_events"]);
 });
 
 Deno.test("the door adds families and records what it could not open", () => {
   const decision = resolveRoute({ text: "مين آخر واحد كاتبلي؟", doorCalls: ["gmail", "nonsense", "gmail"] });
-  assertEquals(decision.floor, []);
   assertEquals(decision.door, ["gmail"]);
   assertEquals(decision.offered, ["gmail"]);
   assertEquals(decision.refused, ["nonsense"]);
@@ -202,9 +139,9 @@ Deno.test("the door adds families and records what it could not open", () => {
   assert(refusal.includes("nonsense"));
   assert(refusal.includes("gmail"));
 
-  const both = resolveRoute({ text: "اقرا آخر إيميل", doorCalls: ["calendar"] });
-  assertEquals(both.source, "floor+door");
-  assertEquals(both.offered, ["gmail", "calendar"]);
+  const two = resolveRoute({ text: "اقرا آخر إيميل وشوف مواعيدي", doorCalls: ["gmail", "calendar"] });
+  assertEquals(two.source, "door");
+  assertEquals(two.offered, ["gmail", "calendar"]);
 
   const nothing = resolveRoute({ text: "ازيك عامل ايه النهاردة" });
   assertEquals(nothing.source, "none");
@@ -286,25 +223,22 @@ Deno.test("every family behind the door has at least one runnable skill", () => 
 Deno.test("the route record carries what the decision was made of", () => {
   const decision = resolveRoute({ text: "اقرا آخر إيميل", doorCalls: ["calendar"] });
   const record = routeDecisionRecord(decision, { turn: "abc" });
-  assertEquals(record.source, "floor+door");
-  assertEquals(record.floor, ["gmail"]);
+  assertEquals(record.source, "door");
   assertEquals(record.door, ["calendar"]);
+  assertEquals(record.offered, ["calendar"]);
   assertEquals(record.turn, "abc");
+  // The sentence is no longer an input to the decision, so the record has no floor to carry: a row that
+  // said one existed would be describing a rule that was deleted.
+  assertEquals("floor" in record, false);
 });
 
-Deno.test("the door's tools never duplicate what the words already offered", () => {
-  const text = "اقرا آخر إيميل";
-  const floorTools = plannerSkillTools(text).map((tool) => tool.name);
-  const decision = resolveRoute({ text, doorCalls: ["gmail"] });
-  // The door call for a family the floor already opened adds nothing to open again.
-  assertEquals(decision.door, []);
-  const extra = doorToolsFor(decision).map((tool) => tool.name);
-  assertEquals(extra, []);
-  assert(floorTools.includes("gmail.list_threads"), floorTools.join(","));
-  // And a family the words missed does add its tools, without losing the floor's.
-  const missed = resolveRoute({ text: "مين آخر واحد كاتبلي؟", doorCalls: ["calendar"] });
-  const opened = doorToolsFor(missed).map((tool) => tool.name);
-  assert(opened.includes("calendar.list_events"), opened.join(","));
-  const blocked: AgentTool[] = doorToolsFor(missed, new Set(["calendar.list_events"]));
-  assertEquals(blocked.map((tool) => tool.name).includes("calendar.list_events"), false);
+Deno.test("a family already open is not opened twice, and the gate still subtracts", () => {
+  const twice = resolveRoute({ text: "", doorCalls: ["gmail", "gmail"] });
+  assertEquals(twice.door, ["gmail"]);
+  const opened = doorToolsFor(twice).map((tool) => tool.name);
+  assert(opened.includes("gmail.list_threads"), opened.join(","));
+  assertEquals(new Set(opened).size, opened.length, "a family opened twice put a tool on the surface twice");
+  // A skill the capability gate refused stays off the surface even when its family is opened.
+  const blocked: AgentTool[] = doorToolsFor(twice, new Set(["gmail.list_threads"]));
+  assertEquals(blocked.map((tool) => tool.name).includes("gmail.list_threads"), false);
 });

@@ -151,7 +151,7 @@ import { getAgentReservationCallCount } from "./agent/agent_budget_policy.ts";
 import { buildAgentRoleGuidance, prioritizeAgentProfileCandidates, selectAgentProfile, type AgentProfile } from "./agent/agent_profiles.ts";
 import { getAgentToolsFromDatabase, getRegisteredTool, validateToolInput, type RegisteredTool } from "./agent/tool_registry.ts";
 import { blockedCapabilityNotes, describeRoutingConflicts, gateCapability, gateToolSurface, keepConnectorToolsAvailable, mayServeStage, orderLoadDecision, refusedOnlyAskedCapability, schemaToolsFor, type GatedTool } from "./agent/routing_policy.ts";
-import { SKILL_STEP_LABELS, chatSkillsIndex, familySkillTools, floorFamilies, opensFamilyDoor, plannerSkillTools, turnFeatureFor } from "./agent/skill_tools.ts";
+import { SKILL_STEP_LABELS, chatSkillsIndex, familySkillTools, opensFamilyDoor, turnFeatureFor } from "./agent/skill_tools.ts";
 import { CAPABILITY_DOOR_TOOL, capabilityDoorTool, doorOpenedNote, doorRefusalNote, doorToolsFor, familyFromDoorInput, resolveRoute, routeDecisionRecord, type RouteDecision } from "./agent/capability_door.ts";
 import { stagedStreamResponse } from "./agent/staged_stream.ts";
 import { sseTextResponse } from "./sse_answer.ts";
@@ -4377,10 +4377,12 @@ export async function handleRequest(req: Request, turnClock: TurnClock = createT
         tool.description = `${tool.description} ${connectorToolNote(connectorView)}`.trim();
       }
     }
-    // The surface is the menu, on every turn: every skill this build can run, named once. It used to be
-    // plannerSkillTools(latestUserMessage) - a word list that offered only the families the sentence
-    // happened to match, and offered nothing when it matched none. Measured on dev, 20 Dec: «مين فاز
+    // The surface is the menu, on every turn: every skill this build can run, named once, behind the
+    // door. It used to be plannerSkillTools(latestUserMessage) - a word list that offered only the
+    // families the sentence happened to match, and offered nothing when it matched none. Measured on dev, 20 Dec: «مين فاز
     // في ماتش الأهلي امبارح» and «الدولار بكام النهاردة» came out with zero skill tools on the surface.
+    // That list is gone, and so is the floor resolveRoute seeded from the same regexes: the door is the
+    // one route to a skill, and the model takes it.
     const plannerSkills = [capabilityDoorTool()];
     const agentTools: AgentTool[] = [
       ...dbTools.filter((tool) => !plannerSkills.some((skill) => skill.name === tool.name)),
@@ -4484,9 +4486,9 @@ export async function handleRequest(req: Request, turnClock: TurnClock = createT
     /**
      * What this turn's routing decided, and what the door opened while it ran.
      *
-     * One decision for the whole turn. The words decide the floor, the door adds to it, and nothing
-     * removes from it: `resolveRoute` only ever appends, so a family the message itself opened cannot
-     * be closed by the model asking for a different one.
+     * One decision for the whole turn, and the door is the only thing that adds to it. The sentence is
+     * not read to decide anything: a family is on the surface because the model asked for it, and the
+     * word list that used to open families before the model was asked is gone.
      */
     let routeDecision: RouteDecision = resolveRoute({ text: stripVoiceMarker(latestUserMessage) });
     /** The families the model opened through the door, in the order it called them. */

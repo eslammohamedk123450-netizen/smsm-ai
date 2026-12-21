@@ -15,71 +15,14 @@
 // the same four tiles, so leaving it off this list was the reason a picture request in the chat
 // ended as "no tool ran" while the Studio tile sat there working.
 //
-// The list is intent-gated, not "all 130 skills": the tool block is paid for on every turn, so a
-// plain question carries none of it.
+// The list is the door's menu, not a word list's answer. Every runnable skill is named in the door's
+// enum on every turn, and nothing puts a skill on the planner's surface until the model asks for its
+// family: the regexes that used to do it (plannerSkillTools, and the floor resolveRoute seeded from
+// the message's own words) are gone. The door went uncalled while they answered first.
 import { featureFor } from "../../_shared/memory_scopes.ts";
-import { matchesArabic, normalizeArabicText } from "../../_shared/arabic_normalize.ts";
 import { getSkill, isSkillTool, SKILLS } from "../skills/registry.ts";
 import type { SkillSpec } from "../skills/types.ts";
 import type { AgentTool } from "./orchestrator.ts";
-
-const URL_PATTERN = /https?:\/\/[^\s<>"')\]]+/iu;
-const FILE_WORDS = /(ملف|مستند|docx|pdf|word|excel|xlsx|pptx|powerpoint|csv|تقرير|عرض\s*تقديمي|report)/iu;
-const SPREADSHEET_WORDS = /(excel|xlsx|شيت|سبريدشيت|جدول\s*بيانات|spreadsheet)/iu;
-const SLIDES_WORDS = /(pptx|powerpoint|عرض\s*تقديمي|سلايد|شرائح|presentation|slides)/iu;
-const PDF_LINK = /https?:\/\/[^\s<>"')\]]+\.pdf(?:[?#][^\s]*)?/iu;
-
-/** A verb that means "make one". "اقرأ الصورة دي" is a read, not this. */
-const MAKE_VERB = /(اعمل|أعمل|اعملي|أعملي|تعمل|تعملي|ارسم|ارسمي|ارسملي|سوي|سوّي|انشئ|أنشئ|اصنع|generate|create|make|draw|render)/iu;
-/**
- * A change asked for by name. Matched word by word, not by substring: "صغيرة" carries "غيرة"
- * inside it, and a substring match turned every kitten picture into an edit request.
- */
-const EDIT_ROOTS = ["عدل", "غير", "بدل", "شيل", "احذف", "امسح", "edit", "change", "remove", "replace"];
-const WANT_WORD = /(عايز|عاوز|محتاج|محتاجة|أريد|اريد|عاوزة|want|need)/iu;
-/** The thing itself: a picture, a drawing, a logo, a poster. */
-const PICTURE_WORD = /(صور[ةه]|صور|رسم[ةه]|لوجو|شعار|تصميم|بوستر|بانر|image|picture|photo|drawing|logo|poster|banner)/iu;
-/** A picture that already exists, so an edit has something to work on. */
-const EXISTING_PICTURE = /(الصور[ةه]|الصور|الرسم[ةه]|المرفق|اللي بعته|اللى بعته|اللي في المكتبة|the (image|picture|photo)|this (image|picture|photo)|attached)/iu;
-/** The part of a picture an edit names without calling it a picture. */
-const PICTURE_PART = /(خلفي|لون|background|colou?r)/iu;
-/** Sound coming out: a voice note read from text. */
-const SPEECH_WORD = /(صوت|بصوت|فويس|voice|audio|mp3|نطق|speech|tts)/iu;
-const SPEAK_VERB = /(اقرا|اقرأ|قراها|اقرالي|قول|قولي|قولها|انطق|سجل|سجّل|حوّل|حول|read|say|speak|record|convert)/iu;
-/** Sound going in: a recording turned into text. */
-const TRANSCRIBE_WORD = /(فرّغ|فرغ|تفريغ|transcri|تحويل\s*الصوت|الصوت\s*لنص|نص\s*المقطع|نص\s*التسجيل|كلام\s*المقطع|subtitle)/iu;
-
-/**
- * The words of the message, with the vowel marks dropped and any attached و/ب/ف/ك peeled off the
- * front of each one. The marks matter: a shadda is not a letter, so a naive split cuts "عدّل" in two.
- */
-function wordsOf(source: string): string[] {
-  return source
-    .split(/[^\p{L}\p{N}\p{M}]+/u)
-    .filter(Boolean)
-    .map((word) => word.replace(/\p{M}+/gu, "").replace(/^[وبفك]/, ""));
-}
-
-/**
- * The media skills this message asks for. Intent only: whether the platform can actually run one is
- * the capability gate's question, and it answers with a sentence rather than a dead end.
- */
-export function mediaSkillIntents(text: string): string[] {
-  const source = String(text ?? "");
-  if (!source.trim()) return [];
-  const words = wordsOf(source);
-  const asked: string[] = [];
-  const picture = PICTURE_WORD.test(source);
-  const making = MAKE_VERB.test(source) || WANT_WORD.test(source);
-  const editing = words.some((word) => EDIT_ROOTS.some((root) => word === root || word.startsWith(root)));
-  if (picture && making && !editing) asked.push("media.image_generate");
-  if (editing && (picture || PICTURE_PART.test(source)) && (EXISTING_PICTURE.test(source) || PICTURE_PART.test(source))) {
-    asked.push("media.image_edit");
-  }
-  if (SPEECH_WORD.test(source) && SPEAK_VERB.test(source)) asked.push("media.text_to_speech");
-  if (TRANSCRIBE_WORD.test(source)) asked.push("media.transcribe");
-  return asked;
-}
 
 /**
  * The skills this module is allowed to offer. Adding a name here is a promise that running it costs
@@ -410,41 +353,6 @@ export function skillTool(skill: SkillSpec): AgentTool {
 }
 
 /**
- * The skills worth offering for this message. A file word offers the document builders, a link
- * offers the reader. Anything else offers nothing, so an ordinary question pays for no extra tools.
- */
-export function plannerSkillTools(userText: string): AgentTool[] {
-  const text = String(userText ?? "");
-  if (!text.trim()) return [];
-  const wanted = new Set<string>();
-  if (FILE_WORDS.test(text)) {
-    wanted.add("document.word");
-    wanted.add("document.pdf");
-  }
-  if (SPREADSHEET_WORDS.test(text)) wanted.add("document.excel");
-  if (SLIDES_WORDS.test(text)) wanted.add("document.presentation");
-  if (URL_PATTERN.test(text)) {
-    wanted.add("reading.link_summary");
-    if (PDF_LINK.test(text)) wanted.add("reading.pdf_text");
-  }
-  for (const id of mediaSkillIntents(text)) wanted.add(id);
-  const normalized = normalizeArabicText(text).text;
-  for (const offer of Object.values(FAMILY_OFFERS)) {
-    if (!matchesArabic(offer.intent, text, normalized)) continue;
-    for (const id of offer.skills) wanted.add(id);
-  }
-  const tools: AgentTool[] = [];
-  for (const id of wanted) {
-    // OFFERED_SKILLS is the allow-list; the registry answers whether the skill is actually runnable
-    // here (a skill whose test has not passed is not, and must not be offered).
-    if (!OFFERED_SKILLS.includes(id) || !isSkillTool(id)) continue;
-    const skill = getSkill(id);
-    if (skill) tools.push(skillTool(skill));
-  }
-  return tools;
-}
-
-/**
  * Step labels for the panel. Without these a skill step reads "تنفيذ خطوة الوكيل" and the person
  * cannot tell a Word build from a link read.
  */
@@ -513,39 +421,4 @@ export function familySkillTools(family: string): AgentTool[] {
 /** Every family a door can open, in the order the index shows them. */
 export function doorFamilyNames(): string[] {
   return [...FAMILY_INDEX_ORDER];
-}
-
-/**
- * The families this message's own words opened: the floor.
- *
- * It is the same predicates plannerSkillTools uses, so a family can never be opened by the planner
- * and unknown to the floor. What the floor decides is only this: these families are on the surface,
- * and nothing downstream may take them off it.
- */
-/**
- * A sentence that points at a repository, a branch or an owner.
- *
- * When one of these is present the file being talked about lives in that repository, so the document
- * reader is not a second opinion about it - it is a wrong answer waiting to be picked. Offering both
- * is the same mistake as offering web.search for a search inside a repository: two tools that cannot
- * both be right.
- */
-const REPO_REFERENCE = /(جيت\s*هاب|جيتهاب|github|ريبو|ريبوزيتوري|repository|\brepo\b|مستودع|مستوضع|برانش|\bbranch\b|حساب\s+(?=[A-Za-z0-9._-]*[A-Za-z])[A-Za-z0-9][A-Za-z0-9._-]{2,})/iu;
-/** A verb that asks for a document to be made, which is the one case where both families are wanted. */
-const DOCUMENT_CREATION = /(اعمل|أعمل|اعملي|جهّز|جهز|اكتب|اكتبي|انشئ|أنشئ|سوّي|حضّر|حضر|ولّد|طلع)/iu;
-
-export function floorFamilies(text: string): string[] {
-  const source = String(text ?? "");
-  if (!source.trim()) return [];
-  const opened = new Set<string>();
-  if (FILE_WORDS.test(source) || SPREADSHEET_WORDS.test(source) || SLIDES_WORDS.test(source)) opened.add("documents");
-  if (URL_PATTERN.test(source)) opened.add("reading");
-  if (mediaSkillIntents(source).length > 0) opened.add("media");
-  const normalized = normalizeArabicText(source).text;
-  for (const [key, offer] of Object.entries(FAMILY_OFFERS)) {
-    if (matchesArabic(offer.intent, source, normalized)) opened.add(key);
-  }
-  // One reader, not two: a file named inside a repository is read by the repository's reader.
-  if (opened.has("github") && REPO_REFERENCE.test(source) && !DOCUMENT_CREATION.test(source)) opened.delete("documents");
-  return FAMILY_INDEX_ORDER.filter((key) => opened.has(key));
 }

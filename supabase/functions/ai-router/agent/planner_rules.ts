@@ -19,9 +19,9 @@
 // small because the fast models refuse 3,019 tokens of identity.
 export const DECISION_RULES: readonly string[] = [
   // (0) A fact that changes with no source for it: search, or say you do not know. A principle and
-  // not a list of subjects - `floorFamilies` is word-driven, and on 19 Dec it opened nothing for
-  // «بكام الدولار النهاردة؟», so the turn answered from nothing. A second word list here would
-  // fail the same way on the next subject it has not seen.
+  // not a list of subjects - the word lists this repo used to carry were word-driven, and on 19 Dec
+  // one opened nothing for «بكام الدولار النهاردة؟», so the turn answered from nothing. A second word
+  // list here would fail the same way on the next subject it has not seen.
   "A fact that changes, no source here: search, or say you do not know. Never from memory.",
 
   // (1) The rule the landlord turn needed, and the one that keeps a draft coming with the question.

@@ -22,9 +22,9 @@
 // in this string.
 
 import { arabicCliticBase, foldArabicCliticSpelling } from "../../_shared/arabic_normalize.ts";
-import { explicitlyMentionedFamilies } from "./capability_door.ts";
+import { CAPABILITY_DOOR_TOOL, explicitlyMentionedFamilies } from "./capability_door.ts";
 import { schemaToolsFor } from "./routing_policy.ts";
-import { familySkillIds, plannerSkillTools } from "./skill_tools.ts";
+import { familySkillIds } from "./skill_tools.ts";
 import type { AgentTool } from "./orchestrator.ts";
 import { DECISION_RULES } from "./planner_rules.ts";
 import { plannerPurposeFor } from "./tool_purposes_ar.ts";
@@ -289,14 +289,16 @@ export function selectTools<T extends { name: string; description: string; avail
 }
 
 /**
- * The schema shortlist for one turn: the matcher's ten, plus the single skill the router offered and
- * the matcher dropped.
+ * The schema shortlist for one turn: the door's schema, always, plus the matcher's ten.
  *
- * Measured 19 Dec on v574: «عايز صورة لبيت على البحر وقت الغروب» offered media.image_generate, and
- * the matcher put it outside the ten - «صورة» scores the same for reading.ocr, design.image_prompt,
- * content.image_brief and media.image_edit, and equal scores keep catalog order. One offered skill is
- * the router's unambiguous reading of the message, and a tie over words must not erase it. Several
- * offered skills are a family, not a decision, so nothing is forced in for them.
+ * The door is the only route to a skill, so its schema is not a candidate like the others: it carries
+ * the menu, every skill id this build can run, and a planner that can name a family but not a skill
+ * has no way in. It is added after the matcher rather than scored against it, because the matcher is
+ * a word count and this is the route.
+ *
+ * What used to be forced in here was the one skill a word list matched (`plannerSkillTools`), for a
+ * turn where the matcher's tie over words would have dropped the router's own reading. That list is
+ * gone; the door took its place, and it is one name instead of a regex.
  */
 export function plannerSchemaShortlist<T extends { name: string; description: string; available?: boolean }>(
   message: string,
@@ -304,10 +306,10 @@ export function plannerSchemaShortlist<T extends { name: string; description: st
   source: string | null | undefined,
   limit = 10,
 ): T[] {
-  const offered = plannerSkillTools(message).map((tool) => tool.name);
-  const ensure = offered.length === 1 ? offered : [];
-  return schemaToolsFor(message, tools, source, limit, (request, all, count) =>
-    matchedTools(request, all, count, ensure));
+  const door = tools.filter((tool) => tool.name === CAPABILITY_DOOR_TOOL);
+  const chosen = schemaToolsFor(message, tools, source, limit, (request, all, count) =>
+    matchedTools(request, all, count));
+  return [...door, ...chosen.filter((tool) => tool.name !== CAPABILITY_DOOR_TOOL)];
 }
 
 /** The shortest true sentence for a tool, for when the long one is all cost. */

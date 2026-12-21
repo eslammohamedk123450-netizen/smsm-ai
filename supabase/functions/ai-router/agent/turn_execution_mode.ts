@@ -7,11 +7,12 @@
 // mirror those lines, which is a test that passes whatever the real one says.
 //
 // What makes this worth moving as one piece rather than two: the inputs are the part that goes wrong.
-// needsSkillWork is four sources collapsed into one boolean - needsToolWork, floorFamilies,
-// isShortContinuation, and the same two over the previous user messages - and a test that receives
-// that boolean already computed is testing resolveRequestExecutionMode, which is imported and has its
-// own tests. The connector flag is the other one: it decides on the follow-ups, not on the sentence
-// that names the app, and that is a property of the conversation.
+// needsSkillWork used to be four word lists collapsed into one boolean - needsToolWork, the family
+// intents, isShortContinuation, and the same two over the previous user messages. It is the constant
+// `true` now: the loop opens for every auto turn and the model decides whether it needs a tool, so a
+// test that receives the boolean already computed is testing resolveRequestExecutionMode, which is
+// imported and has its own tests. The connector flag is the other one: it decides on the follow-ups,
+// not on the sentence that names the app, and that is a property of the conversation.
 //
 // Nothing here is new logic. Every expression is the one that ran in index.ts, in the same order.
 import { stripVoiceMarker } from "../../_shared/voice_marker.ts";

@@ -2,8 +2,8 @@
 //
 // The connector decisions, and the function each one is decided by.
 //
-// On 18 Dec a plant made the conversation detector return null and agent/execution_mode_cases_test.ts
-// stayed 5/5 green: it computed the connector flag with `detectComposioToolkitRequest` (one message)
+// On 18 Dec a plant made the conversation detector return null and the mode test stayed 5/5 green: it
+// computed the connector flag with `detectComposioToolkitRequest` (one message)
 // while the router computes it with `detectComposioToolkitRequestFromConversation`. The test nearest
 // the decision could not see the decision die. That is a class, not an incident - a test that calls a
 // sibling of the function the router calls is green about nothing - so this file holds the class
@@ -31,7 +31,6 @@ const router = stripComments(await Deno.readTextFile(new URL("./index.ts", impor
 /** The files that test the connector path. Listed, not globbed: the inventory is the list. */
 const CONNECTOR_TESTS: ReadonlyArray<string> = [
   "company_intent_order_test.ts",
-  "agent/execution_mode_cases_test.ts",
   "agent/connector_surface_test.ts",
   "agent/connector_surface_read_test.ts",
   "agent/connector_read_turn_test.ts",

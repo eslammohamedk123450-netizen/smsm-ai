@@ -1,17 +1,17 @@
-// The schema shortlist is the ten tools whose argument schema travels with the planner prompt.
+// The schema shortlist is the tools whose argument schema travels with the planner prompt.
 //
-// It is built from a lexical score over the person's words, and a score ties a lot: «صورة» appears in
+// It is a lexical score over the person's words, and a score ties a lot: «صورة» appears in
 // reading.ocr, design.image_prompt, content.image_brief and media.image_edit as well as in the tool
-// that draws a picture, so the tool that draws a picture fell outside the ten and arrived without its
-// `prompt` field. Measured 19 Dec on v574, four phrases, the tool ranked 10, 7, 9 and absent.
-//
-// What the router already knows and the score does not: the message offered exactly one skill. That is
-// a decision, not a tie, so it must survive the cut. Membership only - the shortlist keeps its order.
+// that draws a picture. What must never be left to a tie is the door: it is the only route to a skill,
+// and its schema carries the menu - every skill id this build can run. So the door is added after the
+// matcher rather than scored against it, and this file holds that: whatever the sentence, whatever the
+// route, the door arrives with its menu, and a family the door opened is named on the surface with the
+// fields its tools require.
 import { assertEquals } from "jsr:@std/assert@1";
 import { buildPlannerSchemaStep, matchedTools, plannerSchemaShortlist } from "./planner_prompt.ts";
 import { schemaToolsFor } from "./routing_policy.ts";
-import { plannerSkillTools } from "./skill_tools.ts";
 import { capabilityDoorTool } from "./capability_door.ts";
+import { familySkillTools } from "./skill_tools.ts";
 import { getAgentToolRegistry } from "./tool_registry.ts";
 import { skillAgentTools } from "../skills/registry.ts";
 
@@ -19,70 +19,64 @@ const seen = new Set<string>();
 const catalog = [...getAgentToolRegistry(), ...skillAgentTools({})]
   .filter((tool) => !seen.has(tool.name) && (seen.add(tool.name), true));
 
-/** The surface the router offers for one message, in the order it builds it. */
-function surfaceFor(message: string) {
-  const offered = plannerSkillTools(message).map((tool) => ({
-    name: tool.name,
-    description: tool.description,
-    available: true,
-    inputSchema: tool.inputSchema,
-  }));
-  const moved = new Set(offered.map((tool) => tool.name));
+/** The surface the router offers: the catalog, the door, and whatever a door call has opened. */
+function surfaceFor(opened: readonly string[] = []) {
+  const family = opened.flatMap((name) => familySkillTools(name));
+  const taken = new Set(family.map((tool) => tool.name));
   const door = capabilityDoorTool();
   return [
-    ...catalog.filter((tool) => !moved.has(tool.name)).map((tool) => ({
+    ...catalog.filter((tool) => !taken.has(tool.name)).map((tool) => ({
       name: tool.name,
       description: tool.description,
       available: true,
       inputSchema: tool.inputSchema,
     })),
-    ...offered,
-    { name: door.name, description: door.description, available: true, inputSchema: undefined },
+    ...family,
+    { name: door.name, description: door.description, available: true, inputSchema: door.inputSchema },
   ];
 }
 
-function shortlist(message: string) {
-  return plannerSchemaShortlist(message, surfaceFor(message) as never, "floor", 10).map((tool) => tool.name);
-}
+const names = (tools: ReadonlyArray<{ name: string }>) => tools.map((tool) => tool.name);
 
-function baseline(message: string) {
-  return schemaToolsFor(message, surfaceFor(message) as never, "floor", 10, (request, all, count) =>
-    matchedTools(request, all as never, count)).map((tool) => tool.name);
-}
-
-Deno.test("a picture the person described keeps the one skill the router offered", () => {
-  // The fourth is the one that was broken: «عايز صورة» is a want, not a make verb, and its sentence is
-  // long enough that every tool mentioning «صورة» tied with the tool that draws one.
-  for (const message of [
-    "اعملي صورة قطة سوداء بتشرب لبن",
-    "ارسملي صورة",
-    "اعمل لي صورة",
-    "عايز صورة لبيت على البحر وقت الغروب",
-    "محتاج صورة لقطة بتلعب في الحديقة",
-  ]) {
-    const names = shortlist(message);
-    assertEquals(names.includes("media.image_generate"), true, `${message} lost the picture tool`);
-    // Eight tools is every tool that shares a word with «ارسملي صورة»; the shortlist never pads.
-    assertEquals(names.length <= 10, true, `${message} grew past the cut`);
+Deno.test("the door's schema travels whatever the sentence and whatever the route", () => {
+  for (const message of ["ازيك", "شوف مواعيدي بكرة", "اعمل لي صورة", "الدولار بكام النهاردة", ""]) {
+    for (const source of ["none", "door"]) {
+      const shortlist = names(plannerSchemaShortlist(message, surfaceFor() as never, source, 10));
+      assertEquals(shortlist.includes("capability.open"), true, `${message}/${source} lost the door`);
+      // Ten from the matcher plus the door, and never the same name twice.
+      assertEquals(shortlist.length <= 11, true, `${message}/${source} grew past the cut plus the door`);
+      assertEquals(new Set(shortlist).size, shortlist.length, `${message}/${source} repeated a name`);
+    }
   }
 });
 
-Deno.test("the picture tool arrives with its prompt field, in the prompt the planner reads", () => {
-  const message = "عايز صورة لبيت على البحر وقت الغروب";
-  const matches = plannerSchemaShortlist(message, surfaceFor(message) as never, "floor", 10);
-  const step = buildPlannerSchemaStep(surfaceFor(message) as never, matches as never);
+Deno.test("the door arrives with its skill menu, in the prompt the planner reads", () => {
+  const message = "إيه اللي ورايا بكرة؟";
+  const matches = plannerSchemaShortlist(message, surfaceFor() as never, "none", 10);
+  const step = buildPlannerSchemaStep(surfaceFor() as never, matches as never);
   const section = step.system.split("\nArguments (JSON Schema):\n")[1] ?? "";
-  assertEquals(section.includes('media.image_generate: {"type":"object"'), true, "no schema for the picture tool");
-  assertEquals(/"required":\["prompt"\]/.test(section), true, "the schema arrived without prompt marked required");
-  assertEquals(step.matched.includes("media.image_generate"), true, "the row does not name the picture tool");
+  assertEquals(section.includes('capability.open: {"type":"object"'), true, "no schema for the door");
+  // The menu is the route: an id missing from it is a skill the model cannot ask for.
+  for (const id of ["calendar.list_events", "gmail.search", "document.word", "media.image_generate", "task.create"]) {
+    assertEquals(section.includes(`"${id}"`), true, `the menu is missing ${id}`);
+  }
+  assertEquals(step.matched.includes("capability.open"), true, "the row does not name the door");
 });
 
-Deno.test("several offered skills force nothing into the shortlist", () => {
-  // A family offer is not a decision. «اكتبلهم رسالة رسمية» offers ten writing tools; forcing them in
-  // would push the whole shortlist out, which is the leakage this rule exists to avoid.
-  for (const message of ["اكتبلهم رسالة رسمية", "ابعتلهم إيميل", "احفظلي كلمة السر في الخزنة"]) {
-    assertEquals(shortlist(message), baseline(message), message);
+Deno.test("a family the door opened is named in the prompt the planner reads", () => {
+  // The shortlist decides which schemas travel, and it is a word count: «مواعيدي» does not appear in
+  // calendar.list_events' own description, so its schema is not guaranteed. What is guaranteed is that
+  // the family's tools are named on the surface the planner reads, each with the fields its schema marks
+  // required, so a model that picked one can fill it.
+  const message = "شوف مواعيدي بكرة";
+  const surface = surfaceFor(["calendar"]);
+  const shortlist = plannerSchemaShortlist(message, surface as never, "door", 10);
+  const step = buildPlannerSchemaStep(surface as never, shortlist as never);
+  for (const tool of familySkillTools("calendar")) {
+    assertEquals(step.system.includes(`${tool.name} - `), true, `${tool.name} is not named in the prompt`);
   }
+  assertEquals(step.system.includes("capability.open"), true, "the door left the prompt when a family arrived");
+  assertEquals(names(shortlist).includes("capability.open"), true, "the door left the shortlist when a family arrived");
 });
 
 Deno.test("the cut keeps its size, never repeats a name, and ignores a name the surface lacks", () => {
@@ -95,6 +89,6 @@ Deno.test("the cut keeps its size, never repeats a name, and ignores a name the 
   assertEquals(matchedTools("widget", tools, 2, ["a.two"]).map((tool) => tool.name), ["a.one", "a.two"]);
   assertEquals(matchedTools("widget", tools, 2, ["not.offered"]).map((tool) => tool.name), ["a.one", "a.two"]);
   assertEquals(matchedTools("widget", tools, 3, ["a.one"]).length, 3);
-  // A message no route matched still gets nothing, whatever was offered.
+  // A message no route matched still gets nothing from the matcher.
   assertEquals(schemaToolsFor("ابعت ايميل", tools, "none", 2, (request, all, count) => matchedTools(request, all, count, ["a.one"])), []);
 });

@@ -2,7 +2,7 @@ import { parseAgentDecision, runAgentLoop, type AgentTool } from "./orchestrator
 import { AGENT_DECISION_SCHEMA, isStructuredOutputRejection, responseFormatFor, REVIEW_VERDICT_SCHEMA, structuredOutputModes, type ResponseSchema, type StructuredMode } from "./structured_output.ts";
 import { parseReviewerVerdict } from "./review_verdict.ts";
 import { isIncompleteStreamError } from "../openai_compat_stream.ts";
-import { offeredSkillIds, plannerSkillTools } from "./skill_tools.ts";
+import { familySkillTools, offeredSkillIds } from "./skill_tools.ts";
 import { getAgentToolsFromDatabase, getRegisteredTool, validateToolInput } from "./tool_registry.ts";
 
 function assert(condition: unknown, message: string): asserts condition {
@@ -480,28 +480,20 @@ Deno.test("Agent checkpoint persistence errors are not misclassified as tool fai
   assertEqual(toolErrors, 0, "checkpoint failure must not be reported as external tool failure");
 });
 
-Deno.test("a vault ask reaches the planner as vault tools, and a password question does not", () => {
-  const vaultAsk = plannerSkillTools("خد المفتاح ده وحطه في الخزنة").map((tool) => tool.name);
-  assert(vaultAsk.includes("vault.list"), "a vault ask must offer vault.list");
-  assert(vaultAsk.includes("vault.request_secret"), "a vault ask must offer the link request");
-  const link = plannerSkillTools("ضيف مفتاح API جديد").find((tool) => tool.name === "vault.request_secret");
-  // A link is a capability: it writes one expiring row and hands back a url that can put a secret
-  // into the person's vault, so the loop stops at a preview before it mints anything.
+Deno.test("the vault's tools are behind its door, and asking for a secret stops at a card", () => {
+  // The family is offered whole through the door, and the link request keeps the approval it carries:
+  // it writes one expiring row and hands back a url that can put a secret into the person's vault.
+  const vaultAsk = familySkillTools("vault").map((tool) => tool.name);
+  assert(vaultAsk.includes("vault.list"), "the vault door must carry vault.list");
+  assert(vaultAsk.includes("vault.request_secret"), "the vault door must carry the link request");
+  const link = familySkillTools("vault").find((tool) => tool.name === "vault.request_secret");
   assertEqual(link?.requiresApproval, true, "asking for a secret must stop for a confirmation");
   assertEqual(link?.effect, "write", "the link request is a write");
   const offered = offeredSkillIds();
   for (const id of ["vault.list", "vault.request_secret", "vault.request_permission"]) {
-    assert(offered.includes(id), `${id} must be offered once the family is open`);
+    assert(offered.includes(id), `${id} must be in the door's menu`);
   }
   assert(offered.length >= 70, `the vault adds three to the 67 offered, saw ${offered.length}`);
-  for (const text of ["ايه الفرق بين الباسورد والـ passkey؟", "how do I reset my password", "نسيت الباسورد بتاع الإيميل"]) {
-    const names = plannerSkillTools(text).map((tool) => tool.name);
-    assertEqual(names.filter((name) => name.startsWith("vault.")).length, 0, `an ordinary password question must offer no vault tool: ${text}`);
-  }
-  for (const text of ["اكتب لي سي في", "لخص المحاضرة"]) {
-    const names = plannerSkillTools(text).map((tool) => tool.name);
-    assertEqual(names.filter((name) => name.startsWith("vault.")).length, 0, `the vault door must not steal another family's message: ${text}`);
-  }
 });
 
 /**
