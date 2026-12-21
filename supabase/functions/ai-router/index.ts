@@ -6560,7 +6560,14 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
             // rather than a second writer. A claim about a send is never settled this way - calling a
             // sender to prove a sentence sent it.
             let unsupported = unsupportedActionClaims(content, agentEvidence);
-            const retryClaim = claimRetryUsed === 0 && unsupported.length > 0 ? retryableClaim(content, agentEvidence) : null;
+            // A claim is only a claim when the turn called nothing. Measured 21 Dec: the model called
+            // calendar.list_events, the tool refused with «محتاج تربط حساب جوجل كالندر…», and the guard
+            // read the draft as a search claim (`kind=search ok=yes`), searched for the person's calendar
+            // question, and the reviewer rejected the reply for a search nobody needed. A turn that
+            // called a tool has its evidence; a refusal is a result, not a claim.
+            const retryClaim = claimRetryUsed === 0 && unsupported.length > 0 && agentEvidence.length === 0
+              ? retryableClaim(content, agentEvidence)
+              : null;
             // A claim about a search is settled the same way a claim about a page is: by making the
             // call the draft said it made. Measured 19 Dec on v580: the same question, the same prompt,
             // the same model, two minutes apart - one turn answered «مش هأقولك حاجة مش متأكد منها» with
