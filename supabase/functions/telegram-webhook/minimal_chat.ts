@@ -1227,7 +1227,7 @@ async function closeTurnRow(
     });
   } catch {
     await recordAttempt(rest, input, "error", durationMs, "turn_row_not_closed", "the turn's row could not be closed")
-      .catch(() => {});
+      .catch((error) => logAttemptFailure("turn_row_not_closed", error));
   }
 }
 
@@ -1507,7 +1507,15 @@ async function askMinimalChatTurn(
         verdict: reading.verdict,
         reason: reason.slice(0, 300),
       }));
-      await recordTurnFailure(classifierRest, input, "classifier_row", reason).catch(() => {});
+      await recordTurnFailure(classifierRest, input, "classifier_row", reason).catch((error) => {
+        // The classifier's row is where a refused turn says why. Swallowing it leaves the refusal
+        // visible only as a turn that did not answer.
+        console.warn(JSON.stringify({
+          fn: "minimal_chat",
+          event: "classifier_row_unrecorded",
+          reason: error instanceof Error ? error.message : String(error),
+        }));
+      });
     }
   }
   // A failed insert has one thing to say, and it is not in the memory block the read produced.
@@ -1897,7 +1905,15 @@ async function askMinimalChatTurn(
       await persistTurn(rest, input, MINIMAL_CHAT_FAILURE_SENTENCE, loop.turnMs, null, {
         promptTokens: loop.promptTokens,
         completionTokens: loop.completionTokens,
-      }).catch(() => {});
+      }).catch((error) => {
+        // The failure sentence he read and the row that records it are the same fact. Losing the row
+        // silently is how a day of failure sentences went missing on 16 Dec.
+        console.warn(JSON.stringify({
+          fn: "minimal_chat",
+          event: "failure_sentence_unrecorded",
+          reason: error instanceof Error ? error.message : String(error),
+        }));
+      });
       return { kind: "failed", reason: loop.reason ?? "loop_failed", status: "empty" };
     }
     // The word-matching reminder guard lived here until 16 Dec: it fired on a reminder-shaped claim

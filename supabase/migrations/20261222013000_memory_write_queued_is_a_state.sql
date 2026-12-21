@@ -167,8 +167,10 @@ begin
   if v_log is null or position('queued' in v_log) = 0 then
     raise exception 'suly_message_model_log still rejects queued: %', coalesce(v_log, 'constraint missing');
   end if;
-  if v_function is null or position('queued' in v_function) = 0 then
-    raise exception 'record_ai_model_attempt still rejects queued';
+  -- The function's own list, not the word anywhere in its body: a comment that mentions `queued`
+  -- would have satisfied a `position(...) > 0` check while the list still refused it.
+  if v_function is null or position('p_status not in (''success'', ''error'', ''timeout'', ''empty'', ''cancelled'', ''declined'', ''queued'')' in v_function) = 0 then
+    raise exception 'record_ai_model_attempt still rejects queued: its status list does not carry it';
   end if;
 end
 $proof$;
