@@ -36,12 +36,24 @@ fi
 if [ -n "$FROM_JSON" ]; then
   rows="$(cat "$FROM_JSON")"
 else
-  TOKEN="${SUPABASE_ACCESS_TOKEN:-}"
+  # The same endpoint deploy-row.sh already reads every publish, with the token that already works
+  # there. Measured 21 Dec, on the rollback that mattered: this script asked SUPABASE_ACCESS_TOKEN for
+  # the query, got 403, and the rollback had to be done by hand - while deploy-row.sh:27 asks
+  # SUPABASE_DB_TOKEN or SUPABASE_MANAGEMENT_TOKEN for the identical request and writes a row with it
+  # on every publish. The read failed on a variable name, not on a capability.
+  #
+  # Order: the two the writer proves, then the access token, then the file forms. The access token
+  # stays in the list because it is what a person holding one token would set.
+  TOKEN="${SUPABASE_DB_TOKEN:-${SUPABASE_MANAGEMENT_TOKEN:-${SUPABASE_ACCESS_TOKEN:-}}}"
+  if [ -z "$TOKEN" ] && [ -n "${SUPABASE_MANAGEMENT_TOKEN_FILE:-}" ] && [ -f "${SUPABASE_MANAGEMENT_TOKEN_FILE:-}" ]; then
+    TOKEN="$(cat "$SUPABASE_MANAGEMENT_TOKEN_FILE")"
+  fi
   if [ -z "$TOKEN" ] && [ -n "${SUPABASE_ACCESS_TOKEN_FILE:-}" ] && [ -f "${SUPABASE_ACCESS_TOKEN_FILE:-}" ]; then
     TOKEN="$(cat "$SUPABASE_ACCESS_TOKEN_FILE")"
   fi
   if [ -z "$TOKEN" ]; then
-    echo "rollback_points: no SUPABASE_ACCESS_TOKEN, so the recorded points cannot be read" >&2
+    echo "rollback_points: no database token, so the recorded points cannot be read." >&2
+    echo "  looked for SUPABASE_DB_TOKEN, SUPABASE_MANAGEMENT_TOKEN, SUPABASE_ACCESS_TOKEN, and the *_FILE forms." >&2
     exit 1
   fi
   rows="$(ROLLBACK_POINTS_REF="$REF" ROLLBACK_POINTS_TOKEN="$TOKEN" python3 - <<'PY'
