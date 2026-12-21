@@ -57,7 +57,7 @@ export async function laneModels(options: {
   if (!Array.isArray(ids) || ids.length === 0) throw new Error(`lane_empty_${options.lane}`);
   const idList = ids.map((id) => Number(id)).filter((id) => Number.isFinite(id));
   const modelResponse = await fetchImpl(
-    `${options.supabaseUrl}/rest/v1/ai_models?id=in.(${idList.join(",")})&select=id,model_identifier,provider_id,name`,
+    `${options.supabaseUrl}/rest/v1/ai_models?id=in.(${idList.join(",")})&select=id,model_identifier,provider_id,name,enabled&enabled=eq.true`,
     { headers },
   );
   if (!modelResponse.ok) throw new Error(`lane_models_unreadable_${options.lane}`);
@@ -105,6 +105,12 @@ export async function laneModelsWithKey(options: {
   if (!Array.isArray(rows) || rows.length === 0) throw new Error(`lane_empty_${options.lane}`);
   const out: (LaneModel & { apiKey: string | null })[] = [];
   for (const row of rows) {
+    // `enabled` is the owner's switch, and a lane is a list he keeps by hand: the two disagree the
+    // moment he turns a model off, and until 22 Dec this read served it anyway. Measured that night,
+    // every one of the seven lanes names at least one disabled model and `vision` is one disabled
+    // model on its own. A row that says enabled: false is not a candidate; a row that does not say
+    // (an older function body, before the migration) is kept, so this read never guesses.
+    if ((row as { enabled?: unknown }).enabled === false) continue;
     const id = Number((row as { id?: unknown }).id);
     const providerId = Number((row as { provider_id?: unknown }).provider_id);
     const model = String((row as { model_identifier?: unknown }).model_identifier ?? "");
