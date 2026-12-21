@@ -1789,9 +1789,23 @@ export async function handleRequest(req: Request, turnClock: TurnClock = createT
         // reference line the reply asked him to send a file he had just sent.
         let partAnswer: string | null = null;
         // The same turn may already ask something about it - «خد الملف ده، إيه سؤال خمسة؟».
+        // Its own try, because a failure here used to take the whole document block with it: measured
+        // 21 Dec on turn cb275623, the person sent فاتورة-النور.pdf, answerFromDocument threw, the catch
+        // below swallowed it, documentBlock stayed empty, and the reply told him no file had arrived.
+        // A model that hears about a file hears something; "no block" is not a state this turn allows.
         if (pendingDocument.stripped.trim()) {
-          const answer = await answerFromDocument(supabase, { userId: user.id, documentId: stored.id, question: pendingDocument.stripped });
-          if (answer.found) partAnswer = answer.text;
+          try {
+            const answer = await answerFromDocument(supabase, { userId: user.id, documentId: stored.id, question: pendingDocument.stripped });
+            if (answer.found) partAnswer = answer.text;
+          } catch (error) {
+            console.error("Could not answer from the document for this turn:", error instanceof Error ? error.message : String(error));
+            await recordTurnFailure({
+              requestId: billingTaskId,
+              step: "act",
+              reason: "document_answer_failed",
+              detail: (error instanceof Error ? error.message : String(error)).slice(0, 300),
+            }).catch(() => undefined);
+          }
         }
         documentBlock = turnDocumentBlock({
           name: stored.name,
@@ -1817,7 +1831,17 @@ export async function handleRequest(req: Request, turnClock: TurnClock = createT
       }
     }
   } catch (error) {
-    console.error("Could not resolve the document for this turn:", error instanceof Error ? error.message : String(error));
+    // Whatever threw, the model is told the file arrived: an empty block is read as "no file was sent",
+    // and that sentence is worse than any failure this path can have.
+    const detail = error instanceof Error ? error.message : String(error);
+    console.error("Could not resolve the document for this turn:", detail);
+    if (pendingDocument) documentBlock = documentArrivedNotStored(pendingDocument.name);
+    await recordTurnFailure({
+      requestId: billingTaskId,
+      step: "act",
+      reason: "document_resolve_failed",
+      detail: detail.slice(0, 300),
+    }).catch(() => undefined);
   }
   // A file the account already holds is a fact of the account, and the model cannot deny what it is
   // not told. The owner's decision, 17 Dec: one line with the name and the date, nothing of the
