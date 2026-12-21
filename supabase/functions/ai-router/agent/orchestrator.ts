@@ -210,6 +210,31 @@ export const toolCorrectionNote = (tools: AgentTool[], focus?: readonly string[]
 };
 
 /**
+ * What the planner is told when it calls a tool that is not on its surface.
+ *
+ * Owner's instruction, 21 Dec: the door refuses a tool the model asked for, the loop ends as
+ * `unknown_tool`, and every result the turn had already earned leaves with it. A turn that read two
+ * things and then reached for one tool that is not there has an answer in its hands - the results -
+ * and one part it cannot do. The same one-step budget the prose answer already gets applies here: the
+ * step is spent telling the planner what is on the surface and that the answer must be built from
+ * what came back, not thrown away because the last call was refused.
+ *
+ * The results are not restated in the note. They are above it in the same message list, and a copy
+ * of a tool result in a system note is a second version of it that can drift from the first.
+ */
+export const unknownToolNote = (attempted: string, offered: readonly AgentTool[]): string => {
+  const usable = offered.filter((tool) => tool.available !== false).map((tool) => tool.name);
+  const shown = usable.slice(0, 60).join(", ") || "none";
+  return [
+    `You called ${attempted}, which is not on your surface. That call did not run and will not run.`,
+    `The tools you can call are: ${shown}.`,
+    "Do not call any tool that is not in that list. You have one step left.",
+    "Answer with action \"respond\", built out of what this turn already has: every result a tool returned above is yours to use, and the answer must carry what those results carry - the names, the figures, the dates.",
+    "Name in one short sentence the part of the request you could not do, in the language of the answer, without claiming that part was done and without asking the person for a setting, a key, or another attempt.",
+  ].join(" ");
+};
+
+/**
  * The required fields a tool's own schema declares and this call left empty.
  *
  * A card is a promise about one specific action. A card built from an empty payload promises nothing:
@@ -435,6 +460,9 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
   const readRetriesWithoutResult = new Map<string, number>();
   let writeAttempted = false;
   let toolCorrectionUsed = false;
+  // One step, spent once: the answer a turn can still give from the results it already has, after a
+  // call the door refused. The second refused call ends the turn as it did before.
+  let unknownToolCorrectionUsed = false;
   let lastUncorrectedRespond: string | null = null;
   // The answer we refused to accept first time. If the second pass cannot get a decision at all,
   // this is returned instead of turning a weak answer into a hard failure: the router's no-tool
@@ -549,6 +577,27 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
     const tool = toolByName.get(resolvedName ?? decision.tool);
     if (!tool || tool.available === false) {
       await options.onToolRejected?.(decision.tool, decision.input, "tool_not_registered");
+      // A turn that already has results in hand does not end on a refused call. The results are the
+      // work; the refused call is one part of the request that cannot be done here, and the answer
+      // says both. A turn with nothing in hand has nothing to say, and still fails here.
+      const resultsInHand = steps.filter((item) => item.kind === "tool" && item.status === "completed");
+      if (resultsInHand.length > 0 && !unknownToolCorrectionUsed) {
+        unknownToolCorrectionUsed = true;
+        // The refused call is a step of its own, closed with the reason it closed on: a row that
+        // vanished would leave the answer looking like it was built from a surface that had the tool.
+        const rejected: AgentLoopStep = { index, kind: "error", tool: decision.tool, status: "failed", error: "rejected_unknown_tool" };
+        steps.push(rejected);
+        await options.onStep?.(rejected);
+        messages.push({ role: "system", content: unknownToolNote(decision.tool, offeredTools) });
+        console.log(JSON.stringify({
+          fn: "agent-loop",
+          planner_corrected: "called_unknown_tool",
+          tool: decision.tool.slice(0, 80),
+          results_in_hand: resultsInHand.length,
+        }));
+        if (await options.isCancelled?.()) return { status: "cancelled", steps };
+        continue;
+      }
       const step: AgentLoopStep = { index, kind: "error", tool: decision.tool, status: "failed" };
       steps.push(step);
       await options.onStep?.(step);
