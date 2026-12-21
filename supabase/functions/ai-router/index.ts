@@ -7041,20 +7041,6 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
         figureGateServedHonestSentence = true;
       }
     }
-    // The sources block, written by the code from the rows the answer used. Measured on v653: the reply
-    // named the outlet, carried no link, and the person could not check the number. The model's own
-    // header with no links is removed first, so there are never two.
-    if (loopResult.status === "completed" && withheldBy === null && !agentCancellationObserved) {
-      const searchRows = searchResultsThisTurn();
-      if (searchRows.length > 0) {
-        const beforeSources = content;
-        const withSources = withCodeSources(content, searchRows);
-        if (withSources.changed) {
-          content = withSources.text;
-          await recordAnswerStage("sources_block", beforeSources, content);
-        }
-      }
-    }
     if (loopResult.status === "completed" && withheldBy === null && !agentCancellationObserved) {
       const newest = answerFreshnessDate(content, evidenceRows(), freshnessNewest());
       if (newest && daysBetween(newest.date, todayInCairo()) > 0) {
@@ -8972,7 +8958,6 @@ import { documentRefSentences, newestDocumentForConversation, readDocumentParts,
 import { dropSecondClock, ensureNotTodaysClause } from "./agent/single_date.ts";
 import { toolTiming, ToolStartQueue } from "./agent/tool_timing.ts";
 import { applyPolicyToSearchRows, nextSearchRefused, type SearchRow } from "./agent/search_policy_step.ts";
-import { withCodeSources } from "../_shared/answer_sources.ts";
 import { ensureFiguresCarryTheirLink, figuresMustHaveRows, figuresMustHaveRowsWithAttachments, PRICE_NO_LINKED_SOURCE_SENTENCE, stripEmptyParens, turnEvidenceRows, withUnconfirmedFigureNote } from "../_shared/price_answer.ts";
 import { isToolCallRejection, noToolsBody, shouldRetryEmptyAnswer, withNoToolsInstruction } from "./agent/provider_retry.ts";
 import { reviewerMemoryBlock } from "./agent/reviewer_memory.ts";
