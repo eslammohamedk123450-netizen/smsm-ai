@@ -1,5 +1,5 @@
 import { assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
-import { applySourcePolicy, figureDateClause, isEgyptianHost, SOURCES_WITHOUT_FIGURE_LINE, type PolicyRow } from "./source_policy.ts";
+import { applySourcePolicy, figureDateClause, isEgyptianHost, SOURCES_WITHOUT_FIGURE_LINE, subjectOf, type PolicyRow } from "./source_policy.ts";
 
 // The measurement this file exists for: v594, «سعر iPhone 17 Pro 256 جيجا في مصر». The query was right.
 // The five rows were a classifieds listing, an article about an iOS update, an Instagram page, and two
@@ -122,4 +122,14 @@ Deno.test("a number carries its date in the same sentence, and never says only t
     assertEquals(/مش عارف|مش أقدر أقولك/.test(clause), false, `the clause refuses instead of answering: ${clause}`);
   }
   assertEquals(/مش عارف|مش أقدر أقولك/.test(SOURCES_WITHOUT_FIGURE_LINE), false, "the no-figure line refuses instead of naming the sources");
+});
+
+Deno.test("one classifier decides the subject for both search paths", () => {
+  // Measured 21 Dec: the tiers governed the settleSearch path only, and the planner's own search read
+  // none of it - so a price question through the planner met no policy at all. Both paths call this.
+  assertEquals(subjectOf("الحديد بكام النهاردة؟"), "price");
+  assertEquals(subjectOf("سعر الدولار النهاردة"), "price");
+  assertEquals(subjectOf("إيه أخبار مصر النهاردة؟"), "news");
+  assertEquals(subjectOf("مصاريف تجديد الرخصة في طنطا"), "local");
+  assertEquals(subjectOf(""), "local");
 });

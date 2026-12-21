@@ -5774,6 +5774,35 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
         if (tool === "web.search") {
           const rows = (result as { data?: { results?: unknown } } | null)?.data?.results;
           if (Array.isArray(rows) && rows.length > 0) {
+            // The same policy the settleSearch path applies, on the path the planner actually takes.
+            // Measured 21 Dec: a price question answered through this path never reached the policy,
+            // so the tiers governed one of two paths and the other one served whatever the engine
+            // returned. The rows are filtered in place, in the policy's order, so the model reads the
+            // same rows the answer may stand on.
+            const askedSubject = subjectOf(latestUserMessage);
+            const policy = applySourcePolicy(
+              rows.map((row) => {
+                const entry = row as { url?: unknown; title?: unknown; content?: unknown; snippet?: unknown; published_date?: unknown };
+                return {
+                  url: String(entry.url ?? ""),
+                  title: entry.title ? String(entry.title) : null,
+                  published: entry.published_date ? String(entry.published_date) : null,
+                  text: String(entry.content ?? entry.snippet ?? ""),
+                };
+              }),
+              { subject: askedSubject },
+            );
+            const byUrl = new Map(rows.map((row) => [String((row as { url?: unknown }).url ?? ""), row]));
+            const keptRows = policy.kept
+              .map((verdict) => byUrl.get(verdict.row.url))
+              .filter((row): row is unknown => row !== undefined);
+            await recordAnswerGate(
+              "search_source_policy",
+              "",
+              "",
+              `subject=${askedSubject} path=planner kept=${policy.kept.length} dropped=${policy.dropped.length} why=${policy.dropped.map((v) => v.why).join("; ").slice(0, 300)}`,
+            );
+            if (keptRows.length > 0) rows.splice(0, rows.length, ...keptRows);
             searchRowsFromEvidence.splice(0, searchRowsFromEvidence.length, ...rows.slice(0, 3));
           }
         }
@@ -6470,9 +6499,7 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
               // price was answered by an opensooq listing, an instagram page and two Vietnamese sites,
               // and the reviewer then asked for 2,082,176 EGP from the listing as the phone's price.
               // The policy ranks and drops rows; the query is not its business.
-              const askedSubject: Subject = /(بكام|بكم|\bكام\b|سعر|أسعار|اسعار|price|rate|cost)/iu.test(latestUserMessage)
-                ? "price"
-                : /(أخبار|اخبار|news|آخر الأخبار)/iu.test(latestUserMessage) ? "news" : "local";
+              const askedSubject: Subject = subjectOf(latestUserMessage);
               const policy = applySourcePolicy(
                 rows.map((row) => {
                   const entry = row as { url?: unknown; title?: unknown; content?: unknown; snippet?: unknown; published_date?: unknown };
@@ -8874,7 +8901,7 @@ import { connectorWritePlan } from "../_shared/connector_write_approval.ts";
 import { readTavilyApiKey, runWebSearchOn, SEARCH_TIME_RANGES, windowDaysForRange } from "../_shared/tavily.ts";
 import { isolateDistributor } from "../_shared/request_distributor.ts";
 import { isConcreteSearchQuery, normalizeSearchQuery } from "../_shared/search_intent.ts";
-import { applySourcePolicy, figureDateSentence, type Subject } from "../_shared/source_policy.ts";
+import { applySourcePolicy, figureDateSentence, subjectOf, type Subject } from "../_shared/source_policy.ts";
 import { callBudgetAllowsStart, TURN_WALL_CLOCK_MS, clampedCallTimeout } from "./agent/turn_budget.ts";
 import { runInTurn, turnDeadlineAtMs } from "./agent/turn_clock.ts";
 import { quoteProvesTheVerdict, rejectionBuysARepair, repairedAnswerMayBeServed, reviewRepairIsWorthATry } from "./agent/review_repair.ts";

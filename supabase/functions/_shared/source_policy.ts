@@ -142,6 +142,20 @@ function preferredFor(host: string, subject: Subject): string | null {
  *
  * The row that is refused is the unreliable one, never the foreign one on its own.
  */
+/**
+ * Which subject a question is about. One classifier, read by both search paths.
+ *
+ * Measured 21 Dec: the three tiers governed only the settleSearch path, and the planner's own search
+ * - the path a price question actually takes - read none of it. A policy that governs one of two paths
+ * protects half the cases, and the price case is the one that produced a 2,082,176 EGP phone.
+ */
+export function subjectOf(message: string): Subject {
+  const text = String(message ?? "");
+  if (/(بكام|بكم|\bكام\b|سعر|أسعار|اسعار|price|rate|cost)/iu.test(text)) return "price";
+  if (/(أخبار|اخبار|news|آخر الأخبار)/iu.test(text)) return "news";
+  return "local";
+}
+
 export function applySourcePolicy(
   rows: readonly PolicyRow[],
   options: { subject: Subject },
