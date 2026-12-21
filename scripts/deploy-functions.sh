@@ -249,6 +249,34 @@ if $cli functions deploy "$fn" --project-ref "$project" --yes --use-api; then
     # is a code nobody can act on.
     exit 3
   fi
+  # The log the owner reads is generated from the ledger, and nothing was generating it: it stood at v591
+  # while the live function was v672 - eighty-one versions apart, none of them anyone's mistake, because no
+  # step ran it. It runs here, after a publish that served and wrote its row.
+  # Two conditions, both the owner's: it may never fail the publish (a deploy that served is a deploy, and a
+  # stale log is a separate fault), and the proof it worked is that the log's newest version is the live
+  # version. A failure writes its own row and the publish still exits 0.
+  live_version=$(curl -s -X POST "https://api.supabase.com/v1/projects/$project/database/query" \
+    -H "Authorization: Bearer $SUPABASE_MANAGEMENT_TOKEN" -H "Content-Type: application/json" \
+    -d "{\"query\":\"select max(version) as v from deploy_log where slug='$fn'\"}" \
+    | sed -n 's/.*"v":\([0-9][0-9]*\).*/\1/p')
+  log_fault=""
+  token_file=$(mktemp)
+  printf '%s' "$SUPABASE_MANAGEMENT_TOKEN" > "$token_file"
+  if ! SUPABASE_PROJECT_REF="$project" SUPABASE_MANAGEMENT_TOKEN_FILE="$token_file" \
+    python3 "$(pwd)/scripts/solina-log.py" > /tmp/solina-log.out 2>&1; then
+    log_fault="the generator exited non-zero: $(tail -2 /tmp/solina-log.out | tr '\n' ' ')"
+  fi
+  rm -f "$token_file"
+  logged_version=$(sed -n 's/.*من v0 لـ v\([0-9][0-9]*\).*/\1/p' "$(pwd)/docs/solina-log.md" | head -1)
+  if [ -z "$log_fault" ] && [ "$logged_version" != "$live_version" ]; then
+    log_fault="the log reaches v${logged_version:-none} and the live version is v${live_version:-unknown}"
+  fi
+  if [ -n "$log_fault" ]; then
+    printf '%s %s %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$short" "$log_fault" >> "$(pwd)/docs/solina-log-failures.md"
+    echo "LOG STALE: docs/solina-log.md was not refreshed ($log_fault). The deploy itself is unaffected." >&2
+  else
+    echo "log: docs/solina-log.md regenerated and reaches v$logged_version, the live version"
+  fi
   exit 0
 fi
 exit 1
