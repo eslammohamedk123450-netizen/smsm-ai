@@ -96,7 +96,11 @@ export const numbersIn = (text: string): string[] => {
   // Arabic-Indic digits are the same figure: «٤١٧٢٩» is 41729. Without this the match returns null,
   // `dateOfUsedRow` finds no row, and the answer takes the newest date in the pile - a seven-day-old
   // price wearing today's date. Owner's ruling, 21 Dec, after the review found it.
-  const ascii = String(text ?? "").replace(/[٠-٩]/gu, (digit) => String("٠١٢٣٤٥٦٧٨٩".indexOf(digit)));
+  // «٫» is the Arabic decimal separator: «٥٠٫٨٥» is 50.85, and the dollar price is written exactly
+  // that way. Normalising the digits alone left the separator behind, so the figure matched no row.
+  const ascii = String(text ?? "")
+    .replace(/[٠-٩]/gu, (digit) => String("٠١٢٣٤٥٦٧٨٩".indexOf(digit)))
+    .replace(/٫/gu, ".");
   const found = ascii.replace(/[,٬]/g, "").match(/\d+(?:\.\d+)?/g) ?? [];
   return [...new Set(found.filter((value) => {
     if (value.replace(".", "").length < 3) return false;
@@ -125,11 +129,10 @@ export const dateOfUsedRow = (content: string, rows: EvidenceRow[]): SourceDate 
 // Wording that claims the figure is current
 // ---------------------------------------------------------------------------
 
-// «اليوم» is deliberately absent: it is the day-word inside names - «اليوم السابع» is a newspaper,
-// «المصري اليوم» another - and a rule that treats it as a claim renames them. Measured on the full
-// reply, 21 Dec: «حسب اليوم السابع» became «حسب بتاريخ ٢٠ ديسمبر السابع», and «المصري اليوم» became
-// «المصري». What is left is the words that can only mean "now".
-const FRESH_CLAIM = /(?:\btoday\b|\btonight\b|\bcurrent(?:ly)?\b|\blatest\b|النهاردة|النهارده|دلوقتي|الآن|الان|حاليًا|حاليا|آخر تحديث|اخر تحديث|أحدث|احدث)/iu;
+// «اليوم» is in the detection list and not in the substitution list, which is the owner's ruling of
+// 21 Dec: a price forty days old written with «اليوم» must be withheld, and «اليوم السابع» must not be
+// renamed. So it counts as a claim, and no rule ever replaces it.
+const FRESH_CLAIM = /(?:\btoday\b|\btonight\b|\bcurrent(?:ly)?\b|\blatest\b|النهاردة|النهارده|اليوم|دلوقتي|الآن|الان|حاليًا|حاليا|آخر تحديث|اخر تحديث|أحدث|احدث)/iu;
 
 export const claimsFreshWording = (content: string): boolean => FRESH_CLAIM.test(content);
 
@@ -185,14 +188,19 @@ const FRESH_SPLIT = /((?<=[.!?؟])\s+|\n+)/u;
 // «اليوم» is not in this list on purpose: it is the day-word inside names and dates - «اليوم السابع»,
 // «الإثنين ٢١ ديسمبر ٢٠٢٦» - and replacing it there renames a newspaper. Only the words that can only
 // mean "now" are here.
+// No /g on a regex that is used with `.test()`: `test` advances `lastIndex`, so the same reply got two
+// different verdicts depending on what ran before it in the same isolate - nondeterminism, which is
+// worse than any shape defect because a stable test order hides it. Owner's ruling, 21 Dec.
 const FRESH_ADVERB = new RegExp(
   `(?<![${ARABIC_LETTER}])(?:today|tonight|now|currently|النهاردة|النهارده|دلوقتي|الآن|الان|حاليًا|حاليا)(?![${ARABIC_LETTER}])`,
-  "giu",
+  "iu",
 );
+const FRESH_ADVERB_ALL = new RegExp(FRESH_ADVERB.source, "giu");
 const FRESH_ADJECTIVE = new RegExp(
   `(?<![${ARABIC_LETTER}])(?:latest|current|آخر تحديث|اخر تحديث|أحدث|احدث)(?![${ARABIC_LETTER}])`,
-  "giu",
+  "iu",
 );
+const FRESH_ADJECTIVE_ALL = new RegExp(FRESH_ADJECTIVE.source, "giu");
 
 /**
  * The date as a person reads it, in Arabic: «٢٠ ديسمبر», not «2026-12-20» inside an Arabic sentence.
@@ -257,9 +265,9 @@ export const dateFreshSentences = (content: string, sourceDate: string, priceQue
     // the date it already has stays. Measured on the full reply: without this the sentence read
     // «بتاريخ ٢٠ ديسمبر الإثنين 21 ديسمبر 2026».
     const stamp = dated || hasAnyDate(part) ? "" : `بتاريخ ${said}`;
-    if (hadAdverb) next = next.replace(FRESH_ADVERB, stamp);
+    if (hadAdverb) next = next.replace(FRESH_ADVERB_ALL, stamp);
     if (!dated && hadAdverb) dated = true;
-    if (hadAdjective) next = next.replace(FRESH_ADJECTIVE, "").replace(/[ \t]{2,}/gu, " ");
+    if (hadAdjective) next = next.replace(FRESH_ADJECTIVE_ALL, "").replace(/[ \t]{2,}/gu, " ");
     next = tidy(next);
     if (next !== part) changed = true;
     return next;

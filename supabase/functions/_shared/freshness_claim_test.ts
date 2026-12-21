@@ -131,3 +131,31 @@ Deno.test("the shape of the reply survives: a list and two paragraphs keep their
   assertEquals(claim.text.split("\n").length >= 4, true, "the reply lost its lines");
   assertEquals(claimsFreshWording(claim.text), false);
 });
+
+Deno.test("the same reply gets the same verdict twice: no state carried between calls", () => {
+  // Owner's finding, 21 Dec: a /g regex used with `.test()` advances `lastIndex`, so the second call in
+  // the same isolate saw a different answer than the first. Nondeterminism is worse than a shape defect
+  // because a stable test order hides it.
+  const draft = "سعر الدولار النهاردة ٥٠٫٨٥ جنيه.";
+  const first = resolveFreshnessClaim({ content: draft, sourceDate: "2026-12-20", ageDays: 1, priceQuestion: true });
+  const second = resolveFreshnessClaim({ content: draft, sourceDate: "2026-12-20", ageDays: 1, priceQuestion: true });
+  assertEquals(first.outcome, second.outcome);
+  assertEquals(first.text, second.text);
+});
+
+Deno.test("the Arabic decimal separator is part of the figure", () => {
+  // «٥٠٫٨٥» is 50.85, and the dollar price is written exactly that way. Normalising the digits and not
+  // the separator left the figure matching no row.
+  assertEquals(numbersIn("سعر الدولار ٥٠٫٨٥ جنيه").includes("50.85"), true);
+});
+
+Deno.test("a forty-day-old price written with «اليوم» is withheld, and the newspaper keeps its name", () => {
+  // Owner's ruling, 21 Dec: «اليوم» counts as a claim so an old figure is withheld, and it is never
+  // replaced, so «اليوم السابع» stays «اليوم السابع».
+  const old = "سعر الحديد اليوم ٤١٠٠ جنيه.";
+  const claim = resolveFreshnessClaim({ content: old, sourceDate: "2026-11-11", ageDays: 40, priceQuestion: true });
+  assertEquals(claim.outcome, "withheld_old");
+  assertEquals(claim.text.includes("٤١٠٠"), false);
+  const paper = dateFreshSentences("حسب اليوم السابع، سعر الحديد ٤١٠٠ جنيه.", "2026-12-20", true);
+  assertEquals(paper.text.includes("اليوم السابع"), true, "the newspaper was renamed");
+});
