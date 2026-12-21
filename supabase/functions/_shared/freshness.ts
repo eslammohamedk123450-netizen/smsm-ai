@@ -124,9 +124,17 @@ export const dateOfUsedRow = (content: string, rows: EvidenceRow[]): SourceDate 
   // never matched it - the other row matched alone, and its date was served as "the newest source".
   // A row that drops out of the match does not make the clause wrong by a day; it makes the clause name
   // a different row, which is a false statement about which source is newest.
+  // The row's text is read the same way the reply's was: digits to ASCII, and the thousands separators
+  // out. Substring matching stays, because a row that states the figure to more places than the reply
+  // quotes («53.9434» against «53.94») is the same figure, and an equality test drops that row and names
+  // a different one as the source. Measured 21 Dec on v671 (T5) and held by freshness.test.ts:56.
+  const normalized = (text: string): string => String(text ?? "")
+    .replace(/[٠-٩]/gu, (digit) => String("٠١٢٣٤٥٦٧٨٩".indexOf(digit)))
+    .replace(/٫/gu, ".")
+    .replace(/[,٬]/g, "");
   const matching = rows.filter((row) => {
-    const rowNumbers = new Set(numbersIn(row.text));
-    return wanted.some((value) => rowNumbers.has(value));
+    const hay = normalized(row.text);
+    return wanted.some((value) => hay.includes(value));
   });
   if (matching.length === 0) return null;
   const best = matching.reduce<EvidenceRow | null>((acc, row) => (!acc || row.date > acc.date ? row : acc), null);
