@@ -1,5 +1,5 @@
 import { assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
-import { applyPolicyToSearchRows } from "./search_policy_step.ts";
+import { applyPolicyToSearchRows, nextSearchRefused } from "./search_policy_step.ts";
 
 // The behaviour, not the call site: the planner's own search runs through the source policy, and the
 // row it writes names the path. Reverting the policy to the old condition fails these.
@@ -31,4 +31,17 @@ Deno.test("a local question keeps the foreign page and ranks the Egyptian one fi
   ], "local");
   assertEquals(step.kept.length, 2, "a foreign page was refused on a local question");
   assertEquals(step.kept[0].url, "https://www.youm7.com/story/2", "the Egyptian page does not read first");
+});
+
+Deno.test("a sentence about the search goes when another tool succeeds", () => {
+  // Measured 21 Dec: the flag stayed up after a connector answered, so «البحث رجع صفحات مش موثوقة»
+  // sat on top of a good answer built from something else. The reason had passed; the line had not.
+  let refused = nextSearchRefused(false, { kind: "search", refusedEveryRow: true });
+  assertEquals(refused, true, "a search that refused every page does not raise the reason");
+  refused = nextSearchRefused(refused, { kind: "other_tool", ok: true });
+  assertEquals(refused, false, "the line survived a tool that worked");
+  // A tool that failed is not a reason to clear it: nothing else stands behind the answer.
+  assertEquals(nextSearchRefused(true, { kind: "other_tool", ok: false }), true);
+  // A later search that keeps a row clears it too.
+  assertEquals(nextSearchRefused(true, { kind: "search", refusedEveryRow: false }), false);
 });

@@ -5767,6 +5767,11 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
           },
         });
         await recordToolExecution(tool, input, result, "completed");
+        // Another tool finished: whatever reason the search gave for its sentence has passed, so the
+        // sentence goes with it. A failure line belongs to the cause that is still standing.
+        if (tool !== "web.search") {
+          searchRefusedEveryRow = nextSearchRefused(searchRefusedEveryRow, { kind: "other_tool", ok: true });
+        }
         if (!mailboxReadLanded && connectorReadLanded(tool, result)) {
           mailboxReadLanded = true;
           policyTools = policyTools.map((candidate) =>
@@ -5787,7 +5792,7 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
             // would otherwise read the rows the policy just refused. Measured 21 Dec on v639 - the
             // filter protected the turn that had an Egyptian row and let through the one that had none,
             // which is the shape that produced the 2,082,176 EGP phone.
-            searchRefusedEveryRow = policyStep.refusedEveryRow;
+            searchRefusedEveryRow = nextSearchRefused(searchRefusedEveryRow, { kind: "search", refusedEveryRow: policyStep.refusedEveryRow });
             rows.splice(0, rows.length, ...policyStep.kept);
             if (policyStep.refusedEveryRow) {
               await recordAnswerGate("search_source_policy_empty", "", "", policyStep.reason);
@@ -8928,7 +8933,7 @@ import { stripInstructionEchoes } from "../_shared/instruction_echo.ts";
 import { documentRefSentences, newestDocumentForConversation, readDocumentParts, recentStoredDocuments, storedFileTextForTurn, turnDocumentBlock } from "../_shared/document_store.ts";
 import { dropSecondClock, ensureNotTodaysClause } from "./agent/single_date.ts";
 import { toolTiming, ToolStartQueue } from "./agent/tool_timing.ts";
-import { applyPolicyToSearchRows, type SearchRow } from "./agent/search_policy_step.ts";
+import { applyPolicyToSearchRows, nextSearchRefused, type SearchRow } from "./agent/search_policy_step.ts";
 import { ensureFiguresCarryTheirLink, figuresMustHaveRows, figuresMustHaveRowsWithAttachments, PRICE_NO_LINKED_SOURCE_SENTENCE, stripEmptyParens, turnEvidenceRows, withUnconfirmedFigureNote } from "../_shared/price_answer.ts";
 import { isToolCallRejection, noToolsBody, shouldRetryEmptyAnswer, withNoToolsInstruction } from "./agent/provider_retry.ts";
 import { reviewerMemoryBlock } from "./agent/reviewer_memory.ts";

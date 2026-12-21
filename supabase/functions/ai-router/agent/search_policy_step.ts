@@ -40,3 +40,20 @@ export function applyPolicyToSearchRows(rows: readonly SearchRow[], subject: Sub
     reason: `subject=${subject} path=planner kept=${policy.kept.length} dropped=${policy.dropped.length} why=${policy.dropped.map((v) => v.why).join("; ").slice(0, 300)}`,
   };
 }
+
+/**
+ * Whether the "the search found nothing I trust" sentence is still the reason for the answer.
+ *
+ * Owner's rule, 21 Dec: a failure line is said about the cause that is still standing, not about a
+ * cause that happened and passed. The event that produced the sentence is a search whose every page
+ * was refused; the moment another tool succeeds, that reason is gone and the sentence would be a wrong
+ * line over work that worked. "Did another tool succeed" is an event and can be measured; "does the
+ * answer stand on the search" is an intention and cannot.
+ */
+export function nextSearchRefused(
+  previous: boolean,
+  event: { kind: "search"; refusedEveryRow: boolean } | { kind: "other_tool"; ok: boolean },
+): boolean {
+  if (event.kind === "search") return event.refusedEveryRow;
+  return event.ok ? false : previous;
+}
