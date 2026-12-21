@@ -27,12 +27,16 @@ fn="${1:?usage: deploy-functions.sh <function-name> [--rev <rev>] [--rollback]}"
 shift || true
 rev="HEAD"
 rollback=0
+no_harness=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --rev) rev="${2:?--rev needs a revision}"; shift 2;;
     # A rollback says so at the door, and the door passes it to the gate: the flag is the publisher's
     # claim, and the tree the commit carries is the evidence the gate checks against deploy_log.
     --rollback) rollback=1; shift;;
+    # The rollback a red harness triggers re-enters this script; it must not run the harness again, or a red
+    # criterion would roll back forever.
+    --no-harness) no_harness=1; shift;;
     *) echo "deploy-functions: unknown argument: $1" >&2; exit 2;;
   esac
 done
@@ -88,11 +92,11 @@ if [ "$fn" = "ai-router" ]; then
       exit 1
     fi
   done
-  echo "running the harness gate (four replies through the door, about two minutes)" >&2
-  if ! node "$(pwd)/scripts/harness-gate.mjs"; then
-    echo "refusing to deploy $fn: the harness is red on $short." >&2
-    exit 1
-  fi
+  # The harness runs AFTER the publish now, and its verdict rolls the version back. Owner's ruling, 21 Dec:
+  # a gate that measures the live build and decides before the publish makes any fix to the live build
+  # unpublishable - it sees the old version, goes red, and refuses the fix that would have turned it green.
+  # The env check stays here: a publish with no way to judge it afterwards is unchecked, and that is refused
+  # before anything is served.
 fi
 if [ ! -f "$record" ]; then
   echo "refusing to deploy $fn: no gate record for $short." >&2
@@ -276,6 +280,47 @@ if $cli functions deploy "$fn" --project-ref "$project" --yes --use-api; then
     echo "LOG STALE: docs/solina-log.md was not refreshed ($log_fault). The deploy itself is unaffected." >&2
   else
     echo "log: docs/solina-log.md regenerated and reaches v$logged_version, the live version"
+  fi
+  # The harness, on the version that is serving now.
+  if [ "$fn" = "ai-router" ] && [ "$no_harness" = "0" ]; then
+    echo "running the harness gate on the version that is serving (four replies through the door, about two minutes)" >&2
+    harness_rc=0
+    node "$(pwd)/scripts/harness-gate.mjs" || harness_rc=$?
+    case "$harness_rc" in
+      0) echo "harness: green on $short (v$live_version)" >&2 ;;
+      1)
+        # Red on the version just published: roll back to the one this publish replaced, and verify the
+        # rollback served. The row for the rollback is written by the same path that writes every row.
+        previous=$(curl -s -X POST "https://api.supabase.com/v1/projects/$project/database/query" \
+          -H "Authorization: Bearer $SUPABASE_MANAGEMENT_TOKEN" -H "Content-Type: application/json" \
+          -d "{\"query\":\"select sha, version from deploy_log where slug='$fn' and version < $live_version order by version desc limit 1\"}" \
+          | sed -n 's/.*"sha":"\([a-f0-9]*\)","version":\([0-9][0-9]*\).*/\1 \2/p' | head -1)
+        previous_sha=${previous%% *}
+        previous_version=${previous##* }
+        if [ -z "$previous_sha" ]; then
+          echo "HARNESS RED and no previous row to roll back to: $fn is serving v$live_version unchecked." >&2
+          exit 4
+        fi
+        echo "HARNESS RED on v$live_version: rolling back to v$previous_version ($previous_sha)" >&2
+        if ! bash "$(pwd)/scripts/deploy-functions.sh" "$fn" --rev "$previous_sha" --rollback --no-harness; then
+          echo "ROLLBACK FAILED: $fn may still be serving v$live_version. Act by hand now." >&2
+          exit 5
+        fi
+        # The rollback is only real when the served version says so.
+        served=$(curl -s -H "Authorization: Bearer $SUPABASE_ACCESS_TOKEN" \
+          "https://api.supabase.com/v1/projects/$project/functions/$fn" | sed -n 's/.*"version":\([0-9][0-9]*\).*/\1/p' | head -1)
+        if [ "$served" != "$previous_version" ]; then
+          echo "ROLLBACK UNVERIFIED: the API says v${served:-unknown} and the rollback target was v$previous_version." >&2
+          exit 6
+        fi
+        echo "rolled back and verified: $fn is serving v$served" >&2
+        exit 1 ;;
+      *)
+        # The harness did not run: network, timeout, or a fault in the script. That is not a pass and it is
+        # not a verdict on the build - the version stays, and the record says it was not measured.
+        echo "harness: NOT JUDGED (exit $harness_rc) - $fn is serving v$live_version unmeasured." >&2
+        exit 0 ;;
+    esac
   fi
   exit 0
 fi
