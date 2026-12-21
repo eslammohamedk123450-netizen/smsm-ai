@@ -7015,7 +7015,11 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
         // One line says the figure is not confirmed; the reply itself is untouched. The sentence that
         // used to replace it is kept only for a turn whose body is empty for some other reason, which
         // is now the only case it is true of.
-        const after = linked.unconfirmed > 0 || linked.emptied
+        // The note is about a figure that stands on nothing. When another sentence in the same reply
+        // was rewritten onto its source, the blanket sentence called a sourced number unconfirmed:
+        // measured on v648, `c0e93e04` - «الرقم ده مش متأكد منه» under a number that carried its own
+        // page and its date. Restored 21 Dec after the revert took it out with the date work.
+        const after = (linked.unconfirmed > 0 && linked.rewritten === 0) || linked.emptied
           ? withUnconfirmedFigureNote(linked.text, FIGURE_UNCONFIRMED_NOTE)
           : linked.text;
         await recordAnswerGate(

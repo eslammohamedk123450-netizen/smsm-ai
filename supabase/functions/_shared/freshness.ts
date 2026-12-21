@@ -93,7 +93,11 @@ export type EvidenceRow = { text: string; date: string; clear: boolean };
 
 /** Numbers long enough to be a figure rather than a date fragment or a list index. */
 export const numbersIn = (text: string): string[] => {
-  const found = text.replace(/[,٬]/g, "").match(/\d+(?:\.\d+)?/g) ?? [];
+  // Arabic-Indic digits are the same figure: «٤١٧٢٩» is 41729. Without this the match returns null,
+  // `dateOfUsedRow` finds no row, and the answer takes the newest date in the pile - a seven-day-old
+  // price wearing today's date. Owner's ruling, 21 Dec, after the review found it.
+  const ascii = String(text ?? "").replace(/[٠-٩]/gu, (digit) => String("٠١٢٣٤٥٦٧٨٩".indexOf(digit)));
+  const found = ascii.replace(/[,٬]/g, "").match(/\d+(?:\.\d+)?/g) ?? [];
   return [...new Set(found.filter((value) => {
     if (value.replace(".", "").length < 3) return false;
     // A bare year is a date part, not a figure the answer quoted.
@@ -121,7 +125,11 @@ export const dateOfUsedRow = (content: string, rows: EvidenceRow[]): SourceDate 
 // Wording that claims the figure is current
 // ---------------------------------------------------------------------------
 
-const FRESH_CLAIM = /(?:\btoday\b|\btonight\b|\bcurrent(?:ly)?\b|\blatest\b|النهاردة|النهارده|اليوم|دلوقتي|الآن|الان|حاليًا|حاليا|آخر تحديث|اخر تحديث|أحدث|احدث)/iu;
+// «اليوم» is deliberately absent: it is the day-word inside names - «اليوم السابع» is a newspaper,
+// «المصري اليوم» another - and a rule that treats it as a claim renames them. Measured on the full
+// reply, 21 Dec: «حسب اليوم السابع» became «حسب بتاريخ ٢٠ ديسمبر السابع», and «المصري اليوم» became
+// «المصري». What is left is the words that can only mean "now".
+const FRESH_CLAIM = /(?:\btoday\b|\btonight\b|\bcurrent(?:ly)?\b|\blatest\b|النهاردة|النهارده|دلوقتي|الآن|الان|حاليًا|حاليا|آخر تحديث|اخر تحديث|أحدث|احدث)/iu;
 
 export const claimsFreshWording = (content: string): boolean => FRESH_CLAIM.test(content);
 
@@ -174,8 +182,11 @@ const FRESH_SPLIT = /((?<=[.!?؟])\s+|\n+)/u;
  * «أحدث» and «آخر تحديث» are adjectives: «أحدث سعر» becomes «آخر سعر عندي، بتاريخ ٢٠ ديسمبر», a clause,
  * not a word swapped into the middle of a phrase.
  */
+// «اليوم» is not in this list on purpose: it is the day-word inside names and dates - «اليوم السابع»,
+// «الإثنين ٢١ ديسمبر ٢٠٢٦» - and replacing it there renames a newspaper. Only the words that can only
+// mean "now" are here.
 const FRESH_ADVERB = new RegExp(
-  `(?<![${ARABIC_LETTER}])(?:today|tonight|now|currently|النهاردة|النهارده|اليوم|دلوقتي|الآن|الان|حاليًا|حاليا)(?![${ARABIC_LETTER}])`,
+  `(?<![${ARABIC_LETTER}])(?:today|tonight|now|currently|النهاردة|النهارده|دلوقتي|الآن|الان|حاليًا|حاليا)(?![${ARABIC_LETTER}])`,
   "giu",
 );
 const FRESH_ADJECTIVE = new RegExp(
@@ -209,32 +220,58 @@ const namesDay = (sentence: string, isoDate: string): boolean => {
   return new RegExp(`(?:${day}|${arabicDigits(day)})\\s*${month}`, "u").test(sentence);
 };
 
-export const dateFreshSentences = (content: string, sourceDate: string): { text: string; changed: boolean } => {
+/** Tidy the seams a substitution leaves: no «؟.», no doubled space, no space before a full stop. */
+const tidy = (value: string): string => String(value ?? "")
+  .replace(/([؟?!])\s*\./gu, "$1")
+  .replace(/[ \t]{2,}/gu, " ")
+  .replace(/\s+([.،,!؟?])/gu, "$1")
+  .replace(/^[ \t]+/gmu, "");
+
+/** Any date the sentence already carries, in either form. */
+const hasAnyDate = (sentence: string): boolean =>
+  /\d{4}-\d{2}-\d{2}/u.test(sentence) ||
+  ARABIC_MONTHS.some((month) => sentence.includes(month));
+
+export const dateFreshSentences = (content: string, sourceDate: string, priceQuestion = true): { text: string; changed: boolean } => {
   const date = String(sourceDate ?? "").trim();
   if (!date) return { text: content, changed: false };
   const said = readableDate(date);
+  // The clause says what the question asked about: a price answer says «سعر», anything else «حاجة».
+  const clause = priceQuestion ? `آخر سعر عندي بتاريخ ${said}` : `آخر حاجة عندي بتاريخ ${said}`;
+  let dated = namesDay(String(content ?? ""), date);
   let changed = false;
-  // The separators are kept as they were: this rule rewrites one word inside a sentence, and a split
-  // that dropped the whitespace between sentences glued «للأسعار.» to the next word. Measured by the
-  // first run of this file's own test.
+  // Narrow by the owner's ruling of 21 Dec: only the sentence that carries a figure is touched. The
+  // rest of the reply is prose, and a rule that edits prose it has no evidence about mangles it -
+  // measured on the full reply: «حسب اليوم السابع» became «حسب بتاريخ ٢٠ ديسمبر السابع».
   const parts = String(content ?? "").split(FRESH_SPLIT).map((part) => {
-    if (!FRESH_CLAIM.test(part)) return part;
-    // Owner's rule, 21 Dec: an insertion asks whether it is already there. Measured on v646: the model
-    // had written the date and this rule added it twice more, so one line carried the same day three
-    // times and read as a machine talking to itself.
+    if (!FRESH_CLAIM.test(part) || numbersIn(part).length === 0) return part;
     if (namesDay(part, date)) return part;
     let next = part;
-    if (FRESH_ADVERB.test(next)) next = next.replace(FRESH_ADVERB, `بتاريخ ${said}`);
-    if (FRESH_ADJECTIVE.test(next)) {
-      // The adjective goes and the clause is appended: a clause stands on its own, a word swapped into
-      // «أحدث سعر» does not.
-      const stripped = next.replace(FRESH_ADJECTIVE, "").replace(/[ \t]{2,}/gu, " ");
-      next = `${stripped.trimEnd().replace(/[.]$/u, "")}. آخر سعر عندي بتاريخ ${said}.`;
-    }
+    const hadAdverb = FRESH_ADVERB.test(next);
+    const hadAdjective = FRESH_ADJECTIVE.test(next);
+    // A reply that already names the day does not need it again: the adverb goes and nothing replaces
+    // it. A reply that names no day takes it where the adverb stood.
+    // The date goes in once for the whole reply: a second sentence that claimed "now" loses the word
+    // and keeps its figure, because the reply is already dated. Owner's ruling, 21 Dec - one date.
+    // A sentence that already carries a date gets no second one: the word that claimed "now" goes and
+    // the date it already has stays. Measured on the full reply: without this the sentence read
+    // «بتاريخ ٢٠ ديسمبر الإثنين 21 ديسمبر 2026».
+    const stamp = dated || hasAnyDate(part) ? "" : `بتاريخ ${said}`;
+    if (hadAdverb) next = next.replace(FRESH_ADVERB, stamp);
+    if (!dated && hadAdverb) dated = true;
+    if (hadAdjective) next = next.replace(FRESH_ADJECTIVE, "").replace(/[ \t]{2,}/gu, " ");
+    next = tidy(next);
     if (next !== part) changed = true;
     return next;
   });
-  return { text: parts.join(""), changed };
+  let text = parts.join("");
+  // One clause for the whole reply, and only when it names no day at all.
+  if (!dated && !hasAnyDate(text)) {
+    const trimmed = text.trimEnd();
+    text = trimmed.length === 0 ? `${clause}.` : `${trimmed}${/[.!؟?]$/u.test(trimmed) ? " " : ". "}${clause}.`;
+    changed = true;
+  }
+  return { text: tidy(text), changed };
 };
 
 export type FreshnessClaimOutcome = {
@@ -256,8 +293,11 @@ export function resolveFreshnessClaim(input: { content: string; sourceDate: stri
   // band does. A date with the number is a complete fact; the cut protects nobody, it just leaves the
   // person without a number. What withholds is a source a month old, or another market.
   if (input.priceQuestion && input.ageDays < 30) {
-    const dated = dateFreshSentences(content, input.sourceDate);
-    if (dated.changed && !claimsFreshWording(dated.text)) return { text: dated.text, outcome: "dated" };
+    const dated = dateFreshSentences(content, input.sourceDate, input.priceQuestion);
+    // The test is on the words that can only mean "now": «اليوم» inside «اليوم السابع» is a name, and
+    // refusing the dated reply over it cut the whole answer.
+    const stillClaims = FRESH_ADVERB.test(dated.text) || FRESH_ADJECTIVE.test(dated.text);
+    if (dated.changed && !stillClaims) return { text: dated.text, outcome: "dated" };
   }
   const stripped = stripFreshWordingSentences(content);
   if (stripped && stripped.trim().length > 0) return { text: stripped, outcome: "cut" };

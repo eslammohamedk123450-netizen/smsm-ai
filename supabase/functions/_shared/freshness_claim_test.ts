@@ -1,5 +1,5 @@
 import { assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
-import { claimsFreshWording, dateFreshSentences, resolveFreshnessClaim } from "./freshness.ts";
+import { claimsFreshWording, dateFreshSentences, numbersIn, resolveFreshnessClaim } from "./freshness.ts";
 
 // The measurement this file exists for: v645, request 51df709b, «بنزين ٩٢ بكام النهاردة في مصر؟».
 // The search returned a row, the policy kept it, the reviewer approved a draft that carried the price,
@@ -57,8 +57,10 @@ Deno.test("the word inside another word is not a claim: Arabic has no word bound
   // «اليومية» and «اليومين» contain «اليوم», and rewriting inside them edits a sentence for no reason.
   const said = "نشرة اليومية للأسعار. آخر اليومين كان 15.25 جنيه.";
   const dated = dateFreshSentences(said, "2026-12-20");
-  assertEquals(dated.changed, false);
-  assertEquals(dated.text, said);
+  // The words are untouched: what changes is the one date clause at the end, because the reply names
+  // no day at all.
+  assertEquals(dated.text.startsWith(said), true);
+  assertEquals(dated.text, `${said} آخر سعر عندي بتاريخ ٢٠ ديسمبر.`);
 });
 
 Deno.test("the link guard fills the hole it makes: no empty parentheses reach the person", async () => {
@@ -90,4 +92,28 @@ Deno.test("a source a month old never leaves the old figure wearing today", () =
   assertEquals(claim.text.includes("٤١٠٠"), false, "an old figure is not served as today's");
   assertEquals(claim.text.includes("١١ نوفمبر"), true);
   assertEquals(claimsFreshWording(claim.text), false, "the honest sentence must not match the detector it replaces");
+});
+
+Deno.test("the whole reply, start to end: one date, no broken seam, no renamed paper", () => {
+  // Owner's ruling, 21 Dec: the test is the full reply, not `includes`. «؟.» and a doubled space and
+  // two dates in a row all pass `includes`, which is how fifty green tests shipped a broken reply.
+  const draft = "النهاردة الإثنين 21 ديسمبر 2026، سعر جرام الذهب عيار 21 في مصر حوالي ٥٧٩٠ جنيه، حسب اليوم السابع. أحدث سعر عندي من المصري اليوم ٥٧٨٥ جنيه. الرقم ده مش متأكد منه: مصدره مش مرفق، فخده كتقدير مش كرقم نهائي.";
+  const claim = resolveFreshnessClaim({ content: draft, sourceDate: "2026-12-20", ageDays: 1, priceQuestion: true });
+  const expected = [
+    "الإثنين 21 ديسمبر 2026، سعر جرام الذهب عيار 21 في مصر حوالي ٥٧٩٠ جنيه، حسب اليوم السابع.",
+    "سعر عندي من المصري اليوم ٥٧٨٥ جنيه.",
+    "الرقم ده مش متأكد منه: مصدره مش مرفق، فخده كتقدير مش كرقم نهائي.",
+  ].join(" ");
+  assertEquals(claim.text, expected);
+  assertEquals(/[؟?!]\s*\./u.test(claim.text), false, "a full stop after a question mark");
+  assertEquals(/  /u.test(claim.text), false, "a doubled space");
+  assertEquals((claim.text.match(/ديسمبر/gu) ?? []).length, 1, "more than one date in the reply");
+  assertEquals(claim.text.includes("اليوم السابع"), true, "the newspaper was renamed");
+});
+
+Deno.test("a figure written in Arabic-Indic digits finds its own row", () => {
+  // The review's first finding, 21 Dec: `\d` does not match ٠-٩, so the figure matched no row and the
+  // answer took the newest date in the pile - a seven-day-old price wearing today's date.
+  const said = "سعر جرام الذهب عيار 21 حوالي ٥٧٩٠ جنيه.";
+  assertEquals(numbersIn(said).includes("5790"), true);
 });
