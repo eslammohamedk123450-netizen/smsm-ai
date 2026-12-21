@@ -38,6 +38,33 @@ for (const name of files) {
   }
 }
 
+// A rollback without a migration is an instruction whose premise is gone.
+//
+// Measured 21 Dec: the migration that opened user_tasks to clients was deleted from the tree and its
+// rollback file was left behind, and this check said "79 rollback files, every last statement closed"
+// - which was true and useless, because it never asks whether the thing being rolled back exists. The
+// file would run `revoke select ... ; drop policy ...` against a table that no longer has either, and
+// if a later migration ever reuses that policy name, an old rollback becomes a live instruction to
+// drop it. Orphans are cheap to remove and expensive to explain, so they fail here.
+const migrationNames = new Set(
+  (() => {
+    try {
+      return readdirSync("supabase/migrations").filter((name) => name.endsWith(".sql"));
+    } catch {
+      return [];
+    }
+  })().map((name) => name.replace(/\.sql$/u, "")),
+);
+const orphans = files
+  .filter((name) => name.endsWith("_rollback.sql"))
+  .filter((name) => !migrationNames.has(name.replace(/_rollback\.sql$/u, "")));
+
+if (orphans.length > 0) {
+  console.error("a rollback for a migration that is not in the tree:");
+  for (const orphan of orphans) console.error(`  ${orphan}: no supabase/migrations/${orphan.replace(/_rollback\.sql$/u, "")}.sql`);
+  process.exit(1);
+}
+
 if (offenders.length > 0) {
   console.error("a rollback file that cannot run is worse than a missing one:");
   for (const offender of offenders) console.error(`  ${offender}`);

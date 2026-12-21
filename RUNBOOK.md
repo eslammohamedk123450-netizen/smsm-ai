@@ -155,12 +155,15 @@ service key: edge functions, cron, or operator scripts. That is their intended p
 
 ### Written but never read
 
-Two tables have no reader anywhere in the repo (`dev`, grep) and no function that touches them:
+This section was wrong when it was first written, on both tables, and it is corrected here rather than
+quietly deleted - a note that says "nothing reads it" is the note that gets a working table dropped.
 
-- `suly_goal_checkins` - written, nothing reads it yet
-- `published_sites` - written, nothing reads it yet
-
-That is not a defect. It is unfinished surface. Recorded here so nobody mistakes it for a broken door.
+- `suly_goal_checkins` is read. `suly_goals_for`, `suly_goal_for` and `suly_goal_checkin_for` all read
+  it: the streak and the check-in count come from this table. Measured 22 Dec against `pg_proc` on the
+  live database, not by grep.
+- `published_sites` has no migration in the tree, so nothing here writes it either. It exists in the
+  database (0 rows on 22 Dec) with no file that creates it, and no file that reads it. That is a
+  question about where it came from, not a table waiting for a reader.
 
 ### `user_tasks`
 
