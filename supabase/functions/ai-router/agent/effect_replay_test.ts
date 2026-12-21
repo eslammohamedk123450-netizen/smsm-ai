@@ -39,6 +39,28 @@ Deno.test("a write that already ran in this turn is replayed, not run again", as
   assertEquals(typeof first, "object");
 });
 
+Deno.test("a reviewer rejection that replans into the same write replays it and says so once", async () => {
+  // The shape the review named: the write runs, the reviewer says retry, the turn goes one step back to
+  // the planner, and the planner chooses the same call. One row in user_tasks, one replay row.
+  const priorWrites = new Map<string, unknown>();
+  const replays: string[] = [];
+  let runs = 0;
+  const options = {
+    messages: [],
+    tools: [taskTool],
+    priorWrites,
+    confirmedWrite: true,
+    onEffectReplayed: (tool: string) => replays.push(tool),
+    async plan() { return { action: "tool", tool: "task.create", input: { title: "اشرب مياه" } }; },
+    async execute() { runs += 1; return { ok: true, task_id: "one" }; },
+  } as never;
+  await runAgentLoop(options);
+  const afterRejection = await runAgentLoop(options);
+  assertEquals(runs, 1, "the write ran twice across the replan");
+  assertEquals(replays.length, 1, "the replay was not recorded once");
+  assertEquals(typeof afterRejection, "object");
+});
+
 Deno.test("the fingerprint ignores key order, so a reordered call is the same write", async () => {
   const priorWrites = new Map<string, unknown>();
   let runs = 0;

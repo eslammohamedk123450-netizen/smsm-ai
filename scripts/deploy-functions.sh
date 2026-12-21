@@ -231,6 +231,14 @@ echo "deploying $fn from $short to $project with: $cli"
 if $cli functions deploy "$fn" --project-ref "$project" --yes --use-api; then
   mkdir -p "$(git rev-parse --absolute-git-dir)/deploy"
   printf '%s %s\n' "$sha" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$(git rev-parse --absolute-git-dir)/deploy/$fn.txt"
+  # The row, written by the path that publishes. Measured 21 Dec: 28 publishes, 24 rows, four written by
+  # hand afterwards while something else was being diagnosed. A version with no row is not a rollback
+  # point, so a publish whose row cannot be written does not report success.
+  if ! bash "$(pwd)/scripts/deploy-row.sh" "$fn" "$sha" "$fn" "published by deploy-functions.sh from $(git rev-parse --short "$sha")"; then
+    echo "DEPLOY WITHOUT A ROW: $fn is serving $short and the ledger has no row for it." >&2
+    echo "  the version that is live has no rollback point in deploy_log. Write the row before anything else." >&2
+    exit 1
+  fi
   exit 0
 fi
 exit 1
