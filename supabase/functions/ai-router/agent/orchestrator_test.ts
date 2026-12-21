@@ -142,6 +142,36 @@ Deno.test("permits only one write attempt even when planner changes its input", 
   if (result.status !== "failed" || result.reason !== "repeated_tool" || executions !== 1) throw new Error("A second write was not blocked");
 });
 
+Deno.test("an identical repeated write ends the turn, and runs once", async () => {
+  // The existing case above changes the input on the second plan, so it exercises the one-write rule
+  // rather than the repeat. This one repeats the call exactly: same tool, same arguments, twice.
+  // Measured 22 Dec while reviewing this branch: removing the `tool.effect !== "write"` clause from
+  // the nudge changed nothing here, because a second write never reaches the nudge - the one-write
+  // guard above it (orchestrator.ts:685) ends the turn first. So the test pins the behaviour that
+  // matters - one execution, a failed turn, and the rejection named - and it goes red if that guard
+  // is removed, which is the removal that would send a charge or a row twice.
+  let executions = 0;
+  let plans = 0;
+  const rejections: string[] = [];
+  const result = await runAgentLoop({
+    messages: [{ role: "user", content: "Send it" }],
+    tools: [{ name: "gmail.send", description: "Send email", effect: "write" }],
+    confirmedWrite: true,
+    async plan(): Promise<AgentDecision> {
+      plans += 1;
+      return { action: "tool", tool: "gmail.send", input: { to: "a@example.com", body: "same" } };
+    },
+    async execute() { executions += 1; return { sent: true }; },
+    onToolRejected(_tool, _input, reason) { rejections.push(reason); },
+  });
+  if (executions !== 1) throw new Error(`an identical write ran ${executions} times`);
+  if (result.status !== "failed" || result.reason !== "repeated_tool") {
+    throw new Error(`an identical repeated write must end the turn, got ${result.status}/${(result as { reason?: string }).reason ?? "-"}`);
+  }
+  if (!rejections.includes("repeated_write")) throw new Error(`the rejection must be named repeated_write, got ${rejections.join(",") || "nothing"}`);
+  if (plans < 2) throw new Error("the second plan never ran, so this case tested nothing");
+});
+
 Deno.test("returns a bounded failure when planning itself fails", async () => {
   let executions = 0;
   const result = await runAgentLoop({
