@@ -5856,16 +5856,23 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
         // A skill named by id is a door call (capability_door.ts: autoOpenFor). The loop re-reads the
         // surface after this callback, so the family is on it before the decision is checked.
         if (decision.action === "tool") {
-          const family = autoOpenFor(
+          const autoOpen = autoOpenFor(
             routeDecision,
             decision.tool,
             (name) => policyTools.some((tool) => tool.name === name && tool.available !== false),
           );
-          if (family) {
-            doorCalls.push(family);
+          if (autoOpen.family) {
+            doorCalls.push(autoOpen.family);
             routeDecision = resolveRoute({ text: stripVoiceMarker(latestUserMessage), doorCalls });
             policyTools = gatedSurfaceFor(gateForStep.model);
-            console.log(JSON.stringify(routeDecisionRecord(routeDecision, { door_auto: decision.tool, door_call: family })));
+            console.log(JSON.stringify(routeDecisionRecord(routeDecision, { door_auto: decision.tool, door_call: autoOpen.family })));
+          } else if (autoOpen.capped) {
+            // The family cannot open: this turn already has MAX_DOOR_FAMILIES of them. Say that, on the
+            // row and to the planner - a capped door that reads as a failed call is the v682 bug again.
+            console.log(JSON.stringify(routeDecisionRecord(routeDecision, { door_auto: decision.tool, door_capped: true })));
+            plannerCorrections.push(
+              `الباب مقفول في اللفة دي: فتحت ${routeDecision.door.length} عائلات، وهو الحد. الأداة "${decision.tool}" مش على سطحك ومش هتفتح. رد بما عندك، أو قول للشخص إن الطلب ده محتاج لفة لوحده.`,
+            );
           }
         }
         agentLoopDecisions.set(index + agentLoopStepBase, decision);

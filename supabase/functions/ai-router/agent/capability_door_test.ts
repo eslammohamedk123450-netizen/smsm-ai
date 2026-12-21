@@ -251,16 +251,16 @@ Deno.test("naming a skill the surface does not carry opens its family", () => {
   // دقايق». The menu had just shown the model those ids, so the name is the door call.
   const nothingOpen = resolveRoute({ text: "شوف مواعيدي بكرة" });
   const offSurface = () => false;
-  assertEquals(autoOpenFor(nothingOpen, "calendar.list_events", offSurface), "calendar");
-  assertEquals(autoOpenFor(nothingOpen, "task.create", offSurface), "tasks");
+  assertEquals(autoOpenFor(nothingOpen, "calendar.list_events", offSurface), { family: "calendar", capped: false });
+  assertEquals(autoOpenFor(nothingOpen, "task.create", offSurface), { family: "tasks", capped: false });
   // Already on the surface: nothing to open, and no second door call in the record.
-  assertEquals(autoOpenFor(nothingOpen, "calendar.list_events", () => true), null);
+  assertEquals(autoOpenFor(nothingOpen, "calendar.list_events", () => true), { family: null, capped: false });
   // Not a skill this build runs: not the door's business, and the loop's own refusal stands.
-  assertEquals(autoOpenFor(nothingOpen, "web.search", offSurface), null);
-  assertEquals(autoOpenFor(nothingOpen, "nothing.here", offSurface), null);
+  assertEquals(autoOpenFor(nothingOpen, "web.search", offSurface), { family: null, capped: false });
+  assertEquals(autoOpenFor(nothingOpen, "nothing.here", offSurface), { family: null, capped: false });
   // A family already open adds nothing.
   const open = resolveRoute({ text: "", doorCalls: ["calendar"] });
-  assertEquals(autoOpenFor(open, "calendar.list_events", offSurface), null);
+  assertEquals(autoOpenFor(open, "calendar.list_events", offSurface), { family: null, capped: false });
 });
 
 /** The fields a skill's own schema marks required, filled with a value the schema accepts. */
@@ -299,7 +299,7 @@ Deno.test("the two turns v682 failed run without the door, once a named skill op
       onDecision: async (decision) => {
         if (decision.action !== "tool") return;
         const opened = autoOpenFor(route, decision.tool, (name) => surface().some((tool) => tool.name === name));
-        if (opened) route = resolveRoute({ text: sentence, doorCalls: [opened] });
+        if (opened.family) route = resolveRoute({ text: sentence, doorCalls: [opened.family] });
       },
       execute: async (tool: string) => {
         executed.push(tool);
@@ -311,4 +311,21 @@ Deno.test("the two turns v682 failed run without the door, once a named skill op
     assertEquals(executed, [skill], `${sentence} did not run ${skill}`);
     assert(route.door.includes(family), `${family} was not opened for ${sentence}`);
   }
+});
+
+Deno.test("a named skill does not open a sixth family, and says so instead of logging a call", () => {
+  // v682's reviewer, verbatim: three families open, the model named task.create, autoOpenFor answered
+  // "tasks", resolveRoute dropped it, the surface did not change, and the row still said door_call.
+  // A capped door is a different fact from an opened one and has to read as one.
+  const atCap = resolveRoute({ text: "ساعدني", doorCalls: doorNames.slice(0, MAX_DOOR_FAMILIES) });
+  assertEquals(atCap.door.length, MAX_DOOR_FAMILIES);
+  const capped = autoOpenFor(atCap, "task.create", () => false);
+  assertEquals(capped, { family: null, capped: true });
+  // One below the cap still opens, and the route takes it.
+  const below = resolveRoute({ text: "ساعدني", doorCalls: doorNames.slice(0, MAX_DOOR_FAMILIES - 1) });
+  const opened = autoOpenFor(below, "task.create", () => false);
+  assertEquals(opened.family, "tasks");
+  const after = resolveRoute({ text: "ساعدني", doorCalls: [...below.door, opened.family!] });
+  assertEquals(after.dropped, [], "the route dropped a family the door had room for");
+  assertEquals(after.door.length, MAX_DOOR_FAMILIES);
 });

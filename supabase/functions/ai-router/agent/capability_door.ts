@@ -39,10 +39,16 @@ export const CAPABILITY_DOOR_TOOL = "capability.open";
 /**
  * How many families one turn may open through the door.
  *
- * Three, because a turn that opens six families is a turn whose planner is guessing, and every extra
- * family is a paid tool block on the next step.
+ * Five, and the number is measured now rather than guessed. It was three, with the reason "a turn that
+ * opens six families is a planner guessing" - a judgment, never a number, and the reviewer was right to
+ * ask. What the cap protects is the prompt on the step after the last door call. Measured on the five
+ * largest families (github 26 tools, gmail 22, writing 12, calendar 11, site 9): 88 tools on the
+ * surface and 18,814 characters of planner prompt, against the 203 tools and 26,357 characters every
+ * turn carried before the catalog moved behind the door. So the worst five-family turn costs about 71%
+ * of what every turn used to cost, and an ordinary turn costs 6,115 characters. A person asking for
+ * five things in one message is ordinary use, not a corner case.
  */
-export const MAX_DOOR_FAMILIES = 3;
+export const MAX_DOOR_FAMILIES = 5;
 
 /**
  * The family names a person or a model might answer with that are not the key itself.
@@ -247,16 +253,31 @@ export function resolveRoute(input: { text: string; doorCalls?: readonly string[
  * Null when the name is already on the surface (nothing to open), when it is not a skill this build
  * runs, or when its family is already open.
  */
+export interface AutoOpenOutcome {
+  /** The family to open, or null when nothing opens. */
+  family: string | null;
+  /**
+   * True when the family could not open because the turn's door budget is spent.
+   *
+   * It is a different fact from "this is not a skill" and it has to be said, not swallowed: on v682 a
+   * named skill opened a family even when the cap was reached, `resolveRoute` dropped it, the surface
+   * did not change, and the log still recorded `door_call` for a call that never happened - the same
+   * failure the auto-open exists to remove, on the fourth family.
+   */
+  capped: boolean;
+}
+
 export function autoOpenFor(
   decision: RouteDecision,
   toolName: string,
   onSurface: (name: string) => boolean,
-): string | null {
+): AutoOpenOutcome {
   const named = String(toolName ?? "").trim();
-  if (!named || onSurface(named)) return null;
+  if (!named || onSurface(named)) return { family: null, capped: false };
   const family = familyFromDoorInput({ skill: named });
-  if (!family || decision.door.includes(family)) return null;
-  return family;
+  if (!family || decision.door.includes(family)) return { family: null, capped: false };
+  if (decision.door.length >= MAX_DOOR_FAMILIES) return { family: null, capped: true };
+  return { family, capped: false };
 }
 
 /**
