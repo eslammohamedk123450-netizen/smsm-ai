@@ -5770,7 +5770,7 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
         // Another tool finished: whatever reason the search gave for its sentence has passed, so the
         // sentence goes with it. A failure line belongs to the cause that is still standing.
         if (tool !== "web.search") {
-          searchRefusedEveryRow = nextSearchRefused(searchRefusedEveryRow, { kind: "other_tool", ok: true });
+          searchRefusedEveryRow = nextSearchRefused(searchRefusedEveryRow, { kind: "other_tool_succeeded" });
         }
         if (!mailboxReadLanded && connectorReadLanded(tool, result)) {
           mailboxReadLanded = true;

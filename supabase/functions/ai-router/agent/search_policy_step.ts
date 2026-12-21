@@ -52,8 +52,12 @@ export function applyPolicyToSearchRows(rows: readonly SearchRow[], subject: Sub
  */
 export function nextSearchRefused(
   previous: boolean,
-  event: { kind: "search"; refusedEveryRow: boolean } | { kind: "other_tool"; ok: boolean },
+  event: { kind: "search"; refusedEveryRow: boolean } | { kind: "other_tool_succeeded" },
 ): boolean {
   if (event.kind === "search") return event.refusedEveryRow;
-  return event.ok ? false : previous;
+  // Only a tool that succeeded is an event here. A tool that failed is not an event at all: it is the
+  // absence of one, and the reason the sentence exists is still standing. The caller reports success
+  // from the completion callback and reports nothing from the error callback, so there is no boolean
+  // to get wrong - a branch that cannot run in production is the same as a guard that only agrees.
+  return false;
 }

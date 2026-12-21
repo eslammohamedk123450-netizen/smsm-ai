@@ -38,10 +38,11 @@ Deno.test("a sentence about the search goes when another tool succeeds", () => {
   // sat on top of a good answer built from something else. The reason had passed; the line had not.
   let refused = nextSearchRefused(false, { kind: "search", refusedEveryRow: true });
   assertEquals(refused, true, "a search that refused every page does not raise the reason");
-  refused = nextSearchRefused(refused, { kind: "other_tool", ok: true });
+  refused = nextSearchRefused(refused, { kind: "other_tool_succeeded" });
   assertEquals(refused, false, "the line survived a tool that worked");
-  // A tool that failed is not a reason to clear it: nothing else stands behind the answer.
-  assertEquals(nextSearchRefused(true, { kind: "other_tool", ok: false }), true);
+  // A tool that failed reports no event, so there is nothing to clear: the reason is still standing.
+  // The caller only reports success, which is why this reducer has no ok flag to get wrong.
+  assertEquals(nextSearchRefused(true, { kind: "search", refusedEveryRow: true }), true);
   // A later search that keeps a row clears it too.
   assertEquals(nextSearchRefused(true, { kind: "search", refusedEveryRow: false }), false);
 });
