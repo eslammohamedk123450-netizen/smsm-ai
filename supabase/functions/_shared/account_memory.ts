@@ -17,6 +17,7 @@
 // without an embeddings endpoint used to mean "the agent remembers nothing", and
 // that is exactly the failure this module exists to prevent: relevance is lexical
 // first, then importance, then recency.
+import { isProbeConversation } from "./memory_provenance.ts";
 
 import { containsSensitiveText, normalizeText } from "./prompt_keys.ts";
 import { stripVoiceMarker } from "./voice_marker.ts";
@@ -108,6 +109,10 @@ async function writeMemory(
   if (!String(input.sourceRef ?? "").trim() && options.savedOnPurpose !== true) return null;
   // A password or a key pasted into the chat is not a memory.
   if (containsSensitiveText(content)) return null;
+  // A conversation a probe opened is not where a person is remembered from. The reader drops these
+  // rows too; this is the lock that stops them being written. Measured 21 Dec: 417 of 474 rows came
+  // from test conversations and were dropped on every read.
+  if (await isProbeConversation(supabase, input.sourceRef)) return null;
 
   const kind: MemoryKind = MEMORY_KINDS.includes(input.kind as MemoryKind)
     ? (input.kind as MemoryKind)
