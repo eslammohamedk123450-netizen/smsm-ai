@@ -50,8 +50,13 @@ Deno.test("a quoted rejection withholds, an unquoted one degrades to a repair", 
   // served as written. A rejection that quotes nothing is the one that costs a sentence instead.
   const at = ROUTER.indexOf('if (reviewVerdict === "rejected") {');
   if (at < 0) throw new Error("the rejection row is gone");
-  const block = ROUTER.slice(at, at + 1400);
-  assertEquals(block.includes('withheldBy = claimsEmptiedTheReply ? "claim_stripped" : "reviewer"'), true, "a quoted rejection no longer withholds, or no longer names which stage withheld it");
+  // 2000, not 1400: the rejection block gained the third stage name (a reply that left part of the
+  // request unanswered), and a slice shorter than the block reads as a missing line.
+  const block = ROUTER.slice(at, at + 2000);
+  // 21 Dec: a reply that answered part of the request is withheld under its own stage name, so the
+  // rejection block names both shapes it can take instead of one.
+  assertEquals(block.includes("withheldBy = claimsEmptiedTheReply"), true, "a quoted rejection no longer withholds the reply");
+  assertEquals(block.includes('incompleteAnswerCode(missingItemsThisTurn) ? "incomplete" : "reviewer"'), true, "the reviewer's own code is the only one the rejection block can file");
   assertEquals(block.includes("withheldText(content, latestUserMessage)"), true, "the withheld reply is not chosen for the draft it replaces");
   assertEquals(block.includes("content = WITHHELD_LINES[0]"), false, "the one prepared withheld line is back on the rejection path");
   assertEquals(block.includes("content = WITHHELD_TEXT"), false, "the old withheld sentence is back on the rejection path");

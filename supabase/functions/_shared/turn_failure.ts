@@ -51,6 +51,13 @@ export const FAILURE_SENTENCES: Readonly<Record<string, string>> = {
   // with nothing behind it, and taking that sentence out left nothing. Its own sentence, because the
   // reviewer did not refuse this reply - saying it did is the row lying about its own cause.
   claim_stripped_unrepaired: "الرد ده كان فيه كلام عن حاجة عملتها ومفيش حاجة تثبته، ولما شلته مبقاش فاضل رد أبعته.",
+  // The reviewer read the draft against the request and named something the person asked for that the
+  // reply did not answer. Its own sentence, because the reply was not wrong - it was short. Measured 21
+  // Dec on v679, request `ade24bad`: «شوف مواعيدي بكرة الصبح وقوللي الدولار بكام النهاردة» came back
+  // with the dollar only, and the reviewer approved it as "Answer correctly uses calendar and weather
+  // data". A sentence that says the reply was not backed by anything would be a different fact about a
+  // different defect, and it would send him to look for a source when what is missing is an answer.
+  incomplete_answer: "الرد ده جاوب على جزء من طلبك وسايب جزء تاني، فمش هبعته ناقص. اطلب الجزء الناقص لوحده وأنا أجاوبه.",
   answer_leaked_identifier: "اللي اتكتب كان فيه حاجة من حسابك مش المفروض تظهر، فمش هبعته.",
   repeated_tool: "لقيت نفسي بعيد نفس الخطوة من غير ما أتقدّم، فوقفت.",
   // A tool that needs the content itself arrived without it. Nothing was attempted, so the person is

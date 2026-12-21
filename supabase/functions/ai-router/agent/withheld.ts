@@ -104,9 +104,15 @@ export const WITHHELD_CODES = {
   // refused a draft it had just approved. The row is read to answer "what happened", so it may not
   // borrow another stage's name.
   claim_stripped: "claim_stripped_unrepaired",
+  // Its own code, because its cause is its own: the reply was not wrong, it was short. The reviewer
+  // named something the request asked for that the draft did not answer, and that finding is not the
+  // same event as a draft that could not be stood behind. Measured 21 Dec, `ade24bad`: the appointments
+  // were dropped, the reply carried the dollar, and the reviewer approved it - filing that under
+  // review_rejected would say a model refused a reply it had just approved.
+  incomplete: "incomplete_answer",
 } as const;
 
-export type WithheldBy = "reviewer" | "reviewer_retry" | "figure_guard" | "evidence_denial" | "content_guard" | "claim_stripped" | null;
+export type WithheldBy = "reviewer" | "reviewer_retry" | "figure_guard" | "evidence_denial" | "content_guard" | "claim_stripped" | "incomplete" | null;
 
 /** The reason code for the stage that withheld the answer. */
 export function withheldCode(by: Exclude<WithheldBy, null>): string {

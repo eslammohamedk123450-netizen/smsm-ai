@@ -1,6 +1,6 @@
 # Failure matrix — one chat turn, from send to answer
 
-**Rows: 66. Proven by removal: 54. Test named, not yet proven by removal: 2. No test at all: 10.**
+**Rows: 67. Proven by removal: 55. Test named, not yet proven by removal: 2. No test at all: 10.**
 
 Checked against `release/v1` at `8e640218` on 13 Dec 2026, 17:45 EET.
 
@@ -161,6 +161,7 @@ a code added to `turn_failure.ts` cannot appear in the product without a row her
 | 64 | Figures | A figure in the draft had no source, so the draft is held and the person is asked for the source | figure_unsupported | الرد كان فيه رقم مالقيتش له مصدر أقدر أتأكد منه، فمش هبعته برقم مش متأكدة منه. ابعتلي اللينك أو المصدر وأنا أقولك الرقم اللي فيه. | _shared/turn_failure_test.ts::the eight causes the log recorded each say their own cause | PROVEN |
 | 65 | Secrets | A request for a password or a key is refused in words, with where to keep it instead | asked_for_secrets | مش هبعتلك كلمة سر ولا مفتاح في الرسالة دي، لأن أي حد يشوفها يقدر يستخدمه. سيبها في الخزنة وأنا أستخدمها من هناك. | _shared/turn_failure_test.ts::the eight causes the log recorded each say their own cause | PROVEN |
 | 66 | Reviewer | A review skipped because the answer needed fresher data holds the draft and says why | review_skipped_freshness_retry | اللي كان هيتكتب ممكن يكون قديم، فوقفت قبل ما أبعته. اسألني تاني وأنا أجاوبك من أحدث حاجة أقدر أوصلها. | _shared/turn_failure_test.ts::the eight causes the log recorded each say their own cause | PROVEN |
+| 67 | Reviewer | A reply that answers part of the request and drops the rest is not approved, and the cause row names the dropped item instead of borrowing the reviewer's code | incomplete_answer | الرد ده جاوب على جزء من طلبك وسايب جزء تاني، فمش هبعته ناقص. اطلب الجزء الناقص لوحده وأنا أجاوبه. | _shared/review_completeness_test.ts::a reply that answers the dollar and drops the appointments is not an approval | PROVEN |
 | 62 | Search | A search that returned pages and had every one of them refused by the source policy says that, and offers the person something to do; it does not claim the request was not carried out | search_no_trusted_source | البحث رجع صفحات مش موثوقة، ومش هبني جواب عليها. لو معاك لينك أو ملف، ابعتهولي. | _shared/one_topic_judgement_test.ts::a search that refused every page says so, and does not say the request was not carried out | TEST |
 
 ## The five lines that had no test, and what now holds them

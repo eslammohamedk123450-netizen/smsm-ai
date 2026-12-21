@@ -48,7 +48,9 @@ Deno.test("the matrix exists and carries its rows", () => {
   // purpose.
   // 62 on 21 Dec: row 62 is `search_no_trusted_source`, the search that ran and had every page refused
   // by the source policy - a search failure with its own sentence, not the pressure line.
-  check(rows.length === 66, `the matrix has ${rows.length} rows, not 66`);
+  // 67 on 21 Dec: row 67 is `incomplete_answer`, the reply that answered part of the request and
+  // dropped the rest - the turn the reviewer approved because the half it read was correct.
+  check(rows.length === 67, `the matrix has ${rows.length} rows, not 67`);
 });
 
 Deno.test("every row carries a surface, a behaviour and a sentence", () => {

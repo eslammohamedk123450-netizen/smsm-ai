@@ -43,7 +43,9 @@ Deno.test("a draft that claims nothing is never touched", () => {
 Deno.test("the rule is in the reviewer's prompt and the check is applied where the verdict lands", async () => {
   const source = await Deno.readTextFile(new URL("../index.ts", import.meta.url));
   assert(source.includes("when the tool evidence holds no such tool"), "the reviewer prompt does not carry the rule");
-  assert(source.includes("verdictWithClaims(parsed.verdict, unsupported)"), "the verdict is not checked against the evidence");
+  // 21 Dec: the verdict the turn acts on is the completeness verdict, so the claim check reads that
+  // one. The reviewer's own verdict is still what it wrote; the finding is applied before the claims.
+  assert(source.includes("verdictWithClaims(completenessVerdict, unsupported)"), "the verdict is not checked against the evidence");
   assert(source.includes('"reviewer_claim_stripped"'), "a claim that cost its sentence leaves no row");
 });
 
@@ -92,7 +94,8 @@ Deno.test("the wiring: a claim costs its sentence, an unquoted rejection degrade
   assert(source.includes("stripClaimSentences(content, unsupported)"), "the claim does not cost its sentence");
   assert(source.includes("reviewer_rejection_unquoted"), "an unquoted rejection is not recorded as degraded");
   assert(source.includes('reviewVerdict = "retry"'), "an unquoted rejection does not degrade to a repair");
-  assert(source.includes('withheldBy = claimsEmptiedTheReply ? "claim_stripped" : "reviewer"'), "a quoted rejection does not withhold the reply, or no longer names which stage withheld it");
+  assert(source.includes("withheldBy = claimsEmptiedTheReply"), "a quoted rejection does not withhold the reply");
+  assert(source.includes('incompleteAnswerCode(missingItemsThisTurn) ? "incomplete" : "reviewer"'), "a quoted rejection no longer names which stage withheld it");
   assert(source.includes("withheldText(content, latestUserMessage)"), "the withheld reply is not chosen for the draft it replaces");
   assert(!source.includes("content = WITHHELD_LINES[0]"), "the one prepared withheld line is back on the claim path");
 });
