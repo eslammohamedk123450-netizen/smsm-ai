@@ -530,22 +530,36 @@ export async function newestDocumentForConversation(
   client: any,
   input: { userId: string; conversationId: string },
 ): Promise<{ id: string; name: string; telegramFileId: string | null } | null> {
-  if (!input.userId || !input.conversationId) return null;
+  if (!input.userId) return null;
   try {
+    // Read by the account, rank the conversation first, and never filter by it.
+    //
+    // The rule, and the reason it is written here rather than remembered: a conversation is a filter
+    // only when the row is guaranteed to carry one, and a preference everywhere else. Measured on 17
+    // Dec on his own account: «فاتورة-النور.pdf» was stored with conversation_id NULL (row 9565a088),
+    // and a turn on another conversation could not reach it - the .eq below turned a document that
+    // exists into a document that is not there. The same shape will come back for pictures and links,
+    // which is why the ranking is by the row and not by the kind of thing.
     const { data, error } = await client
       .from("reference_documents")
-      .select("id,name,telegram_file_id")
+      .select("id,name,telegram_file_id,conversation_id")
       .eq("user_id", input.userId)
-      .eq("conversation_id", input.conversationId)
       .order("created_at", { ascending: false })
-      .limit(1);
+      .limit(20);
     if (error || !Array.isArray(data) || data.length === 0) return null;
-    const row = data[0] as { id?: unknown; name?: unknown; telegram_file_id?: unknown };
-    if (typeof row.id !== "string") return null;
+    type Row = { id?: unknown; name?: unknown; telegram_file_id?: unknown; conversation_id?: unknown };
+    const rows = (data as Row[]).filter((row) => typeof row.id === "string");
+    if (rows.length === 0) return null;
+    // This conversation first, then the ones with no conversation at all, then anything else on the
+    // account - newest first within each rank, because the query already ordered them that way.
+    const rank = (row: Row) =>
+      row.conversation_id === input.conversationId ? 0 : row.conversation_id === null || row.conversation_id === undefined ? 1 : 2;
+    const best = [...rows].sort((a, b) => rank(a) - rank(b))[0];
+    if (typeof best?.id !== "string") return null;
     return {
-      id: row.id,
-      name: String(row.name ?? "ملف"),
-      telegramFileId: typeof row.telegram_file_id === "string" ? row.telegram_file_id : null,
+      id: best.id,
+      name: String(best.name ?? "ملف"),
+      telegramFileId: typeof best.telegram_file_id === "string" ? best.telegram_file_id : null,
     };
   } catch {
     return null;

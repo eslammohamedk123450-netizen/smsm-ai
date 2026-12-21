@@ -72,7 +72,7 @@ import { createSentenceGate, finalizeReply } from "./reply_finalize.ts";
 //
 // The three honest options, none of them done: accept the cold start; move the message path to a
 // process that stays up; or a persistent instance if the platform sells one.
-import { buildWorkLogBlock, cairoDayLabel, readWorkLog } from "../_shared/work_log.ts";
+import { buildThreadBlock, readRecentThreads } from "../_shared/thread_context.ts";
 import { wantsVoice } from "../_shared/voice_request.ts";
 import {
   buildWorkerBrief,
@@ -3474,7 +3474,17 @@ export async function handleRequest(req: Request, turnClock: TurnClock = createT
   // from the same rows when the message is about the work, and two blocks describing one subject is
   // 471 characters on every turn - measured, including on «مساء الخير» and «بت». Skipping it on the
   // chat path also skips its read.
-  const workLogBlock = internalBrainCall || basicChatOnly ? null : buildWorkLogBlock(await readWorkLog(supabase, { userId: user.id }), cairoDayLabel());
+  // The product's work log is not read here at all: it arrives, for the founder's account only,
+  // through suly_memory_context, which both surfaces read. A second builder on this path is how the
+  // gate ended up on one door and not the other.
+
+  // The thread that moved to another surface: the last thing he said in his newest conversations,
+  // the current one first. Facts, not a summary, and no decision about whether this turn continues a
+  // topic or starts one - the order is the account's own recency.
+  const threadBlock = internalBrainCall ? null : buildThreadBlock(
+    await readRecentThreads(supabase, { userId: user.id, conversationId }),
+    conversationId,
+  );
 
   // الركن الهادي: the last games he played with her, as one sentence, so she can bring it up the way
   // a friend would instead of waiting to be asked. Null when he has never played, and null when the
@@ -3578,11 +3588,11 @@ export async function handleRequest(req: Request, turnClock: TurnClock = createT
   // A promise that a result is coming is only true when something is actually running to produce it.
   const jobRunning = inFlightRows.length > 0;
   const contextBlocks = (basicChatOnly
-    ? [...personalContextBlocks, accountMemoryBlock, workLogBlock, cornerBlock, connectionContext, deliveryDirective, featureSystemContext, inviteSystemContext, vaultChatInstruction(), egyptGrounding?.block ?? null, voiceContextBlock, inFlight]
+    ? [...personalContextBlocks, accountMemoryBlock, threadBlock, cornerBlock, connectionContext, deliveryDirective, featureSystemContext, inviteSystemContext, vaultChatInstruction(), egyptGrounding?.block ?? null, voiceContextBlock, inFlight]
     : [
       ...personalContextBlocks,
       accountMemoryBlock,
-      workLogBlock,
+      threadBlock,
       cornerBlock,
       learnedSkillsContext,
       connectionContext,

@@ -25,6 +25,7 @@ import { documentFactLine, documentOpeningLine, documentRest } from "../_shared/
 import { laneModels, laneModelsWithKey } from "../_shared/model_lanes.ts";
 import { enqueueMemoryJudgement, finishMemoryWrite, keepAlive, memoryBlockForTurn, memoryStore, rememberWhatMatters } from "./minimal_memory.ts";
 import { stampTurnMemory } from "../_shared/memory_stamp.ts";
+import { buildThreadBlock, readRecentThreads } from "../_shared/thread_context.ts";
 import { readPage, safeHttpUrl } from "../ai-router/skills/lib/web.ts";
 import { carriesLink, firstLink, pageNote, type PageReading } from "./link_turn.ts";
 import { DEFAULT_TURN_TIMEZONE, currentDateLine, todayIso } from "../_shared/current_date.ts";
@@ -196,6 +197,21 @@ export interface MinimalChatBody {
  * deleted the persona (prompt_tokens 96 for a 1542-character persona, and «مين إنتي؟» came back
  * «أنا مساعد ذكاء اصطناعي»). With no memory the content is `MINIMAL_CHAT_PERSONA` itself.
  */
+/**
+ * The blocks a plain-chat turn carries, in the order the model reads them.
+ *
+ * Memory first, then the thread block: memory is what she knows about him, the thread block is where
+ * he was last talking on another surface, and the rule that shapes this reply still rides after both
+ * (see systemContentFor). Extracted so the order and the join are held by a test rather than by the
+ * one call site - the same reason the sources line was extracted.
+ */
+export function composePromptBlock(memoryBlock?: string | null, threadBlock?: string | null): string | null {
+  const parts = [memoryBlock, threadBlock]
+    .map((part) => (typeof part === "string" ? part.trim() : ""))
+    .filter((part) => part.length > 0);
+  return parts.length > 0 ? parts.join("\n\n") : null;
+}
+
 export function buildMinimalChatBody(
   input: AgentInput,
   memoryBlock?: string | null,
@@ -1448,6 +1464,13 @@ async function askMinimalChatTurn(
   }
   // A failed insert has one thing to say, and it is not in the memory block the read produced.
   const saveFailed = stamped.attempted && !stamped.saved;
+  // The thread that moved to another surface rides in the prompt but not in knownText: a fact he
+  // states here that happens to match another conversation's last message is still new here, and the
+  // writer must not drop it for having seen those words in a block.
+  const threadBlock = await readRecentThreads(store, {
+    userId: input.userId,
+    conversationId: input.conversationId,
+  }).then((rows) => buildThreadBlock(rows, input.conversationId)).catch(() => null);
   const memoryBlockForReply = saveFailed
     ? await memoryBlockForTurn(store, {
       userId: input.userId,
@@ -1457,6 +1480,7 @@ async function askMinimalChatTurn(
       saveFailed: true,
     })
     : memoryBlock;
+  const promptBlock = composePromptBlock(memoryBlockForReply, threadBlock);
 
   // A turn with work in it stays here when the loop is on: it runs in the turn, step by step, until
   // it is done or the budget is spent, and only what does not fit hands off. Off is the line below,
@@ -1502,8 +1526,8 @@ async function askMinimalChatTurn(
   // What the six-message window dropped, in his own words, so a thread does not lose its subject.
   const digest = historyDigestFor(input.history);
   const body = reading
-    ? buildLinkChatBody(input, reading, memoryBlockForReply, workInstruction, digest)
-    : buildMinimalChatBody(input, memoryBlockForReply, workInstruction, fileWorkOpened ? "silent" : "offer", digest);
+    ? buildLinkChatBody(input, reading, promptBlock, workInstruction, digest)
+    : buildMinimalChatBody(input, promptBlock, workInstruction, fileWorkOpened ? "silent" : "offer", digest);
   // She is no longer told to announce that a job started. Until 16 Dec that instruction was how a
   // promise with no row got out: the sentence was hers and the row was whatever the queue did after.
   // The announcement is code's now - see workSentenceFor - and it exists only when a row exists.
