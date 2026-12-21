@@ -15,7 +15,7 @@
 // per file, so one long document cannot push a second one out of the reviewer's view - the defect this
 // module exists to fix was a judge reading part of the record and calling the rest invented.
 
-/** The reviewer's share of the turn's files, in characters. */
+/** The reviewer's share of the turn's files, in characters. It is a ceiling, not a target. */
 export const REVIEWER_DOCUMENT_LIMIT = 8000;
 
 /** The fewest characters one file keeps when several files share the budget. */
@@ -26,8 +26,15 @@ export type ReviewerFile = { name: string; text: string };
 /**
  * The block that carries the turn's files to the reviewer.
  *
- * `names` is what the reviewer was shown, so the row can say which files the review had. `truncated`
- * is true when any file was cut: the block says so in place, and the caller can record it.
+ * `names` is every file the turn read, so the caller can record what the review had and what it did
+ * not. `truncated` is true when anything was cut - a file's body or the block itself - because a block
+ * that is short without saying so is the reviewer judging half the record and calling the rest
+ * invented, which is the defect this module exists to remove.
+ *
+ * The per-file share is a share, not the ceiling: with many files `floor(limit / count)` is below the
+ * floor, and with a very large count the shares sum past the limit. The assembled block is therefore
+ * measured once more at the end and cut to the limit with the cut stated, so the ceiling holds whatever
+ * the number of files is.
  */
 export function boundedDocumentEvidence(
   files: ReadonlyArray<ReviewerFile> | null | undefined,
@@ -36,7 +43,11 @@ export function boundedDocumentEvidence(
     .map((file) => ({ name: String(file?.name ?? "").trim() || "ملف", text: String(file?.text ?? "") }))
     .filter((file) => file.text.trim().length > 0);
   if (usable.length === 0) return { text: "", names: [], truncated: false };
-  const share = Math.max(REVIEWER_DOCUMENT_MIN_SHARE, Math.floor(REVIEWER_DOCUMENT_LIMIT / usable.length));
+  const names = usable.map((file) => file.name);
+  // The head and one cut note per file are part of the budget, so the ordinary case - one file, or a
+  // few - fits without a second cut that would swallow the note saying the file was short.
+  const overhead = 300 + 220 * usable.length;
+  const share = Math.max(REVIEWER_DOCUMENT_MIN_SHARE, Math.floor((REVIEWER_DOCUMENT_LIMIT - overhead) / usable.length));
   let truncated = false;
   const parts = usable.map((file) => {
     if (file.text.length <= share) return `[file: ${file.name}]\n${file.text}`;
@@ -44,9 +55,13 @@ export function boundedDocumentEvidence(
     const kept = file.text.slice(0, Math.max(0, share - 120));
     return `[file: ${file.name}]\n${kept}\n[the rest of this file is not shown: it was cut to fit the reviewer's budget. The file was read; only this block is short.]`;
   });
-  return {
-    text: `\n\nThe files this turn read, as the writer saw them. A figure that appears inside one of these files is grounded by that file: it is the source. Do not ask for a tool to read it again, and do not call a figure that is here unsupported.\n${parts.join("\n\n")}`,
-    names: usable.map((file) => file.name),
-    truncated,
-  };
+  const head = "\n\nThe files this turn read, as the writer saw them. A figure that appears inside one of these files is grounded by that file: it is the source. Do not ask for a tool to read it again, and do not call a figure that is here unsupported.\n";
+  let body = `${head}${parts.join("\n\n")}`;
+  if (body.length > REVIEWER_DOCUMENT_LIMIT) {
+    truncated = true;
+    const note = `\n[the rest of this block is not shown: it was cut to the reviewer's budget of ${REVIEWER_DOCUMENT_LIMIT} characters. The files above were read; this block is short. Files read this turn: ${names.join(", ")}]`;
+    const room = Math.max(0, REVIEWER_DOCUMENT_LIMIT - note.length);
+    body = `${body.slice(0, room)}${note}`;
+  }
+  return { text: body, names, truncated };
 }

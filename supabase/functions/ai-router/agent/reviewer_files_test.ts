@@ -53,6 +53,34 @@ Deno.test("one long file cannot push a second file out of the reviewer's view", 
   assertEquals(block.truncated, true);
 });
 
+Deno.test("many files stay under the ceiling, and every one of them is still named", () => {
+  const files = Array.from({ length: 20 }, (_, index) => ({
+    name: `file-${index + 1}.pdf`,
+    text: "x".repeat(3000),
+  }));
+  const block = boundedDocumentEvidence(files);
+  // The share alone would be 600 per file here, 12,000 in total: the ceiling is enforced on the
+  // assembled block, not on each file before it.
+  assert(
+    block.text.length <= REVIEWER_DOCUMENT_LIMIT,
+    `the block is ${block.text.length} characters, over the ${REVIEWER_DOCUMENT_LIMIT} ceiling`,
+  );
+  assertEquals(block.names.length, 20);
+  assertEquals(block.truncated, true, "a block that was cut says it was whole");
+  assert(/it was cut to the reviewer's budget/u.test(block.text), "the block's own cut is silent");
+  assert(block.text.includes("file-1.pdf"), "the first file is missing");
+  assert(block.text.includes("file-20.pdf"), "the last file is missing from the names");
+});
+
+Deno.test("a cut files block is recorded on the turn, not only in the prompt", async () => {
+  const source = await Deno.readTextFile(new URL("../index.ts", import.meta.url));
+  assertEquals(
+    source.includes("if (filesBlock.truncated) evidenceTruncated = true;"),
+    true,
+    "a short files block leaves evidence_truncated false, so the row reads as a reviewer that saw everything",
+  );
+});
+
 Deno.test("the reviewer's message carries the files block, beside the tool evidence and the memory", async () => {
   const source = await Deno.readTextFile(new URL("../index.ts", import.meta.url));
   assertEquals(
@@ -61,8 +89,13 @@ Deno.test("the reviewer's message carries the files block, beside the tool evide
     "the reviewer's message does not carry the files this turn read",
   );
   assertEquals(
-    source.includes("const filesEvidenceForReviewer = boundedDocumentEvidence("),
+    source.includes("const filesBlock = boundedDocumentEvidence("),
     true,
     "the files block is built from somewhere other than this turn's files",
+  );
+  assertEquals(
+    source.includes("const filesEvidenceForReviewer = filesBlock.text;"),
+    true,
+    "the block's text is not what reaches the reviewer's message",
   );
 });
