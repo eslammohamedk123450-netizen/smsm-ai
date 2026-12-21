@@ -7007,7 +7007,7 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
       const searchedFigures = figuresFromSearchResults(searchResultsThisTurn());
       const offeredFigures = searchedFigures.length > 0 ? searchedFigures : (egyptGrounding?.figures ?? []);
       const linked = ensureFiguresCarryTheirLink(content, offeredFigures);
-      if (linked.rewritten > 0 || linked.dropped > 0) {
+      if (linked.rewritten > 0 || linked.unconfirmed > 0) {
         // A dropped figure leaves nothing sourced to stand on, so the person gets the honest sentence
         // and not a paragraph that talks around the missing price. Measured 16 Dec: the figure went,
         // the paragraph stayed, and the turn then closed as "I understood but did not do it" - a
@@ -7015,14 +7015,14 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
         // One line says the figure is not confirmed; the reply itself is untouched. The sentence that
         // used to replace it is kept only for a turn whose body is empty for some other reason, which
         // is now the only case it is true of.
-        const after = linked.dropped > 0 || linked.emptied
+        const after = linked.unconfirmed > 0 || linked.emptied
           ? withUnconfirmedFigureNote(linked.text, FIGURE_UNCONFIRMED_NOTE)
           : linked.text;
         await recordAnswerGate(
           "price_figure_link",
           content,
           after,
-          `rewritten=${linked.rewritten} dropped=${linked.dropped} offered=${offeredFigures.length} from=${searchedFigures.length > 0 ? "turn_search" : "egypt_block"}`,
+          `rewritten=${linked.rewritten} unconfirmed=${linked.unconfirmed} offered=${offeredFigures.length} from=${searchedFigures.length > 0 ? "turn_search" : "egypt_block"}`,
         );
         content = after;
         figureGateServedHonestSentence = true;
@@ -7032,16 +7032,25 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
       const newest = answerFreshnessDate(content, evidenceRows(), freshnessNewest());
       if (newest && daysBetween(newest.date, todayInCairo()) > 0) {
         if (claimsFreshWording(content)) {
-          // The retry did not hold. The dated clause is the only claim allowed
-          // to survive, so the sentence that still calls an old figure today's
-          // is cut instead of shipped.
-          const stripped = stripFreshWordingSentences(content);
-          if (stripped && stripped.trim().length > 0) {
-            content = stripped;
-            freshnessOutcome = "claim_sentence_cut";
-          } else {
-            freshnessOutcome = "claim_sentence_kept_no_alternative";
-          }
+          // Owner's ruling, 21 Dec: a price figure a day or two old is served with its date, not cut.
+          // Measured on v645 (`51df709b`): the reviewer approved a draft carrying the price, the figure
+          // gate kept the sentence, and this cut took the sentence - figure and link with it - leaving
+          // a warning about a number that was no longer in the reply. The rule and its three bands live
+          // in resolveFreshnessClaim, where a test can hold each one.
+          const claim = resolveFreshnessClaim({
+            content,
+            sourceDate: newest.date,
+            ageDays: daysBetween(newest.date, todayInCairo()),
+            priceQuestion: priceIntentThisTurn,
+          });
+          content = claim.text;
+          freshnessOutcome = claim.outcome === "dated"
+            ? "claim_dated"
+            : claim.outcome === "cut"
+            ? "claim_sentence_cut"
+            : claim.outcome === "kept_no_alternative"
+            ? "claim_sentence_kept_no_alternative"
+            : freshnessOutcome;
         } else if (freshnessOutcome !== "retry_requested") {
           freshnessOutcome = "clean";
         }
@@ -8922,7 +8931,7 @@ import { CHAT_WORK_ACK, chatWorkAckAlreadySpoken, chatWorkEnabled, createWorkBlo
 import { afterReply } from "../_shared/after_reply.ts";
 import { recordReviewerVerdict } from "../_shared/verdict_row.ts";
 import { draftInstruction } from "../_shared/draft_instruction.ts";
-import { buildFreshnessInstruction, claimsFreshWording, dateOfUsedRow, daysBetween, searchAnswerCoversNothing, stripFreshWordingSentences, type EvidenceRow } from "../_shared/freshness.ts";
+import { buildFreshnessInstruction, claimsFreshWording, dateOfUsedRow, daysBetween, resolveFreshnessClaim, searchAnswerCoversNothing, stripFreshWordingSentences, type EvidenceRow } from "../_shared/freshness.ts";
 import { buildEvidenceDigest } from "./agent/evidence_digest.ts";
 import { hasWordsAfterSources, searchRowsFrom, sourcesLine } from "../_shared/sources_line.ts";
 import { staleWorkspaceCutoff, strandedFinalResult, supersededFinalResult } from "./agent/workspace_lifecycle.ts";

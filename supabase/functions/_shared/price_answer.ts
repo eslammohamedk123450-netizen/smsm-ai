@@ -41,8 +41,14 @@ export type PriceLinkResult = {
   text: string;
   /** Sentences that took the link of the source line their number came from. */
   rewritten: number;
-  /** Sentences dropped because their price appeared in no source line. */
-  dropped: number;
+  /**
+   * Sentences whose price appeared in no source line. The sentence stays in the reply and the caller
+   * adds the unconfirmed line: the count is of sentences *flagged*, not of text removed. It was called
+   * `dropped` until 21 Dec, and the name sent an investigation to the wrong stage for a night: the row
+   * said `dropped=1` while the sentence was still there, and the cut that actually removed it was the
+   * freshness gate. A counter that names an action must name the action that happened.
+   */
+  unconfirmed: number;
   /** Every sentence was dropped, so the caller owes the person an honest line instead of silence. */
   emptied: boolean;
 };
@@ -72,7 +78,7 @@ export function ensureFiguresCarryTheirLink(
   const parts = String(content ?? "").split(SPLIT);
   const kept: string[] = [];
   let rewritten = 0;
-  let dropped = 0;
+  let unconfirmed = 0;
   for (const part of parts) {
     // The separators are kept as they were: this check repairs sentences, it does not reflow an answer.
     if (part.length === 0 || SPLIT.test(part) || /^\s+$/u.test(part)) {
@@ -119,11 +125,11 @@ export function ensureFiguresCarryTheirLink(
     // came back as "()" with a source list under it: the number was wrong to ship, and the answer that
     // replaced it said nothing at all. The guard's job is to say the number is not confirmed, which the
     // caller does with one line; it is not to edit the answer down to silence.
-    dropped += 1;
+    unconfirmed += 1;
     kept.push(part);
   }
   const text = kept.join("").trim();
-  return { text, rewritten, dropped, emptied: text.length === 0 };
+  return { text, rewritten, unconfirmed, emptied: text.length === 0 };
 }
 
 /**

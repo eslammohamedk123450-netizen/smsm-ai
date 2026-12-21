@@ -17,7 +17,7 @@ const FIGURES = [
 Deno.test("a price figure with no link on its line takes the link of the source it came from", () => {
   const result = ensureFiguresCarryTheirLink("الآيفون 17 برو سعره 45,000 جنيه في مصر.", FIGURES);
   assertEquals(result.rewritten, 1);
-  assertEquals(result.dropped, 0);
+  assertEquals(result.unconfirmed, 0);
   assert(result.text.includes("https://www.youm7.com/story/1"), result.text);
   assert(result.text.includes("45,000 جنيه"), "the sentence itself is not rewritten, only given its link");
 });
@@ -29,7 +29,7 @@ Deno.test("a price figure with no source line keeps its sentence and is counted"
     "الآيفون 17 برو سعره 52,000 جنيه في مصر.\nوبتلاقيه في كل الفروع.",
     FIGURES,
   );
-  assertEquals(result.dropped, 1);
+  assertEquals(result.unconfirmed, 1);
   assertEquals(result.rewritten, 0);
   assert(result.text.includes("52,000"), result.text);
   assert(result.text.includes("وبتلاقيه في كل الفروع"), result.text);
@@ -41,7 +41,7 @@ Deno.test("a sentence that already carries a link is left exactly as it is", () 
   const result = ensureFiguresCarryTheirLink(said, FIGURES);
   assertEquals(result.text, said);
   assertEquals(result.rewritten, 0);
-  assertEquals(result.dropped, 0);
+  assertEquals(result.unconfirmed, 0);
 });
 
 Deno.test("a number in prose is not a price claim and is never cut", () => {
@@ -49,7 +49,7 @@ Deno.test("a number in prose is not a price claim and is never cut", () => {
   const said = "المقارنة دي معمولة على 400 مراجعة من المستخدمين.";
   const result = ensureFiguresCarryTheirLink(said, FIGURES);
   assertEquals(result.text, said);
-  assertEquals(result.dropped, 0);
+  assertEquals(result.unconfirmed, 0);
 });
 
 Deno.test("two source figures in one sentence take both links, in the order they were offered", () => {
@@ -69,7 +69,7 @@ Deno.test("with no rows at all the reply survives and the warning is added", asy
   const { withUnconfirmedFigureNote } = await import("./price_answer.ts");
   const said = "سعره حوالي 52,000 جنيه في مصر.";
   const result = ensureFiguresCarryTheirLink(said, []);
-  assertEquals(result.dropped, 1);
+  assertEquals(result.unconfirmed, 1);
   assertEquals(result.emptied, false);
   const served = withUnconfirmedFigureNote(result.text, "الرقم ده مش متأكد منه.");
   assert(served.startsWith(said), served);
@@ -207,7 +207,7 @@ Deno.test("a figure whose url is only spaces prints no empty frame", () => {
   assertEquals(result.text.includes("()"), false, `an empty frame was printed: ${result.text}`);
   assertEquals(result.text.includes("53.80 جنيه"), true, "the number was thrown away with the missing link");
   assertEquals(result.rewritten, 0);
-  assertEquals(result.dropped, 0);
+  assertEquals(result.unconfirmed, 0);
 });
 
 Deno.test("a figure with no usable url leaves the sentence exactly as it was", () => {
@@ -218,5 +218,5 @@ Deno.test("a figure with no usable url leaves the sentence exactly as it was", (
 
 Deno.test("a number that was never offered is still dropped", () => {
   const result = ensureFiguresCarryTheirLink("سعر الدولار 99.99 جنيه النهاردة.", FIGURES_53);
-  assertEquals(result.dropped, 1);
+  assertEquals(result.unconfirmed, 1);
 });

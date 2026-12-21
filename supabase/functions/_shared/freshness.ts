@@ -153,6 +153,65 @@ export const dropOrphanedOpening = (before: string, after: string): string => {
   return after.replace(ORPHANED_CONNECTIVE, "").trimStart();
 };
 
+/**
+ * The same sentence with its "today" turned into the date its source carries.
+ *
+ * Owner's rule, 21 Dec: a price figure a day or two old is served with its date, not cut. Measured on
+ * v645 (`51df709b`): the reviewer approved a draft that carried the price, `price_figure_link` kept the
+ * sentence, and the freshness cut took the whole sentence - figure, link and all - leaving the note
+ * that says a number is not confirmed standing over a reply that no longer had one. A warning about a
+ * number that is gone is worse than the number with its date.
+ *
+ * Arabic has no word boundaries, so the token is fenced by letters on both sides: «اليوم» inside
+ * «اليومية» is a different word, and rewriting it would edit a sentence this rule has no business in.
+ */
+const ARABIC_LETTER = "\u0621-\u064A";
+const FRESH_SPLIT = /((?<=[.!?؟])\s+|\n+)/u;
+const FRESH_TOKEN = new RegExp(
+  `(?<![${ARABIC_LETTER}])(?:today|tonight|current(?:ly)?|latest|النهاردة|النهارده|اليوم|دلوقتي|الآن|الان|حاليًا|حاليا|آخر تحديث|اخر تحديث|أحدث|احدث)(?![${ARABIC_LETTER}])`,
+  "giu",
+);
+
+export const dateFreshSentences = (content: string, sourceDate: string): { text: string; changed: boolean } => {
+  const date = String(sourceDate ?? "").trim();
+  if (!date) return { text: content, changed: false };
+  let changed = false;
+  // The separators are kept as they were: this rule rewrites one word inside a sentence, and a split
+  // that dropped the whitespace between sentences glued «للأسعار.» to the next word. Measured by the
+  // first run of this file's own test.
+  const parts = String(content ?? "").split(FRESH_SPLIT).map((part) => {
+    if (!FRESH_CLAIM.test(part)) return part;
+    const replaced = part.replace(FRESH_TOKEN, `بتاريخ ${date}`);
+    if (replaced !== part) changed = true;
+    return replaced;
+  });
+  return { text: parts.join(""), changed };
+};
+
+export type FreshnessClaimOutcome = {
+  text: string;
+  outcome: "dated" | "cut" | "kept_no_alternative" | "clean";
+};
+
+/**
+ * What to do with a sentence that calls an old figure today's.
+ *
+ * Three cases, and the order between them is the owner's ruling of 21 Dec: a price figure one or two
+ * days old is served with its date; a source a month old is withheld; the band between two days and a
+ * month keeps the cut until he rules on it, and the row says which one happened.
+ */
+export function resolveFreshnessClaim(input: { content: string; sourceDate: string; ageDays: number; priceQuestion: boolean }): FreshnessClaimOutcome {
+  const content = String(input.content ?? "");
+  if (!(input.ageDays > 0) || !claimsFreshWording(content)) return { text: content, outcome: "clean" };
+  if (input.priceQuestion && input.ageDays <= 2) {
+    const dated = dateFreshSentences(content, input.sourceDate);
+    if (dated.changed && !claimsFreshWording(dated.text)) return { text: dated.text, outcome: "dated" };
+  }
+  const stripped = stripFreshWordingSentences(content);
+  if (stripped && stripped.trim().length > 0) return { text: stripped, outcome: "cut" };
+  return { text: content, outcome: "kept_no_alternative" };
+}
+
 /** Drop the sentences that claim today, so the dated clause stands alone. */
 export const stripFreshWordingSentences = (content: string): string => {
   const sentences = content.split(SENTENCE_BREAK).filter((part) => part.trim().length > 0);
