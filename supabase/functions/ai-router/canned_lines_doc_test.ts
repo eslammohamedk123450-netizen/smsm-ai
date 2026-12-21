@@ -32,6 +32,7 @@ import { WITHHELD_LINES } from "./agent/reviewer_claims.ts";
 import { figureDateSentence } from "../_shared/source_policy.ts";
 import { priceDateSentence } from "../_shared/source_quality.ts";
 import { PRICE_IN_UNREADABLE_FILE_SENTENCE, unreadableFileSentence } from "../_shared/price_answer.ts";
+import { buildPriceSentence } from "../_shared/price_sentence.ts";
 import { documentRefSentences } from "../_shared/document_store.ts";
 import { attachmentSentenceForMissingCapabilities } from "../_shared/attachment_sentences.ts";
 import { priceDateSentenceFor, workSentenceFor } from "../telegram-webhook/minimal_chat.ts";
@@ -77,6 +78,30 @@ const SENTENCE_SOURCES: Record<string, () => Array<string | null>> = {
   // call is made with a date the window has to call old, so the function speaks instead of returning null.
   "telegram-webhook/minimal_chat.ts:priceDateSentenceFor": () => [
     priceDateSentenceFor([{ published: "2026-09-30" }], "الدولار بكام النهاردة؟", new Date("2026-12-20T09:00:00Z")),
+  ],
+  // The price answer is composed by code from the kept row (owner's ruling, 21 Dec), so its sentences are
+  // read out of the function that builds them: one figure with the row's date, one with no date on the
+  // page, the range sentence when two primary sources disagree, and the sentence for a turn with none.
+  "_shared/price_sentence.ts:buildPriceSentence": () => [
+    buildPriceSentence({
+      figures: [{ value: "54.02", url: "https://www.youm7.com/story/1" }],
+      rows: [{ url: "https://www.youm7.com/story/1", title: "الدولار اليوم", published: "2026-12-20" }],
+    }).text,
+    buildPriceSentence({
+      figures: [{ value: "270", url: "https://example.com/iron" }],
+      rows: [{ url: "https://example.com/iron", title: "سعر الحديد", published: "" }],
+    }).text,
+    buildPriceSentence({
+      figures: [
+        { value: "54.02", url: "https://www.youm7.com/story/1" },
+        { value: "54.16", url: "https://www.almasryalyoum.com/news/1" },
+      ],
+      rows: [
+        { url: "https://www.youm7.com/story/1", title: "الدولار اليوم", published: "2026-12-20" },
+        { url: "https://www.almasryalyoum.com/news/1", title: "الدولار", published: "2026-12-20" },
+      ],
+    }).text,
+    buildPriceSentence({ figures: [], rows: [] }).text,
   ],
   "telegram-webhook/minimal_chat.ts:workSentenceFor": () => [
     workSentenceFor([{ tool: "task.create", status: "ok" }]),

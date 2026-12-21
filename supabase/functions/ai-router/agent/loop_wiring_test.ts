@@ -154,8 +154,15 @@ Deno.test("wiring: a dropped figure keeps the reply with one warning line, and d
   // actually survives is measured by running ensureFiguresCarryTheirLink in _shared/price_answer_test.ts,
   // where the mutation that puts the deletion back turns three tests red. What this file can see is the
   // wiring: the branch that used to serve the sentence now serves the reply with the warning added.
-  check(text.includes("withUnconfirmedFigureNote(linked.text, FIGURE_UNCONFIRMED_NOTE)"), "a dropped figure no longer serves the reply with the warning added");
-  check(text.includes("? PRICE_NO_LINKED_SOURCE_SENTENCE : linked.text") === false, "the price gate replaces the reply with the sentence again");
+  // Owner's ruling, 21 Dec: on the price path the sentence is composed by code from the kept row - the
+  // figure, its unit, the source and the source's date - and the branch that used to rewrite the model's
+  // sentence onto its link is gone from this file. The guarantee this test holds is unchanged: the turn
+  // is served with a sentence and is not closed as an operational outcome. What changed is where the
+  // sentence comes from, so the assertion moves to that call and to the row it writes.
+  check(text.includes("const composed = buildPriceSentence({ figures, rows });"), "the price answer is no longer composed from the kept rows");
+  check(text.includes("content = composed.text;"), "the composed price sentence is not what is served");
+  check(text.includes('"price_sentence_by_code"'), "the price sentence is served without a row naming what it was built from");
+  check(text.includes("ensureFiguresCarryTheirLink(content, offeredFigures)") === false, "the composed sentence is still rewritten by the link guard");
   check(text.includes("figureGateServedHonestSentence = true;"), "the gate does not record that it served the honest sentence");
   check(text.includes("if (noToolCompletion && !figureGateServedHonestSentence) content = NO_TOOL_WORDS;") === false, "the no-tool guard replaces the answer again with its own sentence");
   check(text.includes("agentFailureReason = agentFailureReason ?? \"no_tool_ran\""), "the turn no longer records that it needed work and no tool ran");
