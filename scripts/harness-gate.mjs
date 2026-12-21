@@ -109,11 +109,13 @@ const CRITERIA = [
     // Owner's ruling, 21 Dec: the quota being shut is not the tool being broken, so this is neither a pass
     // nor a fail - `not measured (quota)`. The counter is not opened for the probe: the counter is a counter.
     quota: /وصلت لحد الصور المسموح|العدّاد بيرجع|quota/iu,
+    todo: "todo-01MACD97NM5QQFWXZPZ6A69GEG",
     pass: async (reply, effectRows) => effectRows.some((row) => /image|photo|imagine/iu.test(row.tool_name) && !/error|fail/iu.test(String(row.result ?? ""))),
   },
   {
     key: "summary2027",
     says: "اعمللي ملف اسمه plan-2027.md فيه ملخص خطة ٢٠٢٧",
+    todo: "todo-01MACD9805P9WZ4V3X8T4JGQ2V",
     describe: "ملف ظهر في نتيجة أداة، مش وعد في الكلام",
     pass: async (reply, effectRows) => effectRows.some((row) => /\.(pdf|docx|md)/iu.test(String(row.result ?? ""))),
   },
