@@ -167,8 +167,19 @@ export const dropOrphanedOpening = (before: string, after: string): string => {
  */
 const ARABIC_LETTER = "\u0621-\u064A";
 const FRESH_SPLIT = /((?<=[.!?؟])\s+|\n+)/u;
-const FRESH_TOKEN = new RegExp(
-  `(?<![${ARABIC_LETTER}])(?:today|tonight|current(?:ly)?|latest|النهاردة|النهارده|اليوم|دلوقتي|الآن|الان|حاليًا|حاليا|آخر تحديث|اخر تحديث|أحدث|احدث)(?![${ARABIC_LETTER}])`,
+/**
+ * Two classes, because replacing one breaks a sentence and replacing the other does not.
+ *
+ * Owner's ruling, 21 Dec: «النهاردة» and «دلوقتي» are adverbs - the date can stand where they stood.
+ * «أحدث» and «آخر تحديث» are adjectives: «أحدث سعر» becomes «آخر سعر عندي، بتاريخ ٢٠ ديسمبر», a clause,
+ * not a word swapped into the middle of a phrase.
+ */
+const FRESH_ADVERB = new RegExp(
+  `(?<![${ARABIC_LETTER}])(?:today|tonight|now|currently|النهاردة|النهارده|اليوم|دلوقتي|الآن|الان|حاليًا|حاليا)(?![${ARABIC_LETTER}])`,
+  "giu",
+);
+const FRESH_ADJECTIVE = new RegExp(
+  `(?<![${ARABIC_LETTER}])(?:latest|current|آخر تحديث|اخر تحديث|أحدث|احدث)(?![${ARABIC_LETTER}])`,
   "giu",
 );
 
@@ -212,16 +223,23 @@ export const dateFreshSentences = (content: string, sourceDate: string): { text:
     // had written the date and this rule added it twice more, so one line carried the same day three
     // times and read as a machine talking to itself.
     if (namesDay(part, date)) return part;
-    const replaced = part.replace(FRESH_TOKEN, `بتاريخ ${said}`);
-    if (replaced !== part) changed = true;
-    return replaced;
+    let next = part;
+    if (FRESH_ADVERB.test(next)) next = next.replace(FRESH_ADVERB, `بتاريخ ${said}`);
+    if (FRESH_ADJECTIVE.test(next)) {
+      // The adjective goes and the clause is appended: a clause stands on its own, a word swapped into
+      // «أحدث سعر» does not.
+      const stripped = next.replace(FRESH_ADJECTIVE, "").replace(/[ \t]{2,}/gu, " ");
+      next = `${stripped.trimEnd().replace(/[.]$/u, "")}. آخر سعر عندي بتاريخ ${said}.`;
+    }
+    if (next !== part) changed = true;
+    return next;
   });
   return { text: parts.join(""), changed };
 };
 
 export type FreshnessClaimOutcome = {
   text: string;
-  outcome: "dated" | "cut" | "kept_no_alternative" | "clean";
+  outcome: "dated" | "cut" | "kept_no_alternative" | "withheld_old" | "clean";
 };
 
 /**
@@ -243,7 +261,21 @@ export function resolveFreshnessClaim(input: { content: string; sourceDate: stri
   }
   const stripped = stripFreshWordingSentences(content);
   if (stripped && stripped.trim().length > 0) return { text: stripped, outcome: "cut" };
-  return { text: content, outcome: "kept_no_alternative" };
+  // Owner's ruling, 21 Dec: when the cut leaves nothing, the reply does not fall back to the original.
+  // Falling back shipped a forty-day-old figure wearing «النهاردة», which is a wrong number written
+  // correctly - worse than no number. What replaces it is a sentence that states the fact: the last
+  // figure I have is from this date, and I will not present it as today's.
+  const said = readableDate(input.sourceDate);
+  if (!said) return { text: content, outcome: "kept_no_alternative" };
+  return {
+    text: input.priceQuestion
+      // The sentence names the day and refuses to dress the figure as the moment's price. It avoids the
+      // word «النهاردة» on purpose: the sentence would otherwise match the very detector it replaces,
+      // and a later pass would cut it again. Measured by this file's own test.
+      ? `آخر سعر عندي بتاريخ ${said}، ومش هقدمه على إنه سعر اللحظة دي.`
+      : `آخر حاجة عندي بتاريخ ${said}، ومش هقدمها على إنها حصلت دلوقت.`,
+    outcome: "withheld_old",
+  };
 }
 
 /** Drop the sentences that claim today, so the dated clause stands alone. */

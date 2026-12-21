@@ -69,3 +69,25 @@ Deno.test("the link guard fills the hole it makes: no empty parentheses reach th
   assertEquals(served.includes("()"), false);
   assertEquals(served.includes("مقدرتش أتأكد"), true);
 });
+
+Deno.test("an adjective is replaced by a clause, an adverb by the date", () => {
+  const adjective = dateFreshSentences("أحدث سعر للحديد ٤١٠٠ جنيه.", "2026-12-20");
+  assertEquals(adjective.changed, true);
+  assertEquals(adjective.text.includes("آخر سعر عندي بتاريخ ٢٠ ديسمبر"), true);
+  assertEquals(adjective.text.includes("أحدث"), false);
+  assertEquals(claimsFreshWording(adjective.text), false);
+  const adverb = dateFreshSentences("سعر الحديد النهاردة ٤١٠٠ جنيه.", "2026-12-20");
+  assertEquals(adverb.text.includes("بتاريخ ٢٠ ديسمبر"), true);
+  assertEquals(adverb.text.includes("النهاردة"), false);
+});
+
+Deno.test("a source a month old never leaves the old figure wearing today", () => {
+  // Owner's ruling, 21 Dec: the cut used to fall back to the original when it emptied the reply, so a
+  // forty-day-old price shipped with «النهاردة» still on it. The fallback is gone.
+  const only = "سعر الحديد النهاردة ٤١٠٠ جنيه.";
+  const claim = resolveFreshnessClaim({ content: only, sourceDate: "2026-11-11", ageDays: 40, priceQuestion: true });
+  assertEquals(claim.outcome, "withheld_old");
+  assertEquals(claim.text.includes("٤١٠٠"), false, "an old figure is not served as today's");
+  assertEquals(claim.text.includes("١١ نوفمبر"), true);
+  assertEquals(claimsFreshWording(claim.text), false, "the honest sentence must not match the detector it replaces");
+});

@@ -7048,6 +7048,8 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
             ? "claim_dated"
             : claim.outcome === "cut"
             ? "claim_sentence_cut"
+            : claim.outcome === "withheld_old"
+            ? "claim_withheld_old"
             : claim.outcome === "kept_no_alternative"
             ? "claim_sentence_kept_no_alternative"
             : freshnessOutcome;
