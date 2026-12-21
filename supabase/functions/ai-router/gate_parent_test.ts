@@ -99,6 +99,8 @@ Deno.test("the live ref can be pointed elsewhere, and the gate calls this step",
   check(gate.includes("--branch"), "the gate takes no branch to compare");
   // The cheap check fails first: a branch cut from an old tree should not pay for the suite to find out.
   const parentAt = gate.indexOf('step "the branch is based on the live tip"');
-  const suiteAt = gate.indexOf('step "every test under supabase/functions"');
+  // The suite is two steps since 21 Dec (one 97-second step was cut by runners that stop at 120); the
+  // ordering claim is unchanged, and it is checked against the first of them.
+  const suiteAt = gate.indexOf('step "every test under supabase/functions/_shared"');
   check(parentAt > 0 && suiteAt > 0 && parentAt < suiteAt, "the parent check runs after the suite, so a stale base pays two minutes to learn it");
 });
