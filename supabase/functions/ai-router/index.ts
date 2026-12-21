@@ -1317,6 +1317,9 @@ export async function handleRequest(req: Request, turnClock: TurnClock = createT
   if (requestedAssetIds.length > 5 || requestedAssetIds.some((id) => typeof id !== "string" || !uuidPattern.test(id))) return jsonResponse({ error: "قائمة المرفقات غير صالحة أو تتجاوز الحد المسموح." }, 400);
   const mediaAssetIds = [...new Set(requestedAssetIds as string[])];
   const trustedAttachments: TrustedChatAttachment[] = [];
+  // Characters of extracted attachment text appended to the user message on the attachment path.
+  // Declared here because the injection happens inside the attachment loop and the gate reads it later.
+  let attachmentDocumentChars = 0;
   if (mediaAssetIds.length) {
     // Loaded here, not at the top of the file. This module pulls in pdf.js, which tries to load a
     // canvas native binding and polyfill DOMMatrix, Path2D and ImageData the moment it is parsed.
@@ -1428,6 +1431,10 @@ export async function handleRequest(req: Request, turnClock: TurnClock = createT
       trustedAttachments.push(attachment);
     }
     const documentText = trustedAttachments.filter((asset) => asset.extractedText).map((asset) => `\n\n[محتوى الملف: ${asset.filename}]\n${asset.extractedText}`).join("");
+    // The attachment path injects the extracted text straight into the user message and never sets
+    // `pendingDocument` or `documentBlock`, so the document gate could not see it at all. The length is
+    // kept here, where the injection happens, and the gate reads it.
+    attachmentDocumentChars = documentText.length;
     if (documentText) {
       const lastUserIndex = messages.findLastIndex((message) => message.role === "user");
       const nextContent = `${messages[lastUserIndex].content}${documentText}`;
@@ -2117,23 +2124,25 @@ export async function handleRequest(req: Request, turnClock: TurnClock = createT
   // the first two were wrong. It answers the three questions in the order that decides the fix: is the
   // file envelope in the message that reached this function at all (if not, the surface drops it and
   // nothing here can help); was a document parsed; and which branch built the prompt.
-  if (pendingDocument || documentBlock.length > 0 || rawUserInstruction.includes("<<solina-file")) await recordAnswerGate(
-    "document_prompt",
-    "",
-    "",
-    [
-      `message_chars=${rawUserInstruction.length}`,
-      `envelope=${rawUserInstruction.includes("<<solina-file") ? "yes" : "no"}`,
-      `parsed=${pendingDocument ? "yes" : "no"}`,
-      `block_chars=${documentBlock.length}`,
-      `pruned=${prunedPrompt ? "yes" : "no"}`,
-      // Whether the built prompt actually carries the block, and whether the logged request carries the
-      // prompt: request_text was 24,631 characters in two turns with and without a block, which says it
-      // is not the whole request.
-      `prompt_chars=${systemPrompt.length}`,
-      `prompt_has_block=${documentBlock.length > 0 && systemPrompt.includes(documentBlock.slice(0, 24)) ? "yes" : "no"}`, 
-    ].join(" "),
-  );
+  // All three paths, one row. `prompt_has_block` is measured inside the user message the model is
+  // sent, because that is where the block rides - reading the system prompt said "no" on two turns
+  // that carried the document and sent the diagnosis the wrong way twice.
+  {
+    const lastUserAt = messages.findLastIndex((entry) => entry.role === "user");
+    const lastUserContent = lastUserAt >= 0 ? String(messages[lastUserAt].content ?? "") : "";
+    const blockHead = documentBlock.slice(0, 24);
+    const gate = documentPromptGate({
+      messageText: rawUserInstruction,
+      envelope: rawUserInstruction.includes("<<solina-file"),
+      parsed: Boolean(pendingDocument),
+      blockChars: documentBlock.length,
+      attachmentChars: attachmentDocumentChars,
+      pruned: Boolean(prunedPrompt),
+      promptChars: systemPrompt.length,
+      placement: blockPlacement(lastUserContent, blockHead),
+    });
+    if (gate.record) await recordAnswerGate("document_prompt", "", "", gate.fields);
+  }
 
   // One row per stage where the answer changed without a gate row: the text on both sides, so a reply
   // that reaches the person starting mid-sentence can be traced to the step that cut it. Written only
@@ -6433,6 +6442,14 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
     // What the one repair step did with a refusal: nothing, served a verified repair, or refused it.
     let reviewRepairOutcome: "none" | "served" | "refused" = "none";
     let reviewFeedback = "";
+    /**
+     * What the reviewer named as asked for and left out of the reply, in the person's own words.
+     *
+     * Declared here because three places read it: the verdict (an approval that names a dropped item is
+     * not an approval), the repair (it is handed the same feedback, so the item reaches the writer), and
+     * the cause row (the code is `incomplete_answer`, and the detail names the item).
+     */
+    let missingItemsThisTurn: string[] = [];
     /** The reviewer's own sentence for the rewrite, which carries it as written rather than shortened. */
     let reviewFeedbackForWriter = "";
     // Which stage withheld the draft, if any. Each stage reports its own reason code and the person
@@ -6616,7 +6633,7 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
         // refused anyway, which is a different defect from the one that happened.
         if (filesBlock.truncated) evidenceTruncated = true;
         const reviewMessages: ChatMessage[] = [
-          { role: "system", content: "You are an independent quality reviewer. Return only JSON: {\"verdict\":\"approved\"|\"retry\"|\"rejected\",\"feedback\":\"short reason\"}. Approve only when the answer addresses the original request, does not invent facts, and respects tool evidence. Request retry when a bounded revision can fix a material omission or a wrong figure that the evidence already contains. Reject only what a rewrite cannot fix: unsafe output, or an answer that needs something the turn does not have. Reject any answer that prints an email address, a key, a token or anything that reads as a stored value, even when the evidence block contains it: being faithful to the evidence is not permission to print an identifier. Reject, do not retry, any sentence that says an action happened - a search, a read, a send, an open - when the tool evidence holds no such tool: measured 18 Dec, a draft said «البحث اللي عملته رجع من غير أي نتيجة» on a turn where no search ran, and an approval covered it. A search that ran and came back empty, said plainly, is not a claim and is approved. When the answer lacks live data and a search tool is on the surface, retry with feedback that tells the writer to call the search and answer from it; never ask the reviewer to accept a gap that a tool could fill, never ask the person for a link, a date or any input in the feedback, and never ask the answer to acknowledge its limits instead of searching. Measured 19 Dec: the feedback said «it should acknowledge lack of real-time data and provide a helpful response without requesting external input», the only writer left complied, and the person got «مش معايا الرقم ده» on a turn where a search would have answered. When you name a figure the answer should carry, it must be the figure the evidence attributes to the thing the question asks about: a number from a listing, from a different product, or from a different market is not that figure and may not be asked for. Measured 19 Dec, T5: the evidence held 2,082,176 EGP from an open-market listing and 65,500 from a Vietnamese site, and the feedback asked for 2,082,176 as the price of an iPhone 17 Pro. A fact the person told you about themselves or their family - their sister's name, where she lives, what they do - is not something to search for: the memory block is its evidence, and asking for a tool on it is the error, not the fix. Measured 20 Dec: the feedback said «Use the search tool to find where your sister lives» about a fact the person had told us themselves, the search found nothing, and a correct answer was withheld. A file this turn read is evidence for the figures inside it: when the files block carries a figure, do not ask for a tool to read that file again and do not call that figure unsupported. Measured 21 Dec, T4: a PDF invoice was read, the draft carried its total and its last due date, and the feedback asked for a tool to read the same file; a correct answer was replaced with an apology." },
+          { role: "system", content: "You are an independent quality reviewer. Return only JSON: {\"verdict\":\"approved\"|\"retry\"|\"rejected\",\"feedback\":\"short reason\"}. Approve only when the answer addresses the original request, does not invent facts, and respects tool evidence. Request retry when a bounded revision can fix a material omission or a wrong figure that the evidence already contains. Reject only what a rewrite cannot fix: unsafe output, or an answer that needs something the turn does not have. Reject any answer that prints an email address, a key, a token or anything that reads as a stored value, even when the evidence block contains it: being faithful to the evidence is not permission to print an identifier. Reject, do not retry, any sentence that says an action happened - a search, a read, a send, an open - when the tool evidence holds no such tool: measured 18 Dec, a draft said «البحث اللي عملته رجع من غير أي نتيجة» on a turn where no search ran, and an approval covered it. A search that ran and came back empty, said plainly, is not a claim and is approved. When the answer lacks live data and a search tool is on the surface, retry with feedback that tells the writer to call the search and answer from it; never ask the reviewer to accept a gap that a tool could fill, never ask the person for a link, a date or any input in the feedback, and never ask the answer to acknowledge its limits instead of searching. Measured 19 Dec: the feedback said «it should acknowledge lack of real-time data and provide a helpful response without requesting external input», the only writer left complied, and the person got «مش معايا الرقم ده» on a turn where a search would have answered. When you name a figure the answer should carry, it must be the figure the evidence attributes to the thing the question asks about: a number from a listing, from a different product, or from a different market is not that figure and may not be asked for. Measured 19 Dec, T5: the evidence held 2,082,176 EGP from an open-market listing and 65,500 from a Vietnamese site, and the feedback asked for 2,082,176 as the price of an iPhone 17 Pro. A fact the person told you about themselves or their family - their sister's name, where she lives, what they do - is not something to search for: the memory block is its evidence, and asking for a tool on it is the error, not the fix. Measured 20 Dec: the feedback said «Use the search tool to find where your sister lives» about a fact the person had told us themselves, the search found nothing, and a correct answer was withheld. A file this turn read is evidence for the figures inside it: when the files block carries a figure, do not ask for a tool to read that file again and do not call that figure unsupported. Measured 21 Dec, T4: a PDF invoice was read, the draft carried its total and its last due date, and the feedback asked for a tool to read the same file; a correct answer was replaced with an apology. " + COMPLETENESS_RULE },
           { role: "system", content: buildAgentRoleGuidance(selectAgentProfile(agentProfiles, "reviewer")) },
           { role: "user", content: `Original request:\n${latestUserMessage}\n\nDraft answer:\n${content}\n\nTool evidence:\n${boundedReviewerEvidence(agentEvidence).text}${memoryEvidenceForReviewer}${filesEvidenceForReviewer}${reviewFeedback ? `\n\nPrevious review feedback:\n${reviewFeedback}` : ""}` },
         ];
@@ -6663,6 +6680,10 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
             }
             // From here on there is a verdict a reviewer actually gave, and a gate may say so.
             reviewerVerdictParsed = true;
+            // The first question the reviewer is asked is whether the draft answered everything the
+            // request asked for, and it answers it in the feedback. Read here, before any other gate
+            // touches the verdict, because the verdict is what the whole stage turns on.
+            missingItemsThisTurn = missingItemsIn(parsed.feedback);
             // A prompt rule is what already failed once, so the verdict is checked against the
             // evidence here. A claim with no trace costs its sentence, not the reply: the claim is a
             // defect in a sentence, and the sentence is what goes. Only a reply that was nothing but
@@ -6861,7 +6882,20 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
                 }
               }
             }
-            reviewVerdict = verdictWithClaims(parsed.verdict, unsupported);
+            // An approval that names a dropped item is not an approval: the reviewer wrote the finding
+            // itself, so the turn reads the finding rather than paying a second model to agree with it.
+            // Measured 21 Dec, `ade24bad`: the appointments were missing, the verdict was `approved`,
+            // and the reply served. The row below is what makes that shape visible instead of silent.
+            const completenessVerdict = verdictAfterCompleteness(parsed.verdict, missingItemsThisTurn);
+            if (completenessVerdict !== parsed.verdict) {
+              await recordAnswerGate(
+                "reviewer_approved_incomplete",
+                content,
+                content,
+                `verdict=${parsed.verdict} missing=${missingItemsThisTurn.join("; ")} the reviewer approved a reply whose feedback names what it left out, so the approval does not stand`,
+              );
+            }
+            reviewVerdict = verdictWithClaims(completenessVerdict, unsupported);
             // A verdict that contradicts its own sentence is not a verdict. Measured 20 Dec,
             // `37f3d1b3`: `rejected` with "The answer correctly explains ... and does not expose any
             // private data" - a sound reply withheld, and every rejection that day less believable. The
@@ -7189,7 +7223,11 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
         // reply - so what reaches here is the kind a rewrite cannot fix in place.
         // Two events reach here under one verdict: the reviewer refused the draft, or the claim guard
         // forced the verdict because a sentence had nothing behind it. The row names which one.
-        withheldBy = claimsEmptiedTheReply ? "claim_stripped" : "reviewer";
+        // Three events reach here under one verdict: the claim guard emptied the reply, the reviewer
+        // refused it, or the reply left part of the request unanswered. The row names which one.
+        withheldBy = claimsEmptiedTheReply
+          ? "claim_stripped"
+          : incompleteAnswerCode(missingItemsThisTurn) ? "incomplete" : "reviewer";
         // The line carries the reason it exists: a sentence in the reply could not be stood behind.
         // The detailed reason is on the row; the person gets the fact, in her voice, and not the same
         // prepared sentence every time.
@@ -7199,11 +7237,11 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
         await recordTurnFailure({
           requestId: billingTaskId,
           step: "verify",
-          reason: withheldCodeFor("reviewer", claimsEmptiedTheReply),
+          reason: withheldCodeFor(withheldBy === "incomplete" ? "incomplete" : "reviewer", claimsEmptiedTheReply),
           modelIdentifier: reviewerCandidateUsed?.model.model_identifier ?? null,
           detail: claimsEmptiedTheReply
             ? `workspace=${workspaceId ?? "none"} reviewer=approved claims_emptied=yes`
-            : `workspace=${workspaceId ?? "none"} ${reviewFeedback || ""}`.trim(),
+            : `workspace=${workspaceId ?? "none"} missing=${missingItemsThisTurn.join("; ") || "none"} ${reviewFeedback || ""}`.trim(),
           rawExcerpt: content,
         });
       }
@@ -7825,13 +7863,19 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
     // هبعتهالك», and the reply served «اللي كان هيتقال هنا مش مضمون». The sentence is not summarised
     // and not rephrased: it is the answer, and it is the last thing to touch the reply.
     if (operationalReply && operationalReply.trim().length > 0 && !content.includes(operationalReply.trim())) {
+      // A draft stands and the refusal is added beside it; with nothing to write from, the refusal is the
+      // answer. Deleting a finished draft to say "connect your account" answers a question he did not ask.
+      const drafted = carriesADraft(content);
+      const served = serveRefusalBesideDraft(content, operationalReply);
       await recordAnswerGate(
         "tool_refusal_served",
         content,
-        operationalReply,
-        `tool said something to the person and the reply did not carry it; the tool's own sentence is served`,
+        served,
+        drafted
+          ? "tool needed a connection and the reply already carried a draft; the draft stands and the tool's sentence is added beside it"
+          : "tool said something to the person and the reply did not carry it; the tool's own sentence is served",
       );
-      content = operationalReply;
+      content = served;
     }
     const messageId = await persistAssistantText(supabase, conversationId, user.id, billingTaskId, selected?.model.id ?? null, content, {
       // The store has its own last gate, and it runs on the same evidence the answer was built from.
@@ -9244,6 +9288,9 @@ import { hasWordsAfterSources, searchRowsFrom, sourcesLine } from "../_shared/so
 import { staleWorkspaceCutoff, strandedFinalResult, supersededFinalResult } from "./agent/workspace_lifecycle.ts";
 import { answerFreshnessDate, liveFactNewestEvidence, newestSubjectFigure } from "./agent/live_retry.ts";
 import { answerGateRow } from "./answer_gate_row.ts";
+import { blockPlacement, documentPromptGate } from "../_shared/document_gate.ts";
+import { carriesADraft, serveRefusalBesideDraft } from "../_shared/refusal_beside_draft.ts";
+import { COMPLETENESS_RULE, incompleteAnswerCode, missingItemsIn, verdictAfterCompleteness } from "../_shared/review_completeness.ts";
 import { distinctDates, unsourcedDates } from "./agent/single_date.ts";
 import { stripInstructionEchoes } from "../_shared/instruction_echo.ts";
 import { documentRefSentences, newestDocumentForConversation, readDocumentParts, recentStoredDocuments, storedFileTextForTurn, turnDocumentBlock } from "../_shared/document_store.ts";

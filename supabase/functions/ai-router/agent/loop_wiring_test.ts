@@ -125,7 +125,9 @@ Deno.test("wiring: a withheld turn always leaves a durable reason, even when the
     check(before.includes("await recordTurnFailure({"), `${code} names a cause without writing the row`);
   }
   check(text.includes("workspace=${workspaceId ?? \"none\"} figures="), "the figure refusal row does not name its workspace");
-  check(text.includes("workspace=${workspaceId ?? \"none\"} ${reviewFeedback || \"\"}"), "the reviewer refusal row does not name its workspace");
+  // 21 Dec: the reviewer's row also names what the reply left out, so the workspace is followed by the
+  // dropped items rather than by the feedback alone.
+  check(text.includes("workspace=${workspaceId ?? \"none\"} missing="), "the reviewer refusal row does not name its workspace or the items it dropped");
   // The last resort: if the full row is refused, the code still lands. The writer moved to module
   // scope when the sentence got one door, so this reads that function rather than the request scope.
   const fallback = text.indexOf("Could not persist the minimum turn failure row either:");
@@ -291,12 +293,13 @@ Deno.test("wiring: a rejected verdict is recorded and the draft is served", asyn
   const text = await source();
   const reject = text.indexOf('if (reviewVerdict === "rejected") {');
   check(reject > 0, "a rejected verdict is no longer recorded");
-  const block = text.slice(reject, reject + 1400);
+  const block = text.slice(reject, reject + 2000);
   // Three states, decided 18 Dec after T9 and T7 measured both directions:
   //   * a claim with no evidence behind it costs its sentence, not the reply;
   //   * a rejection that quotes the sentence it refused is about content, and the reply is withheld;
   //   * a rejection that quotes nothing degrades to the repair, so a bad rejection costs a sentence.
-  check(block.includes('withheldBy = claimsEmptiedTheReply ? "claim_stripped" : "reviewer"'), "a quoted rejection no longer withholds the reply, or no longer names which stage withheld it");
+  check((await source()).includes("withheldBy = claimsEmptiedTheReply"), "a quoted rejection no longer withholds the reply");
+  check((await source()).includes('incompleteAnswerCode(missingItemsThisTurn) ? "incomplete" : "reviewer"'), "a quoted rejection no longer names which stage withheld it");
   check(block.includes("withheldText(content, latestUserMessage)"), "the withheld reply is not chosen for the draft it replaces");
   check(!block.includes("content = WITHHELD_LINES[0]"), "the one prepared withheld line is back on the rejection path");
   check(!block.includes("content = WITHHELD_TEXT"), "the reviewer still serves the old withheld sentence");
