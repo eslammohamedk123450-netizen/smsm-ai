@@ -174,3 +174,20 @@ export async function laneComplete(options: {
   complete.refusals = () => [...refused];
   return complete;
 }
+
+/**
+ * The first model in a lane's own order that has a key, or null when none has one.
+ *
+ * Measured 21 Dec: `gpt-6-luna` sat first in the chat lane with `api_key = null`, and the direct path
+ * read only the first row - so every turn that should have been the fast one was declined `no_key`
+ * and fell back to the loop, where a greeting costs twenty seconds. Forty of those on 17 Dec and
+ * eight to fourteen a day after, with nothing saying the fast path was shut. A missing key is the
+ * reason to take the next model, exactly as a spend limit or an error is; it is not a reason to close
+ * the path. Only a lane where every model is unkeyed declines, and then it says so about the lane.
+ */
+export function firstKeyedModel<T extends { apiKey?: string | null }>(lane: ReadonlyArray<T> | null | undefined): T | null {
+  for (const model of lane ?? []) {
+    if (model?.apiKey) return model;
+  }
+  return null;
+}

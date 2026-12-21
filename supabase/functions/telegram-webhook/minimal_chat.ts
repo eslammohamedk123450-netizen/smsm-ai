@@ -23,7 +23,7 @@ import { searchRowsFrom, sourcesLine } from "../_shared/sources_line.ts";
 import type { FetchLike } from "./telegram_api.ts";
 import { fingerprintAiRequest } from "../_shared/ai_request_idempotency.ts";
 import { documentFactLine, documentOpeningLine, documentRest } from "../_shared/document_store.ts";
-import { laneModels, laneModelsWithKey } from "../_shared/model_lanes.ts";
+import { firstKeyedModel, laneModels, laneModelsWithKey } from "../_shared/model_lanes.ts";
 import { enqueueMemoryJudgement, finishMemoryWrite, keepAlive, memoryBlockForTurn, memoryStore, rememberWhatMatters } from "./minimal_memory.ts";
 import { stampTurnMemory } from "../_shared/memory_stamp.ts";
 import { buildThreadBlock, readRecentThreads } from "../_shared/thread_context.ts";
@@ -980,7 +980,9 @@ async function noteDecline(
   deps: AgentDeps,
   fetchImpl: FetchLike,
   input: AgentInput,
-  branch: "not_eligible" | "no_key" | "lane_empty" | "classifier_tool" | "provider_failed" | "loop_failed",
+  // `no_key_in_lane` is not `no_key`: the first says every model in the order has no key, the second
+  // said the first model in the order had none and closed the path there. Measured 21 Dec.
+  branch: "not_eligible" | "no_key" | "no_key_in_lane" | "lane_empty" | "classifier_tool" | "provider_failed" | "loop_failed",
   startedAt: number,
 ): Promise<void> {
   const asUuid = (value: unknown): string | null =>
@@ -1323,20 +1325,29 @@ async function askMinimalChatTurn(
     await noteDecline(deps, fetchImpl, input, "no_key", startedAt);
     return { kind: "failed", reason: "chat_lane_unavailable", status: "error" };
   }
-  const first = chatLane[0];
   // An empty list is not a lane whose key is gone, and it is not something to read `.apiKey` off:
   // that threw a TypeError, which the door records under its own generic failure and nobody can read.
   // Say which of the two happened.
-  if (!first) {
+  if (chatLane.length === 0) {
     console.warn(JSON.stringify({ fn: "minimal_chat", event: "chat_lane_empty" }));
     await noteDecline(deps, fetchImpl, input, "lane_empty", startedAt);
     return { kind: "failed", reason: "chat_lane_empty", status: "error" };
   }
-  // A lane whose first key is already gone is refused here, from the same answer that read the lane:
-  // the key lookup that follows would spend a round trip to learn what this row already said, on
-  // every turn, for as long as the key stays exhausted.
-  if (!first.apiKey) {
-    await noteDecline(deps, fetchImpl, input, "no_key", startedAt);
+  // The first model in the order that has a key, not the first model in the order.
+  //
+  // Measured 21 Dec: gpt-6-luna sat first in the chat lane with `api_key = null`, and this line read
+  // only `chatLane[0]` - so every turn that should have taken the fast path was declined `no_key`
+  // and fell back to the loop, where a greeting costs twenty seconds. Forty of those on 17 Dec, one
+  // on the 18th, eight, fourteen and eight on the days after: the fast path had been shut since the
+  // GateAI key went away and nothing said so. A missing key is the reason to take the next model,
+  // exactly as a spend limit or an error is; it is not a reason to close the path.
+  const first = firstKeyedModel(chatLane);
+  // Only a lane with no usable model at all declines, and then it names the lane rather than one
+  // model: naming gpt-6-luna said the key of one model was gone when what was gone was every key in
+  // the order.
+  if (!first) {
+    console.warn(JSON.stringify({ fn: "minimal_chat", event: "chat_lane_unkeyed", models: chatLane.map((model) => model.model) }));
+    await noteDecline(deps, fetchImpl, input, "no_key_in_lane", startedAt);
     return { kind: "not_applicable" };
   }
   // The judgement is a background lane and must never run on the model that talks to him: measured on
