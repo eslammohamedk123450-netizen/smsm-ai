@@ -7015,7 +7015,11 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
         // One line says the figure is not confirmed; the reply itself is untouched. The sentence that
         // used to replace it is kept only for a turn whose body is empty for some other reason, which
         // is now the only case it is true of.
-        const after = linked.unconfirmed > 0 || linked.emptied
+        // The note is about a figure that stands on nothing. When another sentence in the same reply
+        // was rewritten onto its source, the blanket sentence called a sourced number unconfirmed:
+        // measured on v648, `c0e93e04` - «الرقم ده مش متأكد منه» under a number that carried its own
+        // page and its date. The warning belongs to the figure it is true of, not to the reply.
+        const after = (linked.unconfirmed > 0 && linked.rewritten === 0) || linked.emptied
           ? withUnconfirmedFigureNote(linked.text, FIGURE_UNCONFIRMED_NOTE)
           : linked.text;
         await recordAnswerGate(
@@ -7080,7 +7084,11 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
           if (withClause.changed) content = withClause.text;
         }
       }
-      if (sourceDate && extractSourceDate(content) === "") {
+      // A second writer for the date is the defect the owner named on 21 Dec: this line added an ISO
+      // date under a reply that already carried the day in Arabic, and said «مصدر التاريخ مش معروف»
+      // beside the date it was printing. When the answer already names the source's day in the form
+      // the date rule writes, this line has nothing to add.
+      if (sourceDate && extractSourceDate(content) === "" && !namesSourceDateInArabic(content, sourceDate.date)) {
         // A numeric-only date is still stated, but flagged, because 01/12/2026
         // could be 1 December or 12 January.
         const arabic = /[\u0600-\u06FF]/.test(content);
@@ -8933,7 +8941,7 @@ import { CHAT_WORK_ACK, chatWorkAckAlreadySpoken, chatWorkEnabled, createWorkBlo
 import { afterReply } from "../_shared/after_reply.ts";
 import { recordReviewerVerdict } from "../_shared/verdict_row.ts";
 import { draftInstruction } from "../_shared/draft_instruction.ts";
-import { buildFreshnessInstruction, claimsFreshWording, dateOfUsedRow, daysBetween, resolveFreshnessClaim, searchAnswerCoversNothing, stripFreshWordingSentences, type EvidenceRow } from "../_shared/freshness.ts";
+import { buildFreshnessInstruction, claimsFreshWording, dateOfUsedRow, daysBetween, namesSourceDateInArabic, resolveFreshnessClaim, searchAnswerCoversNothing, stripFreshWordingSentences, type EvidenceRow } from "../_shared/freshness.ts";
 import { buildEvidenceDigest } from "./agent/evidence_digest.ts";
 import { hasWordsAfterSources, searchRowsFrom, sourcesLine } from "../_shared/sources_line.ts";
 import { staleWorkspaceCutoff, strandedFinalResult, supersededFinalResult } from "./agent/workspace_lifecycle.ts";
