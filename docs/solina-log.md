@@ -1,6 +1,6 @@
 # سجل سولينا
 
-**snapshot — اتولّد 2026-12-21 16:49 EET، وآخر صف في الدفتر 2026-12-21 16:49.** 893 صف، 137 دالة، من v0 لـ v677.
+**snapshot — اتولّد 2026-12-21 23:32 EET، وآخر صف في الدفتر 2026-12-21 23:32.** 899 صف، 137 دالة، من v0 لـ v682.
 
 > **السجل مولّد** — السجل ده بيتولّد من الدفتر بأمر واحد. أي تعديل بإيد جوه الصفحة هيتمسح في التوليد اللي بعده - اللي عايز يتكتب بإيد مكانه هنا في الملف ده، مش جوه السكربت.
 
@@ -146,7 +146,7 @@ apps/mobile اتشال خالص، وتنضيف المحرك اتمسح واتد�
 - أول مرة الصوت ينزل، نتأكد من لوج الدالة إن تيليجرام استلمه voice مش audio.
 - المهارات: ١٢٧ شغالة من ١٧٣، وده قياس الساعة ٥:٤٧ يوم ١٣ ديسمبر، محتاج يتقاس تاني.
 
-## ai-router — v275 → v677 (394)
+## ai-router — v275 → v682 (399)
 
 | النسخة | الـsha | التاريخ | المسار | الملاحظة |
 |---|---|---|---|---|
@@ -543,9 +543,14 @@ apps/mobile اتشال خالص، وتنضيف المحرك اتمسح واتد�
 | v675 | 58c0129660515276acb536bac17ccc1b641badc1 | 2026-12-21 16:10 | ai-router | published by deploy-functions.sh from 58c01296 (يصحّح v674) |
 | v676 | e4a05bfe3090a6ddbcdaacd67cf8018aff6dfe0f | 2026-12-21 16:27 | ai-router | published by deploy-functions.sh from e4a05bfe (يصحّح v675) |
 | v677 | 33a0f729310668c07f393659d0a0cfe5a842600c | 2026-12-21 16:49 | ai-router | published by deploy-functions.sh from 33a0f729 (يصحّح v676) |
+| v678 | ef916594230737411bba7d770aa4d725800978e2 | 2026-12-21 21:35 | ai-router | published by deploy-functions.sh from ef916594 (يصحّح v677) |
+| v679 | ade24badc1938736c07de88c1d7bc2380dfb30cc | 2026-12-21 22:00 | ai-router | published by deploy-functions.sh from ade24bad (يصحّح v678) |
+| v680 | 40f39b691d57056f6632f53b4416ba7692aee6af | 2026-12-21 22:55 | ai-router | published by deploy-functions.sh from 40f39b69; served bytes measured (ezbr c2e3074f40818173); harness NOT MEASURED - the probe account was not admitted and all four harness replies were empty, so the four criteria ran on nothing. Not a product failure and not a pass. Corrected 21 Dec 22:58. (يصحّح v679) |
+| v681 | ade24badc1938736c07de88c1d7bc2380dfb30cc | 2026-12-21 23:16 | deploy | ROLLBACK to v679 because 28d4d261 removed 103 verified skills from the offered surface (verified 195, offered 92, unreachable 103). The documented rollback path was refused twice: scripts/rollback_points.sh returns 403 from the Management API with the edge-functions token, and the personal token lacks edge_functions_write for the deploy. Owner authorised a direct supabase functions deploy from a clean checkout of ade24bad; served bytes verified to match the v679 row 898 ezbr 99df3dafca1844cd. (يصحّح v680) |
+| v682 | e286790354dc38dbf7996090b2f0b85b0e86fdc2 | 2026-12-21 23:32 | ai-router | published by deploy-functions.sh from e2867903 (يصحّح v681) |
 | — | f21102a9 | 2026-12-16 00:30 | deploy-lane | same source as telegram-webhook v140 (ai-router imports egypt_grounding.ts); see the correction on that row. (يصحّح v435) |
 
-## telegram-webhook — v43 → v203 (143)
+## telegram-webhook — v43 → v204 (144)
 
 | النسخة | الـsha | التاريخ | المسار | الملاحظة |
 |---|---|---|---|---|
@@ -691,6 +696,7 @@ apps/mobile اتشال خالص، وتنضيف المحرك اتمسح واتد�
 | v201 | 631cbfb97b40b77836497920cd384a1589b5e348 | 2026-12-20 07:32 | deploy-lane | telegram-webhook v201 631cbfb9: the door people actually use catches up with the day's three changes. Published from dev after the release/v1 merge (e4605ed5) and the equivalent-sha fix (631cbfb9).  What this publish carries that the live tree did not: the owner's invalid_decision sentence («الطلب ما وصلش لخطوة تنفيذ سليمة...», restored on dev at cd1df03d), the deadline sentence, and the refusal guard (ai-router/reply_finalize.ts + _shared/refusal_claim_guard.ts, so a reply cannot say this turn refused a search when this turn's facts say nothing was refused). Everything else on the door is unchanged: before publishing, the served body was compared module by module against dev's tree - 87 of 88 modules present verbatim, the only absent one being the new guard, i.e. an addition, not a loss. The Arabic strings served on live and not present in dev's reachable modules: 24, all 24 found elsewhere in dev's tree; 13 strings in dev not on live, all additions.  Gate 12/12 on 631cbfb9 for --function telegram-webhook (record /tmp/wtdev/.git/gate/631cbfb9.txt). Step 1 passed through the new equivalence file, not through a loosened check: with scripts/deploy-equivalents.txt removed, the same gate run refuses at step 1 with the original message - measured both ways.  Pushed to origin/dev before this row: origin and HEAD both 631cbfb97b40b77836497920cd384a1589b5e348.  Served version 201, ezbr 4de5fecd30d0c503dc0a198d37e79d77e1de89df200a9f46f8883b352d86b3fd, ACTIVE. Served bytes re-read after the deploy and checked for the change itself: refusal_claim_guard 3, stripUnsupportedRefusalClaim 5, «الطلب ما وصلش لخطوة تنفيذ سليمة» 2. rejected_prose_answer is 0 here on purpose - that code lives in ai-router/agent/orchestrator.ts, which telegram-webhook does not bundle.  ROLLBACK: v200's recorded sha 1be9eaf0 is in no clone (row 776, corrected today). The rollback point is branch rollback/telegram-webhook-v200 = 30b86d65 (4e7fd3b5 + cherry-pick fb37e0b5), measured against the served v200 bytes: 87 of 87 modules present verbatim. Deploying it directly with the vendor CLI is the rollback path, because the gate refuses a rollback by design.  NOT MEASURED LIVE and said so: no turn has arrived since 04:45Z, so the proof is the first turn on telegram after 07:31 EET.  Deviation named: deployed with the vendor CLI directly, not through scripts/deploy-functions.sh. |
 | v202 | be5279e3 | 2026-12-20 14:57 | deploy-lane | telegram-webhook v202 (from v201). Published from dev be5279e3 at 14:56 EET, gate PASSED 14/14 on the same sha. Served read after the deploy: version 202, ezbr_sha256 5644074f, source_sha256 b83ca525. First change to this function's import closure since v201: the chat door now dates an old price in the same sentence (minimal_chat priceDateSentenceFor), so the two doors say the same thing about a price whose source is older than its subject's window. Until now every deploy of this function was a no-op because nothing in its 115-file closure had changed - that is why three "Deployed" messages left the served bytes at v201. Rollback point: v201 631cbfb9. (يصحّح v201) |
 | v203 | a5cbb7e60d2c3a7604fb80c8c469521a2e846064 | 2026-12-21 13:29 | telegram-webhook | published by deploy-functions.sh from a5cbb7e6 (يصحّح v202) |
+| v204 | bf860d2e1a97c8db867d1ddcde7bdb82fe5dab55 | 2026-12-21 22:15 | telegram-webhook | published by deploy-functions.sh from bf860d2e (يصحّح v203) |
 | — | f21102a9 | 2026-12-16 00:30 | deploy-lane | CORRECTION to the description of search-facts (the commit message claims more than the diff does): what it actually adds is priceIn - a price is a number with a currency word beside it, so a snippet without one is not offered as a source; readPricePage - the page behind a hit is read rather than the snippet; and priceSearchQuery - مصر and the year go into the query when they are absent. It does NOT add a date to the answer and there is NO stale-rate rule in it; the only price modules are company/price.ts with no date field and egypt_grounding.ts. The commit message stands as written because its sha is the deployed version and rewriting it would change the sha in this ledger; this row is the accurate record. (يصحّح v140) |
 
 ## site-chat — v1 → v87 (80)
