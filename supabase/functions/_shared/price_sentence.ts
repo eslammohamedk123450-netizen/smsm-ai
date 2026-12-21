@@ -16,6 +16,7 @@
 // المصدر، تاريخ المصدر}، واللي مالوش مصدر ميتقالش.»
 
 import { readableDate } from "./freshness.ts";
+import { extractSourceDate } from "./source_dates.ts";
 
 /** One offered price and the page it came from. The shape the block and the search list both produce. */
 export type PriceSentenceFigure = { value: string; url: string };
@@ -37,11 +38,17 @@ export type PriceSentenceResult = {
   text: string;
   /** `figure` one sourced price, `range` two that differ, `none` nothing to state. */
   kind: "figure" | "range" | "none";
-  /** The figure the sentence states, for the gate row. */
+  /**
+   * Every figure the sentence states, in the order it states them, with the source and the source's date
+   * at the same index. A range sentence states two, and a row that recorded only the first said one
+   * number for an answer that carried two - owner's ruling, 21 Dec.
+   */
+  figures: string[];
+  sources: string[];
+  dates: string[];
+  /** The first of each, for the gate row and the sentence's own tests. */
   figure: string | null;
-  /** The source the figure came from, as a person reads it. */
   source: string | null;
-  /** The source's own date, as YYYY-MM-DD, or null when the row states none. */
   date: string | null;
 };
 
@@ -73,10 +80,22 @@ const sourceNameOf = (row: PriceSentenceRow): string => {
  * the clock is not a source - so a page that states no date licenses no date, and the reader is told the
  * one thing that is true instead of being handed today's date wearing the page's name.
  */
+/**
+ * The row's date as YYYY-MM-DD, or "" when the row states none this module can read.
+ *
+ * The published field arrives in whatever shape the search engine wrote it - `2026-12-20`, a full
+ * timestamp with a `Z` or an offset, `20 Dec 2026`, `20/12/2026` - and `readableDate` passes through
+ * anything that is not a plain date, which put `2026-12-20T10:00:00Z` inside an Arabic sentence. The one
+ * reader for all of those shapes already exists in `source_dates.ts`; this path asks it rather than
+ * growing a second parser. Owner's ruling, 21 Dec: no raw timestamp inside an Arabic sentence, and no
+ * «بتاريخ غير معروف» - a date nobody can read is the no-date branch.
+ */
+const isoDateOf = (row: PriceSentenceRow): string => extractSourceDate(String(row.published ?? ""));
+
 const sentenceFor = (figure: string, row: PriceSentenceRow): string => {
   const source = sourceNameOf(row);
   const url = String(row.url ?? "").trim();
-  const date = String(row.published ?? "").trim();
+  const date = isoDateOf(row);
   const dateClause = date.length > 0
     ? ` بتاريخ ${readableDate(date)}`
     : "، ومن غير تاريخ ظاهر على الصفحة";
@@ -112,17 +131,19 @@ export function buildPriceSentence(input: {
     sourced.push({ value, row });
   }
   if (sourced.length === 0) {
-    return { text: PRICE_NO_FIGURE_SENTENCE, kind: "none", figure: null, source: null, date: null };
+    return { text: PRICE_NO_FIGURE_SENTENCE, kind: "none", figures: [], sources: [], dates: [], figure: null, source: null, date: null };
   }
   const first = sourced[0];
-  const firstDate = String(first.row.published ?? "").trim();
   if (sourced.length === 1) {
     return {
       text: sentenceFor(first.value, first.row),
       kind: "figure",
+      figures: [first.value],
+      sources: [sourceNameOf(first.row)],
+      dates: [isoDateOf(first.row)],
       figure: first.value,
       source: sourceNameOf(first.row) || null,
-      date: firstDate.length > 0 ? firstDate : null,
+      date: isoDateOf(first.row) || null,
     };
   }
   // Two figures that differ: the range sentence, and each number keeps its own page. More than two
@@ -135,8 +156,11 @@ export function buildPriceSentence(input: {
   return {
     text: `الرقمين مختلفين: ${parts.join("، ")}.`,
     kind: "range",
+    figures: two.map((entry) => entry.value),
+    sources: two.map((entry) => sourceNameOf(entry.row)),
+    dates: two.map((entry) => isoDateOf(entry.row)),
     figure: two[0].value,
     source: sourceNameOf(two[0].row) || null,
-    date: String(two[0].row.published ?? "").trim() || null,
+    date: isoDateOf(two[0].row) || null,
   };
 }

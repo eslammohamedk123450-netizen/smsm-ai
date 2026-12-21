@@ -7150,7 +7150,7 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
         "price_sentence_by_code",
         content,
         composed.text,
-        `kind=${composed.kind} figure=${composed.figure ?? "none"} source=${composed.source ?? "none"} date=${composed.date ?? "none"} figures=${figures.length} rows=${rows.length} from=${searchedFigures.length > 0 ? "turn_search" : "egypt_block"} reviewer_withheld=${withheldBy ?? "none"}`,
+        `kind=${composed.kind} figure=${composed.figures.join(",") || "none"} source=${composed.sources.join(",") || "none"} date=${composed.dates.join(",") || "none"} figures=${figures.length} rows=${rows.length} from=${searchedFigures.length > 0 ? "turn_search" : "egypt_block"} reviewer_withheld=${withheldBy ?? "none"}`,
       );
       content = composed.text;
       freshnessOutcome = "price_sentence_by_code";

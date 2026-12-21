@@ -48,6 +48,41 @@ Deno.test("a row that states no date gets no date, and the sentence says so", ()
   assertEquals(/(?:النهاردة|النهارده|اليوم)/u.test(sentence.text), false);
 });
 
+Deno.test("every shape a search writes a date in reaches the sentence as a readable day", () => {
+  // Owner's ruling, 21 Dec: no raw timestamp inside an Arabic sentence, and no «بتاريخ غير معروف». The
+  // shapes below are the ones the search engine actually writes; the review found the first of them
+  // printed as `2026-12-20T10:00:00Z` inside an Arabic sentence. The case lives here, not in memory.
+  const shapes = [
+    "2026-12-20",
+    "2026-12-20T10:00:00Z",
+    "2026-12-20T10:00:00+02:00",
+    "20 Dec 2026",
+    "20/12/2026",
+  ];
+  for (const published of shapes) {
+    const sentence = buildPriceSentence({
+      figures: [{ value: "54.02", url: ROW.url }],
+      rows: [{ ...ROW, published }],
+    });
+    assertEquals(sentence.date, "2026-12-20", `the row's date was not read: ${published}`);
+    assertStringIncludes(sentence.text, "بتاريخ ٢٠ ديسمبر", `the day was not written for ${published}`);
+    assertEquals(/\d{4}-\d{2}-\d{2}/u.test(sentence.text), false, `a raw date reached the sentence: ${published}`);
+    assertEquals(/[TZ]\d|\(\+02/.test(sentence.text), false, `a timestamp fragment reached the sentence: ${published}`);
+    assertEquals(sentence.text.includes("غير معروف"), false, `an unreadable date was named instead of dropped: ${published}`);
+  }
+});
+
+Deno.test("a date the reader cannot read is the no-date branch, never the raw string", () => {
+  const sentence = buildPriceSentence({
+    figures: [{ value: "270", url: "https://example.com/iron" }],
+    rows: [{ url: "https://example.com/iron", title: "سعر الحديد", published: "last week" }],
+  });
+  assertEquals(sentence.date, null);
+  assertStringIncludes(sentence.text, "من غير تاريخ ظاهر على الصفحة");
+  assertEquals(sentence.text.includes("last week"), false);
+  assertEquals(sentence.text.includes("غير معروف"), false);
+});
+
 Deno.test("a figure whose page is not in the kept rows is not said at all", () => {
   const sentence = buildPriceSentence({
     figures: [{ value: "54.02", url: "https://nowhere.example/x" }],
@@ -82,6 +117,11 @@ Deno.test("two figures that differ are said as two, each with its own source", (
   assertStringIncludes(sentence.text, "54.16");
   assertStringIncludes(sentence.text, "youm7.com");
   assertStringIncludes(sentence.text, "almasryalyoum.com");
+  // The row records both numbers, not the first: a row that says one figure over an answer carrying two
+  // is the same family as a row that names a cause it did not establish. Owner's ruling, 21 Dec.
+  assertEquals(sentence.figures, ["54.02", "54.16"]);
+  assertEquals(sentence.sources, ["youm7.com", "almasryalyoum.com"]);
+  assertEquals(sentence.dates, ["2026-12-20", "2026-12-20"]);
 });
 
 Deno.test("the same figure on two pages is one sentence, not a range against itself", () => {
