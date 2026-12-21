@@ -33,23 +33,44 @@ export const normalizeNumber = (value) =>
 export const appearsAsNumber = (haystack, needle) => {
   if (!needle || needle.length === 0) return false;
   const isDigit = (character) => character.length === 1 && character >= "0" && character <= "9";
+  // A decimal point joins two numbers into one: «85» inside «120.85» and «5» inside «0.5» are the same
+  // family as «20» inside «2026». Owner's finding, 21 Dec. A full stop that ends a sentence is not a
+  // decimal point, so it is only a boundary when a digit follows it.
+  const joinsLeft = (index) => isDigit(haystack[index - 1] ?? "") ||
+    ((haystack[index - 1] === "." || haystack[index - 1] === ",") && isDigit(haystack[index - 2] ?? ""));
+  const joinsRight = (index) => isDigit(haystack[index] ?? "") ||
+    ((haystack[index] === "." || haystack[index] === ",") && isDigit(haystack[index + 1] ?? ""));
   let from = 0;
   for (;;) {
     const at = haystack.indexOf(needle, from);
     if (at < 0) return false;
-    const before = at > 0 ? haystack[at - 1] : "";
-    const after = haystack[at + needle.length] ?? "";
-    if (!isDigit(before) && !isDigit(after)) return true;
+    if (!joinsLeft(at) && !joinsRight(at + needle.length)) return true;
     from = at + 1;
   }
 };
 
-/** The figures a reply states as money: a number standing next to a currency word, in the same clause. */
+/**
+ * The figures a reply states as a price.
+ *
+ * A number next to a currency word first. When the reply carries no currency word but does name a source,
+ * the numbers in it are the price: «الدولار النهاردة ٥٠٫٨٥ من المصرف المركزي» is a correct price answer and
+ * the row says the page carried it - refusing it would be the gate failing a good reply. Owner's ruling,
+ * 21 Dec.
+ */
 export const priceFiguresIn = (text) => {
   const value = String(text ?? "");
+  const CURRENCY = /(?:جنيه|جنية|جنيهًا|ج\.م|دولار|ريال|درهم|يورو|EGP|USD|LE|L\.E)/giu;
   const found = [];
   for (const match of value.matchAll(/[٠-٩۰-۹\d][٠-٩۰-۹\d.,٫]*\s*(?:جنيه|جنية|جنيهًا|ج\.م|دولار|ريال|درهم|يورو|EGP|USD|LE|L\.E)/giu)) {
-    found.push(normalizeNumber(match[0].replace(/(?:جنيه|جنية|جنيهًا|ج\.م|دولار|ريال|درهم|يورو|EGP|USD|LE|L\.E)/giu, "")));
+    found.push(normalizeNumber(match[0].replace(CURRENCY, "")));
   }
-  return [...new Set(found)].filter((entry) => entry.length >= 2);
+  const withCurrency = [...new Set(found)].filter((entry) => entry.length >= 2);
+  if (withCurrency.length > 0) return withCurrency;
+  // No currency word: the numbers count only when the reply names where they came from.
+  const namesSource = /\b[a-z0-9-]+(?:\.[a-z0-9-]+)+\b/iu.test(value) || /(?:بحسب|من|وفق|حسب)\s+\S/u.test(value);
+  if (!namesSource) return [];
+  const bare = [...String(value).matchAll(/[٠-٩۰-۹\d][٠-٩۰-۹\d.,٫]*/gu)]
+    .map((match) => normalizeNumber(match[0]))
+    .filter((entry) => entry.length >= 2 && !/^(?:19|20)\d{2}$/u.test(entry));
+  return [...new Set(bare)];
 };

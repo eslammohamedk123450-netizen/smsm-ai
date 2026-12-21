@@ -206,11 +206,13 @@ async function turn(says) {
 async function main() {
   if (!URL_BASE || !ANON || !TOKEN || !MANAGEMENT || !USER_ID) {
     console.error("need SUPABASE_URL, SUPABASE_ANON_KEY, HARNESS_ACCESS_TOKEN, SUPABASE_MANAGEMENT_TOKEN, HARNESS_USER_ID");
-    process.exit(2);
+    // 3, not 1: a harness that could not run has not judged the build. Owner's ruling, 21 Dec - automation
+    // that decides on production must tell "this is bad" from "I could not judge".
+    process.exit(3);
   }
   if (updateBaseline && !reason.trim()) {
     console.error("a baseline changes by decision: pass --reason \"why\"");
-    process.exit(2);
+    process.exit(3);
   }
   const baseline = updateBaseline
     ? { updated_at: new Date().toISOString(), reason: reason.trim(), criteria: {} }
@@ -219,7 +221,7 @@ async function main() {
   const baselineText = JSON.stringify(baseline);
   if (/token=/iu.test(baselineText)) {
     console.error("the baseline carries a signed token: a token in the tree is a door left open");
-    process.exit(1);
+    process.exit(3);
   }
 
   const results = [];
@@ -300,9 +302,17 @@ async function main() {
   if (regressions.length > 0 || blocking.length > 0) {
     if (regressions.length > 0) console.error(`gate RED on: ${regressions.map((result) => `${result.key} (${result.describe})`).join(", ")}`);
     if (blocking.length > 0) console.error(`gate RED on blocking: ${blocking.map((result) => `${result.key} (todo ${result.todo ?? "MISSING"}) - ${result.describe}`).join(", ")}`);
-    process.exit(1);
+    // 2 is a judgement: this build is bad. 3 is "I could not judge". They may never share a code, because
+    // the caller acts on the difference.
+    process.exit(2);
   }
   console.log("gate GREEN: no criterion that passed now fails");
 }
 
-await main();
+try {
+  await main();
+} catch (error) {
+  // A throw is the harness failing, not the build: the same code as "could not run".
+  console.error(`harness could not judge: ${error instanceof Error ? error.message : String(error)}`);
+  process.exit(3);
+}

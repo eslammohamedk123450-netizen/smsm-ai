@@ -281,43 +281,25 @@ if $cli functions deploy "$fn" --project-ref "$project" --yes --use-api; then
   else
     echo "log: docs/solina-log.md regenerated and reaches v$logged_version, the live version"
   fi
-  # The harness, on the version that is serving now.
+  # The harness, on the version that is serving now. It measures and records; it does NOT roll anything back.
+  # Owner's ruling, 21 Dec, after the reviewer found the first version acting on production from one exit
+  # code: a throw, a baseline carrying a token and a red verdict all came back 1, and all three rolled the
+  # serving version back - a crash in the script undoing a healthy build. Automation that decides on
+  # production must tell "this is bad" from "I could not judge", and until it does, it decides nothing.
   if [ "$fn" = "ai-router" ] && [ "$no_harness" = "0" ]; then
     echo "running the harness gate on the version that is serving (four replies through the door, about two minutes)" >&2
     harness_rc=0
     node "$(pwd)/scripts/harness-gate.mjs" || harness_rc=$?
     case "$harness_rc" in
-      0) echo "harness: green on $short (v$live_version)" >&2 ;;
-      1)
-        # Red on the version just published: roll back to the one this publish replaced, and verify the
-        # rollback served. The row for the rollback is written by the same path that writes every row.
-        previous=$(curl -s -X POST "https://api.supabase.com/v1/projects/$project/database/query" \
-          -H "Authorization: Bearer $SUPABASE_MANAGEMENT_TOKEN" -H "Content-Type: application/json" \
-          -d "{\"query\":\"select sha, version from deploy_log where slug='$fn' and version < $live_version order by version desc limit 1\"}" \
-          | sed -n 's/.*"sha":"\([a-f0-9]*\)","version":\([0-9][0-9]*\).*/\1 \2/p' | head -1)
-        previous_sha=${previous%% *}
-        previous_version=${previous##* }
-        if [ -z "$previous_sha" ]; then
-          echo "HARNESS RED and no previous row to roll back to: $fn is serving v$live_version unchecked." >&2
-          exit 4
-        fi
-        echo "HARNESS RED on v$live_version: rolling back to v$previous_version ($previous_sha)" >&2
-        if ! bash "$(pwd)/scripts/deploy-functions.sh" "$fn" --rev "$previous_sha" --rollback --no-harness; then
-          echo "ROLLBACK FAILED: $fn may still be serving v$live_version. Act by hand now." >&2
-          exit 5
-        fi
-        # The rollback is only real when the served version says so.
-        served=$(curl -s -H "Authorization: Bearer $SUPABASE_ACCESS_TOKEN" \
-          "https://api.supabase.com/v1/projects/$project/functions/$fn" | sed -n 's/.*"version":\([0-9][0-9]*\).*/\1/p' | head -1)
-        if [ "$served" != "$previous_version" ]; then
-          echo "ROLLBACK UNVERIFIED: the API says v${served:-unknown} and the rollback target was v$previous_version." >&2
-          exit 6
-        fi
-        echo "rolled back and verified: $fn is serving v$served" >&2
+      0)
+        printf '%s %s v%s green\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$short" "$live_version" >> "$(pwd)/docs/harness-verdicts.md"
+        echo "harness: green on $short (v$live_version)" >&2 ;;
+      2)
+        printf '%s %s v%s red\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$short" "$live_version" >> "$(pwd)/docs/harness-verdicts.md"
+        echo "harness: RED on $short (v$live_version). Not rolling back: the decision is the owner's." >&2
         exit 1 ;;
       *)
-        # The harness did not run: network, timeout, or a fault in the script. That is not a pass and it is
-        # not a verdict on the build - the version stays, and the record says it was not measured.
+        printf '%s %s v%s not_judged(exit %s)\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$short" "$live_version" "$harness_rc" >> "$(pwd)/docs/harness-verdicts.md"
         echo "harness: NOT JUDGED (exit $harness_rc) - $fn is serving v$live_version unmeasured." >&2
         exit 0 ;;
     esac
