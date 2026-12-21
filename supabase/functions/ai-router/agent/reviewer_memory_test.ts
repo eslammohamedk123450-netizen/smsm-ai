@@ -31,8 +31,10 @@ Deno.test("the reviewer's message carries the block, beside the tool evidence", 
 
 Deno.test("the reviewer is told that a fact the person told us is not a thing to search for", async () => {
   const source = await Deno.readTextFile(new URL("../index.ts", import.meta.url));
+  // 22 Dec: the rule moved into C2, which says where a person's own statement is evidenced. Reword the
+  // rubric and this assertion moves with it in the same commit.
   assertEquals(
-    source.includes("is not something to search for: the memory block is its evidence"),
+    source.includes("A fact the person told you about themselves is evidenced by the memory block"),
     true,
     "the reviewer can still demand a search for a fact the person told us themselves",
   );
