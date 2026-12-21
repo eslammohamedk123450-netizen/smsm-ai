@@ -40,6 +40,7 @@
 # without that file for the commit it is deploying, so the record is the only thing that unlocks a
 # deploy through that path.
 set -uo pipefail
+. "$(dirname "$0")/gate-record.sh"
 
 cd "$(dirname "$0")/.." || exit 1
 mode="commit"
@@ -473,6 +474,7 @@ EOF
     "$known" "$(printf '%s\n' "$recorded" | grep -c .)" "$(printf '%s\n' "$tree_versions" | grep -c .)" "${satisfied:-0}" > "$migration_summary"
 }
 migration_summary="$(mktemp)"
+step "the gate record's writer and reader agree" bash scripts/gate_record_test.sh
 step "every migration the snapshot records has a file in the tree" migration_tree
 printf '   %s\n' "$(cat "$migration_summary" 2>/dev/null)"
 
@@ -494,7 +496,7 @@ if [ -n "$record" ]; then
   # that actually ran, not on the commit's copy: if the gate was dirty, the two differ and the wrapper
   # refuses, which is the point.
   gate_blob="$(git -C "$tree" hash-object scripts/gate.sh)"
-  printf 'GATE PASSED %s tree=%s gate=%s %s steps=%s skipped=%s\n' "$(git rev-parse "$sha")" "$(git rev-parse "$sha^{tree}")" "$gate_blob" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$steps_run" "$skipped" > "$record"
+  gate_record_line "$(git rev-parse "$sha")" "$(git rev-parse "$sha^{tree}")" "$gate_blob" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$steps_run" > "$record"
   # The names on a second line: the count alone says ten steps ran, not which ten. A wrapper that
   # reads this file matches on the first line, so this line is evidence and not a format change.
   printf 'STEPS %s: %s\n' "$steps_run" "$(printf '%s' "$step_names" | tr '\n' '|' | sed 's/|$//')" >> "$record"

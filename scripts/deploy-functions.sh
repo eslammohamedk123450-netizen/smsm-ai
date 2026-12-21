@@ -13,6 +13,7 @@
 #
 # Usage: scripts/deploy-functions.sh <function-name> [--rev <rev>]
 set -euo pipefail
+. "$(dirname "$0")/gate-record.sh"
 cd "$(dirname "$0")/.." || exit 1
 
 fn="${1:?usage: deploy-functions.sh <function-name> [--rev <rev>] [--rollback]}"
@@ -161,7 +162,7 @@ gate_record_ok() {
   [ -n "$gate_blob" ] || return 2
   # Strict again, by decision 21 Dec: the count is what the gate ran, and a record that says a step was
   # skipped is exactly the lie the count exists to catch. No harness, no publish.
-  grep -qx "GATE PASSED $ok_sha tree=$ok_tree gate=$gate_blob .* steps=$expected" "$ok_record" || return 1
+  gate_record_matches "$ok_record" "$ok_sha" "$ok_tree" "$gate_blob" "$expected" || return 1
   return 0
 }
 
