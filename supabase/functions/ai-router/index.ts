@@ -7158,11 +7158,12 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
       // served «20 جنيه من cbe.org.eg», a figure lifted from a snippet of a page that returns 269 bytes of
       // JS shell and states no number. Owner's ruling: a figure is stated only when the page its row cites,
       // opened, contains it; otherwise the page stays in the sources list and no number is served.
-      const onTheirPage = await figuresOnTheirPage({
+      const pageCheck = await figuresOnTheirPage({
         figures,
         rows,
         readPage: (url) => readPricePage(url, fetch as unknown as Parameters<typeof readPricePage>[1]),
       });
+      const onTheirPage = pageCheck.kept;
       // The pages are fetched inside the turn and bounded to one budget for all of them
       // (PRICE_PAGE_BUDGET_MS). The phase names are a closed set and this one has no phase of its own, so
       // the time lands in the wall clock between the marks rather than under a name of its own - stated
@@ -7185,7 +7186,7 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
         "price_sentence_by_code",
         content,
         composed.text,
-        `kind=${composed.kind} on_page=${onTheirPage.length}/${figures.length} figure=${composed.figures.join(",") || "none"} source=${composed.sources.join(",") || "none"} date=${composed.dates.join(",") || "none"} figures=${figures.length} rows=${rows.length} from=${searchedFigures.length > 0 ? "turn_search" : "egypt_block"} reviewer_withheld=${withheldBy ?? "none"}`,
+        `kind=${composed.kind} on_page=${onTheirPage.length}/${figures.length} pages=${pageCheck.checks.map((check) => `${check.host}:${check.figure}:opened=${check.opened}:found=${check.numberFound}:status=${check.status ?? "none"}:at=${check.at}`).join(";") || "none"} figure=${composed.figures.join(",") || "none"} source=${composed.sources.join(",") || "none"} date=${composed.dates.join(",") || "none"} figures=${figures.length} rows=${rows.length} from=${searchedFigures.length > 0 ? "turn_search" : "egypt_block"} reviewer_withheld=${withheldBy ?? "none"}`,
       );
       content = composed.text;
       freshnessOutcome = "price_sentence_by_code";

@@ -22,7 +22,7 @@ import { randomUUID } from "node:crypto";
 // The same rule the sentence uses, not a copy of it. Owner's finding, 21 Dec, the third time the two were
 // out of step: the gate's own copy matched a figure against any number anywhere on the page, and the year
 // inside «٢١ ديسمبر ٢٠٢٦» passed the reply the gate was written for.
-import { appearsAsNumber, normalizeNumber, priceFiguresIn } from "../supabase/functions/_shared/price_numbers.mjs";
+import { appearsAsNumber, normalizeNumber, PAGE_USER_AGENT, priceFiguresIn } from "../supabase/functions/_shared/price_numbers.mjs";
 
 const URL_BASE = (process.env.SUPABASE_URL ?? "").replace(/\/+$/, "");
 const ANON = process.env.SUPABASE_ANON_KEY ?? "";
@@ -67,7 +67,7 @@ async function effects(requestId) {
 // The page a reply points at, fetched: a link is not evidence until it opens and says the number.
 async function pageText(url) {
   try {
-    const response = await fetch(url, { headers: { "user-agent": "Mozilla/5.0 (compatible; suly-harness)" } });
+    const response = await fetch(url, { headers: { "User-Agent": PAGE_USER_AGENT } });
     if (!response.ok) return { ok: false, status: response.status, text: "" };
     const html = await response.text();
     return { ok: true, status: response.status, text: html.replace(/<[^>]+>/gu, " ") };
@@ -75,6 +75,24 @@ async function pageText(url) {
     return { ok: false, status: 0, text: String(error) };
   }
 }
+
+/**
+ * The page rows the price reader wrote, out of its gate row.
+ *
+ * Shape: `pages=host:figure:opened=true:found=true:status=200:at=<iso>;host:figure:...` - the reader is the
+ * one writer, and this reads it. A timestamp carries colons, so the fields are taken by name, not by split.
+ */
+const parsePageChecks = (reason) => {
+  const at = String(reason ?? "").indexOf("pages=");
+  if (at < 0) return [];
+  const field = String(reason).slice(at + 6).split(" ")[0];
+  if (!field || field === "none") return [];
+  return field.split(";").map((entry) => {
+    const match = /^([^:]*):([^:]*):opened=(true|false):found=(true|false):status=([^:]*):at=(.*)$/u.exec(entry);
+    if (!match) return null;
+    return { host: match[1], figure: normalizeNumber(match[2]), opened: match[3] === "true", found: match[4] === "true", status: match[5] };
+  }).filter(Boolean);
+};
 
 const digits = (text) => String(text ?? "").replace(/[٠-٩]/gu, (d) => String("٠١٢٣٤٥٦٧٨٩".indexOf(d))).replace(/[,٬\s]/gu, "");
 
@@ -92,9 +110,9 @@ const CRITERIA = [
     verdict: async (reply, effectRows) => {
       // The numbers the reply states as money, by the same rule the sentence uses - not every number in it.
       const said = priceFiguresIn(reply);
+      const gate = effectRows.find((row) => /price_sentence_by_code/u.test(String(row.tool_name ?? "")));
+      const reason = String(gate?.result ?? "");
       if (said.length === 0) {
-        const gate = effectRows.find((row) => /price_sentence_by_code/u.test(String(row.tool_name ?? "")));
-        const reason = String(gate?.result ?? "");
         // Three states, and two of them are not the criterion's business: no row carried a number at all
         // (`on_page=0/0`, `no_figure_found`), or rows carried numbers and no page could be read
         // (`on_page=0/N`, `no_readable_source`). Neither is "a figure that is not on its page".
@@ -102,12 +120,12 @@ const CRITERIA = [
         if (/on_page=0\/[1-9]/u.test(reason)) return "no_readable_source";
         return "fail";
       }
-      const url = (reply.match(/https?:\/\/[^\s)\]"']+/u) ?? [])[0];
-      if (!url) return "fail";
-      const page = await pageText(url);
-      if (!page.ok) return "fail";
-      const hay = normalizeNumber(page.text);
-      return said.some((value) => appearsAsNumber(hay, value)) ? "pass" : "fail";
+      // The row the page reader wrote, not a second fetch. Owner's ruling, 21 Dec: most news sites answer
+      // 403 to a second fetch (measured on almasryalyoum: 403, 5238 bytes), so a gate that re-reads the
+      // page refuses every real source. One writer, two readers - the same shape as `provenance`.
+      const pages = parsePageChecks(reason);
+      if (pages.length === 0) return "fail"; // a figure with no page row is a figure with no page
+      return said.some((value) => pages.some((page) => page.found && page.figure === value)) ? "pass" : "fail";
     },
   },
   {

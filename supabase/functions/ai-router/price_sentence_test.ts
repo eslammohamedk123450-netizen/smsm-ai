@@ -172,11 +172,11 @@ Deno.test("a page that opens without the figure gives no number, not a number fr
   // cbe.org.eg returns 200 with 269 bytes of a JS shell and states no figure at all, and the 20 came from
   // the snippet. The snippet is not a source; the page is.
   const shell = "<html><head><script>var a=1;</script></head><body></body></html>";
-  const kept = await figuresOnTheirPage({
+  const kept = (await figuresOnTheirPage({
     figures: [{ value: "20", url: "https://www.cbe.org.eg/en/exchange-rates" }],
     rows: [{ url: "https://www.cbe.org.eg/en/exchange-rates", title: "Exchange Rates", published: "2026-12-21" }],
-    readPage: async () => shell,
-  });
+    readPage: async () => ({ text: shell, status: 200 }),
+  })).kept;
   assertEquals(kept.length, 0);
   const sentence = buildPriceSentence({ figures: kept, rows: [] });
   assertEquals(sentence.text, PRICE_NO_FIGURE_SENTENCE);
@@ -184,32 +184,32 @@ Deno.test("a page that opens without the figure gives no number, not a number fr
 });
 
 Deno.test("a page that states the figure keeps it, with its date", async () => {
-  const kept = await figuresOnTheirPage({
+  const kept = (await figuresOnTheirPage({
     figures: [{ value: "54.02", url: ROW.url }],
     rows: [ROW],
-    readPage: async () => "<p>سعر الدولار 54.02 جنيه للبيع اليوم</p>",
-  });
+    readPage: async () => ({ text: "<p>سعر الدولار 54.02 جنيه للبيع اليوم</p>", status: 200 }),
+  })).kept;
   assertEquals(kept.length, 1);
   const sentence = buildPriceSentence({ figures: kept, rows: [ROW] });
   assertStringIncludes(sentence.text, "54.02 جنيه");
 });
 
 Deno.test("a page that does not open gives no number", async () => {
-  const kept = await figuresOnTheirPage({
+  const kept = (await figuresOnTheirPage({
     figures: [{ value: "54.02", url: ROW.url }],
     rows: [ROW],
-    readPage: async () => null,
-  });
+    readPage: async () => ({ text: null, status: 403 }),
+  })).kept;
   assertEquals(kept.length, 0);
 });
 
 Deno.test("a figure whose page is not in the rows is never fetched", async () => {
   let asked = 0;
-  const kept = await figuresOnTheirPage({
+  const kept = (await figuresOnTheirPage({
     figures: [{ value: "54.02", url: "https://nowhere.example/x" }],
     rows: [ROW],
-    readPage: async () => { asked += 1; return "54.02"; },
-  });
+    readPage: async () => { asked += 1; return { text: "54.02", status: 200 }; },
+  })).kept;
   assertEquals(kept.length, 0);
   assertEquals(asked, 0);
 });
@@ -217,45 +217,45 @@ Deno.test("a figure whose page is not in the rows is never fetched", async () =>
 Deno.test("an Arabic figure on an Arabic page matches: the live shape, not a Latin example", async () => {
   // The owner's measurement, 21 Dec: every live reply is written in Arabic digits («٥٠٫٨٥», «٤١٠٠»,
   // «٥٧٩٠»), so a suite that only tests Latin numbers is green about a comparison that never runs.
-  const kept = await figuresOnTheirPage({
+  const kept = (await figuresOnTheirPage({
     figures: [{ value: "٥٠٫٨٥", url: ROW.url }],
     rows: [ROW],
-    readPage: async () => "<p>سعر الدولار ٥٠٫٨٥ جنيه للبيع</p>",
-  });
+    readPage: async () => ({ text: "<p>سعر الدولار ٥٠٫٨٥ جنيه للبيع</p>", status: 200 }),
+  })).kept;
   assertEquals(kept.length, 1);
   // And the two shapes cross: an Arabic figure on a page written in Latin digits is the same number.
-  const crossed = await figuresOnTheirPage({
+  const crossed = (await figuresOnTheirPage({
     figures: [{ value: "٥٤٫٠٢", url: ROW.url }],
     rows: [ROW],
-    readPage: async () => "<p>سعر الدولار 54.02 جنيه</p>",
-  });
+    readPage: async () => ({ text: "<p>سعر الدولار 54.02 جنيه</p>", status: 200 }),
+  })).kept;
   assertEquals(crossed.length, 1);
 });
 
 Deno.test("a figure is a number of its own: «٢٠» is not inside «2026-12-21»", async () => {
   // This is the defect the owner named: «٢٠» matched inside the date and the dollar answer served «20 جنيه».
-  const kept = await figuresOnTheirPage({
+  const kept = (await figuresOnTheirPage({
     figures: [{ value: "٢٠", url: ROW.url }],
     rows: [ROW],
-    readPage: async () => "<p>آخر تحديث 2026-12-21 — سعر الدولار غير معلن</p>",
-  });
+    readPage: async () => ({ text: "<p>آخر تحديث 2026-12-21 — سعر الدولار غير معلن</p>", status: 200 }),
+  })).kept;
   assertEquals(kept.length, 0);
   // A page that does state 20 on its own keeps it.
-  const stated = await figuresOnTheirPage({
+  const stated = (await figuresOnTheirPage({
     figures: [{ value: "20", url: ROW.url }],
     rows: [ROW],
-    readPage: async () => "<p>الحد الأدنى 20 جنيه</p>",
-  });
+    readPage: async () => ({ text: "<p>الحد الأدنى 20 جنيه</p>", status: 200 }),
+  })).kept;
   assertEquals(stated.length, 1);
 });
 
 Deno.test("one budget for all the pages: a page that never opens gives no figure and does not hold the turn", async () => {
-  const kept = await figuresOnTheirPage({
+  const kept = (await figuresOnTheirPage({
     figures: [{ value: "54.02", url: ROW.url }],
     rows: [ROW],
-    readPage: () => new Promise<string | null>(() => {}),
+    readPage: () => new Promise(() => {}),
     budgetMs: 120,
-  });
+  })).kept;
   assertEquals(kept.length, 0);
 });
 
@@ -263,7 +263,7 @@ Deno.test("the pages are fetched together, not one after another", async () => {
   const urls = ["https://a.example/1", "https://b.example/2", "https://c.example/3"];
   let inFlight = 0;
   let peak = 0;
-  const kept = await figuresOnTheirPage({
+  const kept = (await figuresOnTheirPage({
     figures: urls.map((url, index) => ({ value: String(50 + index), url })),
     rows: urls.map((url) => ({ url, title: "t", published: "2026-12-20" })),
     readPage: async () => {
@@ -271,10 +271,40 @@ Deno.test("the pages are fetched together, not one after another", async () => {
       peak = Math.max(peak, inFlight);
       await new Promise((resolve) => setTimeout(resolve, 40));
       inFlight -= 1;
-      return "السعر 50 و51 و52 جنيه";
+      return { text: "السعر 50 و51 و52 جنيه", status: 200 };
     },
     budgetMs: 1000,
-  });
+  })).kept;
   assertEquals(peak, 3);
   assertEquals(kept.length, 3);
+});
+
+Deno.test("the reader writes a row for every page it opened, and the gate reads it", async () => {
+  // Owner's ruling, 21 Dec: the reader writes `opened`, `numberFound`, `status` and the host, the sentence
+  // is built from it, and the gate reads the same row instead of fetching again - because most news sites
+  // answer 403 to a second fetch, and a gate that re-reads refuses every real source.
+  const { kept, checks } = await figuresOnTheirPage({
+    figures: [
+      { value: "54.16", url: "https://www.almasryalyoum.com/news/details/1" },
+      { value: "53.90", url: "https://www.youm7.com/story/1" },
+    ],
+    rows: [
+      { url: "https://www.almasryalyoum.com/news/details/1", title: "الدولار", published: "2026-12-20" },
+      { url: "https://www.youm7.com/story/1", title: "الدولار", published: "2026-12-20" },
+    ],
+    readPage: async (url) => url.includes("almasryalyoum")
+      ? { text: "<p>سعر الدولار 54.16 جنيه</p>", status: 200 }
+      : { text: null, status: 403 },
+  });
+  assertEquals(kept.length, 1);
+  assertEquals(checks.length, 2);
+  const opened = checks.find((check) => check.host === "almasryalyoum.com");
+  const refused = checks.find((check) => check.host === "youm7.com");
+  assertEquals(opened?.opened, true);
+  assertEquals(opened?.numberFound, true);
+  assertEquals(opened?.status, 200);
+  assertEquals(refused?.opened, false);
+  assertEquals(refused?.numberFound, false);
+  assertEquals(refused?.status, 403);
+  assertEquals(typeof opened?.at, "string");
 });

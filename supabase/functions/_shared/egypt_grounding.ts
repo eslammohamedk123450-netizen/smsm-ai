@@ -231,7 +231,10 @@ export interface EgyptFetchLike {
 const NOMINATIM = "https://nominatim.openstreetmap.org/search";
 const ALADHAN = "https://api.aladhan.com/v1/timings";
 const TAVILY = "https://api.tavily.com/search";
-const USER_AGENT = "suly-egypt-grounding/1.0 (+https://suly.cloud)";
+// One string for the reader and for the gate that checks the same page: two strings that must agree are
+// one string, and the hour they disagree in is the hour a correct reply is called red.
+import { PAGE_USER_AGENT } from "./price_numbers.mjs";
+const USER_AGENT = PAGE_USER_AGENT;
 
 /** Coordinates for a place name, from OpenStreetMap. The gazetteer only names the governorate. */
 export async function geocodeEgyptPlace(query: string, fetchImpl: EgyptFetchLike): Promise<EgyptPlace | null> {
@@ -503,19 +506,28 @@ export function priceSearchQuery(text: string, now: Date = new Date()): string {
 }
 
 /** The page behind a hit, as text. A snippet is not the page, so the page is what gets read. */
-export async function readPricePage(url: string, fetchImpl: EgyptFetchLike): Promise<string | null> {
+export async function readPricePage(
+  url: string,
+  fetchImpl: EgyptFetchLike,
+): Promise<{ text: string | null; status: number | null }> {
+  // The status travels with the text because the row the reader writes says whether the page opened and
+  // with what answer: a 403 after the turn is a fact about the page, and the gate reads the row instead of
+  // fetching again. Owner's ruling, 21 Dec.
   try {
     const response = await fetchImpl(url, { headers: { "User-Agent": USER_AGENT } });
-    if (!response.ok) return null;
+    if (!response.ok) return { text: null, status: response.status };
     const html = await response.text();
-    return html
-      .replace(/<script[\s\S]*?<\/script>/giu, " ")
-      .replace(/<style[\s\S]*?<\/style>/giu, " ")
-      .replace(/<[^>]+>/gu, " ")
-      .replace(/\s+/gu, " ")
-      .slice(0, 200_000);
+    return {
+      status: response.status,
+      text: html
+        .replace(/<script[\s\S]*?<\/script>/giu, " ")
+        .replace(/<style[\s\S]*?<\/style>/giu, " ")
+        .replace(/<[^>]+>/gu, " ")
+        .replace(/\s+/gu, " ")
+        .slice(0, 200_000),
+    };
   } catch {
-    return null;
+    return { text: null, status: null };
   }
 }
 
@@ -664,7 +676,7 @@ export async function buildEgyptGrounding(input: {
         continue;
       }
       const page = await readPricePage(hit.url, fetchImpl);
-      const fromPage = page ? priceIn(page) : null;
+      const fromPage = page.text ? priceIn(page.text) : null;
       if (fromPage) priced.push({ title: hit.title, url: hit.url, price: fromPage, kind, published: hit.published });
     }
     // The gate, and the whole point of the classification: a range is only offered when at least one

@@ -7,6 +7,14 @@
 // hour they disagree in is the hour the defect gets through. So the rule lives here once, in plain
 // JavaScript both runtimes import: Deno for the sentence, Node for the gate.
 
+/**
+ * The user agent that opens a source page, one constant for the reader and for the gate that checks the
+ * same page. Measured 21 Dec: the sentence's reader opened almasryalyoum and found 54.16, the harness's own
+ * Mozilla string was refused, and the gate called a correct reply red. Two strings that must agree are one
+ * string.
+ */
+export const PAGE_USER_AGENT = "suly-egypt-grounding/1.0 (+https://suly.cloud)";
+
 /** Arabic-Indic and Extended Arabic-Indic digits to ASCII, the Arabic decimal separator to a full stop, thousands separators out. */
 export const normalizeNumber = (value) =>
   String(value ?? "")

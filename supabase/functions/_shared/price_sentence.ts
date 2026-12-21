@@ -21,6 +21,23 @@ import { appearsAsNumber, normalizeNumber } from "./price_numbers.mjs";
 import { readableDate } from "./freshness.ts";
 import { collectSourceDates } from "./source_dates.ts";
 
+/**
+ * One page the turn opened, and what it found there.
+ *
+ * The reader writes this row and the gate reads it instead of fetching the page again: most news sites
+ * answer 403 to a second fetch, so a gate that re-reads refuses every real source. One writer, two
+ * readers - the same shape as `provenance` on the deploy row. Owner's ruling, 21 Dec.
+ */
+export type PricePageCheck = {
+  url: string;
+  host: string;
+  figure: string;
+  opened: boolean;
+  numberFound: boolean;
+  status: number | null;
+  at: string;
+};
+
 /** One offered price and the page it came from. The shape the block and the search list both produce. */
 export type PriceSentenceFigure = { value: string; url: string };
 
@@ -56,6 +73,14 @@ export type PriceSentenceResult = {
   figure: string | null;
   source: string | null;
   date: string | null;
+};
+
+const hostOf = (url: string): string => {
+  try {
+    return new URL(String(url)).host.replace(/^www\./u, "").toLowerCase();
+  } catch {
+    return "";
+  }
 };
 
 /** A figure compared as its digits: 45,000 and 45000 are the same number written two ways. */
@@ -183,47 +208,55 @@ export function buildPriceSentence(input: {
 export async function figuresOnTheirPage(input: {
   figures: readonly PriceSentenceFigure[];
   rows: readonly PriceSentenceRow[];
-  /** The page behind a url as text, or null when it does not open. */
-  readPage: (url: string) => Promise<string | null>;
+  /** The page behind a url as text, and the status the page answered with. */
+  readPage: (url: string) => Promise<{ text: string | null; status: number | null }>;
   /**
    * The whole page check's budget, not one page's. Five pages fetched one after another inside a turn is
    * five round trips on the turn's own clock; the owner's ruling of 21 Dec is a single cap for all of
    * them, and a page that misses it gives no figure rather than holding the turn open.
    */
   budgetMs?: number;
-}): Promise<PriceSentenceFigure[]> {
+}): Promise<{ kept: PriceSentenceFigure[]; checks: PricePageCheck[] }> {
   const budgetMs = Number(input.budgetMs ?? PRICE_PAGE_BUDGET_MS);
   const rows = (input.rows ?? []).filter((row) => String(row?.url ?? "").trim().length > 0);
   const known = new Set(rows.map((row) => String(row.url).trim()));
   const wanted = (input.figures ?? [])
     .map((figure) => ({ figure, url: String(figure?.url ?? "").trim(), value: bare(String(figure?.value ?? "")) }))
     .filter((entry) => entry.url.length > 0 && known.has(entry.url) && entry.value.length > 0);
-  if (wanted.length === 0) return [];
+  if (wanted.length === 0) return { kept: [], checks: [] };
   // The pages are fetched together, under one deadline for all of them: a page that is still open when the
   // budget runs out gives no figure, and the turn is not held open waiting for it.
   const urls = [...new Set(wanted.map((entry) => entry.url))];
   let timer: ReturnType<typeof setTimeout> | null = null;
-  const expired = new Promise<null>((resolve) => {
-    timer = setTimeout(() => resolve(null), budgetMs);
+  const expired = new Promise<{ text: string | null; status: number | null }>((resolve) => {
+    timer = setTimeout(() => resolve({ text: null, status: null }), budgetMs);
   });
-  const fetchOne = async (url: string): Promise<string | null> => {
+  const fetchOne = async (url: string): Promise<{ text: string | null; status: number | null }> => {
     try {
       return await input.readPage(url);
     } catch {
-      return null;
+      return { text: null, status: null };
     }
   };
   const settled = await Promise.all(
     urls.map(async (url) => [url, await Promise.race([fetchOne(url), expired])] as const),
   );
   if (timer !== null) clearTimeout(timer);
-  const pages = new Map<string, string | null>(settled);
+  const pages = new Map<string, { text: string | null; status: number | null }>(settled);
   const kept: PriceSentenceFigure[] = [];
+  const checks: PricePageCheck[] = [];
+  const at = new Date().toISOString();
   for (const entry of wanted) {
-    const page = pages.get(entry.url) ?? null;
-    if (page === null) continue;
+    const page = pages.get(entry.url) ?? { text: null, status: null };
+    const host = hostOf(entry.url);
+    if (page.text === null) {
+      checks.push({ url: entry.url, host, figure: entry.value, opened: false, numberFound: false, status: page.status, at });
+      continue;
+    }
     // The page's digits, read the way the figure was, and the figure has to be a number of its own.
-    if (appearsAsNumber(normalizeNumber(page), entry.value)) kept.push(entry.figure);
+    const found = appearsAsNumber(normalizeNumber(page.text), entry.value);
+    checks.push({ url: entry.url, host, figure: entry.value, opened: true, numberFound: found, status: page.status, at });
+    if (found) kept.push(entry.figure);
   }
-  return kept;
+  return { kept, checks };
 }
