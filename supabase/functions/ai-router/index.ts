@@ -5548,6 +5548,9 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
       }
       return value ?? null;
     };
+    // Writes that already ran in this turn, by fingerprint, so a replan after a reviewer rejection
+    // cannot send the same reminder twice.
+    const turnWrites = new Map<string, unknown>();
     const execute = async (tool: string, input: Record<string, unknown>): Promise<unknown> => {
       // Removing a tool from the surface is a suggestion; this is the rule. A model that repeats a read
       // it already made used to run it: on 13 Dec 01:23 gmail.unread ran right after the connector read
@@ -5786,6 +5789,15 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
       ],
       plan,
       execute,
+      priorWrites: turnWrites,
+      onEffectReplayed(tool, fingerprint) {
+        void recordAnswerGate(
+          "effect_replayed",
+          "",
+          "",
+          `tool=${tool} fingerprint=${fingerprint.slice(0, 120)} the same write with the same arguments already ran in this turn; its own result was returned`,
+        );
+      },
       validateWrite(tool, input) {
         if (tool !== "connected_app.write") return { ok: true, input };
         const toolkit = typeof input.toolkit === "string" ? input.toolkit : connectorRequest?.toolkit;

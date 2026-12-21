@@ -62,6 +62,15 @@ export interface AgentLoopOptions {
    * the only list its decision may be checked against. Defaults to `tools`.
    */
   toolsFor?(): AgentTool[];
+  /**
+   * Writes that already ran in THIS TURN, by fingerprint, across loops. A reviewer rejection sends the
+   * turn one step back to the planner, and that starts a new loop with its own `writeAttempted` - so the
+   * write ran again. Measured 21 Dec, turn 08:18: task.create at :31 and again at :45, two rows in
+   * user_tasks, and the second one carried a different request_key so idempotency did not catch it. The
+   * guard has to be on the arguments, and it has to outlive one loop.
+   */
+  priorWrites?: Map<string, unknown>;
+  onEffectReplayed?(tool: string, fingerprint: string): void;
   maxSteps?: number;
   /**
    * The wall clock this turn may spend, in milliseconds.
@@ -545,8 +554,17 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
       await options.onStep?.(step);
       return { status: "failed", reason: "unknown_tool", steps };
     }
+    // Key order is not part of a call: {a,b} and {b,a} are the same write, and the same write twice in
+    // one turn is how a person gets two reminders. Sorted keys make the fingerprint say that.
+    const stableJson = (value: unknown): string => JSON.stringify(value, (_key, item) => {
+      if (!item || typeof item !== "object" || Array.isArray(item)) return item;
+      return Object.keys(item as Record<string, unknown>).sort().reduce((acc, key) => {
+        (acc as Record<string, unknown>)[key] = (item as Record<string, unknown>)[key];
+        return acc;
+      }, {} as Record<string, unknown>);
+    });
     const fingerprint = (() => {
-      try { return `${tool.name}:${JSON.stringify(decision.input)}`; }
+      try { return `${tool.name}:${stableJson(decision.input)}`; }
       catch { return null; }
     })();
     if (!fingerprint) return { status: "failed", reason: "invalid_decision", steps };
@@ -733,7 +751,16 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
     await options.onStep?.({ index, kind: "tool", tool: tool.name, status: "running" });
     let result: unknown;
     try {
-      result = await options.execute(tool.name, decision.input);
+      const replay = tool.effect === "write" ? options.priorWrites?.get(fingerprint) : undefined;
+      if (replay !== undefined) {
+        // The same write, the same arguments, already ran in this turn. Its own result goes back, and
+        // the row says it was a replay: a person gets one reminder, not two.
+        result = replay;
+        options.onEffectReplayed?.(tool.name, fingerprint);
+      } else {
+        result = await options.execute(tool.name, decision.input);
+        if (tool.effect === "write") options.priorWrites?.set(fingerprint, result);
+      }
     } catch (error) {
       const safeReason = error instanceof Error ? error.message.slice(0, 300) : "tool_failed";
       await options.onToolError?.(tool.name, decision.input, safeReason, index);
