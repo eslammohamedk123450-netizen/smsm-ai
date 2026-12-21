@@ -107,6 +107,12 @@ async function resolveProvider(
  * than a failure: the row would read `queued` forever and no count of anything would notice. The job
  * that finally asks the judgement is the one that knows the answer, so it closes the row with the
  * real outcome. Idempotent: the row is found by its own code, and closing it clears that code.
+ *
+ * The row is in `ai_model_attempt_logs`, because that is where the turn wrote it: `recordAttempt`
+ * posts to the `record_ai_model_attempt` RPC, and the RPC inserts there. This function used to name
+ * `suly_message_model_log`, which has no `turn_id` column at all - so every close was rejected by
+ * PostgREST, logged as `queued_attempt_not_closed`, and the row stayed `queued` for good. The fake
+ * client in the tests had no `from`, so nothing ever asked.
  */
 async function closeQueuedAttempt(
   deps: MemoryJudgementJobDeps,
@@ -120,16 +126,24 @@ async function closeQueuedAttempt(
   const table = (deps.client as unknown as {
     from?: (name: string) => {
       update?: (values: Record<string, unknown>) => {
-        eq: (column: string, value: unknown) => { eq: (column: string, value: unknown) => Promise<{ error?: { message?: string } | null }> };
+        eq: (column: string, value: unknown) => {
+          eq: (column: string, value: unknown) => {
+            eq: (column: string, value: unknown) => Promise<{ error?: { message?: string } | null }>;
+          };
+        };
       };
     };
-  })?.from?.("suly_message_model_log");
+  })?.from?.("ai_model_attempt_logs");
   if (!table?.update) return;
   try {
     const { error } = await table
       .update({ attempt_status: outcome.status, error_code: outcome.errorCode ?? null })
       .eq("turn_id", turnId)
-      .eq("error_code", "memory_write_queued");
+      // The turn's model call is an attempt row of its own, on the same `turn_id`. The code is what
+      // tells the two apart: without it this would overwrite the row that records the answer.
+      .eq("error_code", "memory_write_queued")
+      // And only while it is still queued: a row another run already closed is not reopened.
+      .eq("attempt_status", "queued");
     if (error) throw new Error(error.message ?? "update failed");
   } catch (error) {
     log({

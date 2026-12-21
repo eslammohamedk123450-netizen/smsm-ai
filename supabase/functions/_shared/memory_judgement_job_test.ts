@@ -22,15 +22,33 @@ const MEMORIES = JSON.stringify({
 // memory_judgement_job.ts would fail here instead of quietly pinning the judgement to one key.
 const LANE_MODEL = { id: 4711, provider_id: 8, model_identifier: "lane-model-for-tests", name: "lane row" };
 
-function deps(options: { keyOk?: boolean; laneOk?: boolean } = {}) {
+function deps(options: { keyOk?: boolean; laneOk?: boolean; finishThrows?: boolean } = {}) {
   const writes: string[] = [];
   const finished: Record<string, unknown>[] = [];
   const asked: { lane?: string; providerId?: number; model?: string } = {};
+  // Every close of a queued attempt row, as the client saw it: the table, the values, the filters.
+  // The row is the promise the turn made, so this is the record that keeps it.
+  const closed: { table: string; values: Record<string, unknown>; filters: [string, unknown][] }[] = [];
   const client = {
     rpc: (name: string, params: Record<string, unknown>) => {
       writes.push(`${name}:${String(params.p_content ?? "")}`);
       return Promise.resolve({ data: "row-1", error: null });
     },
+    from: (table: string) => ({
+      update: (values: Record<string, unknown>) => {
+        const record = { table, values, filters: [] as [string, unknown][] };
+        closed.push(record);
+        const chain = {
+          eq: (column: string, value: unknown) => {
+            record.filters.push([column, value]);
+            return chain;
+          },
+          then: (resolve: (value: { error: null }) => unknown, reject: (reason: unknown) => unknown) =>
+            Promise.resolve({ error: null }).then(resolve, reject),
+        };
+        return chain;
+      },
+    }),
   };
   const fetchImpl = ((url: string, init?: RequestInit) => {
     if (url.includes("rpc/suly_lane_models")) {
@@ -76,12 +94,16 @@ function deps(options: { keyOk?: boolean; laneOk?: boolean } = {}) {
     fetchImpl,
     finishJob: (input: Record<string, unknown>) => {
       finished.push(input);
+      if (options.finishThrows && input.status === "completed") {
+        return Promise.reject(new Error("the job row could not be finished"));
+      }
       return Promise.resolve();
     },
     log: () => {},
     writes,
     finished,
     asked,
+    closed,
   };
 }
 
@@ -158,4 +180,48 @@ Deno.test("the judgement refuses to run without an injected fetch", async () => 
     assert(String(error).includes("needs an injected fetchImpl"), String(error));
   }
   assert(threw, "the job ran without a fetch instead of refusing");
+});
+
+// The promise the turn made has to be kept in the table the turn wrote it to.
+//
+// `closeQueuedAttempt` named `suly_message_model_log`, and that table has no `turn_id` column: every
+// close was rejected, the rejection was logged as `queued_attempt_not_closed`, and the row stayed
+// `queued` forever - a promise nobody kept, which is the state this whole path exists to end. Nothing
+// caught it, because the client in these tests had no `from` at all and the function returned early.
+// So the assertion is on the table and on the filters, not on the intent.
+Deno.test("a queued row is closed in the table the turn wrote it to, and only that row", async () => {
+  const d = deps();
+  const run = await runMemoryJudgementJob(d as never, {
+    id: "job-5",
+    user_id: "u1",
+    payload: { conversation_id: "c1", message_id: "m1", message: "أنا ساكن في طنطا", answer: "تمام", surface: "telegram" },
+  });
+  assertEquals(run.status, "completed");
+  assertEquals(d.closed.length, 1, JSON.stringify(d.closed));
+  const close = d.closed[0];
+  assertEquals(close.table, "ai_model_attempt_logs");
+  assertEquals(close.values.attempt_status, "success");
+  assertEquals(close.values.error_code, null, "closing the row clears the code that marks it queued");
+  // The turn's own id, its code, and its state: three filters, because the same turn has a model-call
+  // row beside this one and a row another run already closed must not be reopened.
+  assertEquals(close.filters, [
+    ["turn_id", "m1"],
+    ["error_code", "memory_write_queued"],
+    ["attempt_status", "queued"],
+  ]);
+});
+
+Deno.test("a judgement that fails closes the queued row as an error, with the reason's code", async () => {
+  const d = deps({ finishThrows: true });
+  const run = await runMemoryJudgementJob(d as never, {
+    id: "job-6",
+    user_id: "u1",
+    payload: { message_id: "m2", message: "أنا ساكن في طنطا", answer: "تمام" },
+  });
+  assertEquals(run.status, "failed");
+  assertEquals(d.closed.length, 1, JSON.stringify(d.closed));
+  assertEquals(d.closed[0].table, "ai_model_attempt_logs");
+  assertEquals(d.closed[0].values.attempt_status, "error");
+  assertEquals(d.closed[0].values.error_code, "judgement_failed");
+  assertEquals(d.closed[0].filters[0], ["turn_id", "m2"]);
 });
