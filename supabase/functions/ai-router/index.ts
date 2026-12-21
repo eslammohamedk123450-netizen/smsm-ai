@@ -2066,6 +2066,23 @@ export async function handleRequest(req: Request, turnClock: TurnClock = createT
       console.error("Could not record answer gate:", gate, error instanceof Error ? error.message : error);
     }
   };
+  // One row before the prompt is built, because the document failure has been diagnosed three times and
+  // the first two were wrong. It answers the three questions in the order that decides the fix: is the
+  // file envelope in the message that reached this function at all (if not, the surface drops it and
+  // nothing here can help); was a document parsed; and which branch built the prompt.
+  await recordAnswerGate(
+    "document_prompt",
+    "",
+    "",
+    [
+      `message_chars=${rawUserInstruction.length}`,
+      `envelope=${rawUserInstruction.includes("<<solina-file") ? "yes" : "no"}`,
+      `parsed=${pendingDocument ? "yes" : "no"}`,
+      `block_chars=${documentBlock.length}`,
+      `pruned=${prunedPrompt ? "yes" : "no"}`,
+    ].join(" "),
+  );
+
   // One row per stage where the answer changed without a gate row: the text on both sides, so a reply
   // that reaches the person starting mid-sentence can be traced to the step that cut it. Written only
   // when the text actually changed.
