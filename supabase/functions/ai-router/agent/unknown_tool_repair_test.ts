@@ -1,0 +1,114 @@
+// supabase/functions/ai-router/agent/unknown_tool_repair_test.ts
+//
+// The refused call does not take the results with it.
+//
+// Owner's instruction, 21 Dec: at the door's family limit the planner asks for a tool that is not on
+// its surface, the door refuses, and the turn ends as `unknown_tool` - with every result it had already
+// earned going out with it. The prose answer already gets one correction step; a refused tool call gets
+// the same one, because the answer is in hand and only one part of the request cannot be done.
+//
+// The two cases are pinned together, because the second is what keeps the first honest: a turn with
+// nothing in hand has nothing to say, and still fails as it did.
+
+import { assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
+import { runAgentLoop, unknownToolNote, type AgentDecision, type AgentMessage, type AgentTool } from "./orchestrator.ts";
+
+const tools: AgentTool[] = [
+  { name: "vault.list", description: "list the vault", effect: "read", available: true },
+  { name: "gmail.search", description: "search mail", effect: "read", available: true },
+];
+
+function scriptedPlanner(decisions: AgentDecision[]) {
+  const seen: AgentMessage[][] = [];
+  return {
+    seen,
+    plan: async (messages: AgentMessage[]): Promise<AgentDecision> => {
+      seen.push([...messages]);
+      const next = decisions.shift();
+      if (!next) throw new Error("planner ran out of script");
+      return next;
+    },
+  };
+}
+
+Deno.test("a turn with results in hand answers with them after one refused call", async () => {
+  const planner = scriptedPlanner([
+    { action: "tool", tool: "vault.list", input: {} },
+    { action: "tool", tool: "gmail.search", input: { query: "محمد" } },
+    { action: "tool", tool: "gmail.read", input: { id: "1" } },
+    {
+      action: "respond",
+      answer: "عندك مفتاح واحد في الخزنة: «الشقة». وإيميل من محمد بتاريخ ٢٠ ديسمبر بعنوان «العقد». مفتوحتش الإيميل نفسه، القراءة مش متاحة في اللفة دي.",
+    },
+  ]);
+  const result = await runAgentLoop({
+    messages: [{ role: "user", content: "هاتلي إيميل محمد اللي في الخزنة" }],
+    tools,
+    plan: planner.plan,
+    execute: async (name) => (name === "vault.list" ? { entries: ["الشقة"] } : { subject: "العقد" }),
+  });
+
+  // The turn is an answer, not a failure: the two results are in it, and so is the part it could not do.
+  assertEquals(result.status, "completed");
+  if (result.status !== "completed") throw new Error("the turn ended as a failure with its results in hand");
+  assertEquals(result.answer.includes("الشقة"), true, "the vault result was dropped from the answer");
+  assertEquals(result.answer.includes("العقد"), true, "the mail result was dropped from the answer");
+  assertEquals(result.answer.includes("مش متاحة"), true, "the answer does not name the part it could not do");
+
+  // The refused call cost exactly one step, and it is closed with its own reason.
+  const refused = result.steps.filter((step) => step.error === "rejected_unknown_tool");
+  assertEquals(refused.length, 1, "the refused call left no step, or was retried more than once");
+  assertEquals(refused[0].tool, "gmail.read");
+  const completed = result.steps.filter((step) => step.kind === "tool" && step.status === "completed");
+  assertEquals(completed.length, 2, "a result was lost on the way to the answer");
+
+  // The planner was told what is on its surface, and that the answer comes from what came back.
+  const note = planner.seen[3].map((message) => message.content).join("\n");
+  assertEquals(note.includes("gmail.read"), true, "the note does not name the call that was refused");
+  assertEquals(note.includes("vault.list"), true, "the note does not list the tools that are on the surface");
+  assertEquals(note.includes("gmail.read, which is not on your surface"), true);
+});
+
+Deno.test("a refused call with no result still ends the turn as it did", async () => {
+  const planner = scriptedPlanner([{ action: "tool", tool: "gmail.read", input: { id: "1" } }]);
+  const result = await runAgentLoop({
+    messages: [{ role: "user", content: "اقرا الإيميل" }],
+    tools,
+    plan: planner.plan,
+    execute: async () => ({}),
+  });
+  assertEquals(result.status, "failed");
+  if (result.status === "failed") assertEquals(result.reason, "unknown_tool");
+  // No second step was spent: there was nothing to build an answer from.
+  assertEquals(planner.seen.length, 1, "a turn with nothing in hand was nudged anyway");
+});
+
+Deno.test("the correction is spent once: a second refused call ends the turn", async () => {
+  const planner = scriptedPlanner([
+    { action: "tool", tool: "vault.list", input: {} },
+    { action: "tool", tool: "gmail.read", input: { id: "1" } },
+    { action: "tool", tool: "gmail.read", input: { id: "2" } },
+  ]);
+  const result = await runAgentLoop({
+    messages: [{ role: "user", content: "هاتلي الإيميل" }],
+    tools,
+    plan: planner.plan,
+    execute: async () => ({ entries: [] }),
+  });
+  assertEquals(result.status, "failed");
+  if (result.status === "failed") assertEquals(result.reason, "unknown_tool");
+  assertEquals(planner.seen.length, 3, "the loop spent more than one correction step");
+});
+
+Deno.test("the note asks for the answer and for the part that could not be done", () => {
+  const note = unknownToolNote("gmail.read", tools);
+  assertEquals(note.includes("gmail.read"), true);
+  assertEquals(note.includes("vault.list"), true);
+  assertEquals(note.includes("gmail.search"), true);
+  assertEquals(note.includes("one step left"), true);
+  // It must not send the planner back to the person for a setting or another attempt.
+  assertEquals(/another attempt|ask the person for a setting/i.test(note), true);
+  assertEquals(note.includes("Do not call any tool that is not in that list"), true);
+  // A surface with nothing on it says so rather than showing an empty list.
+  assertEquals(unknownToolNote("gmail.read", [{ name: "gmail.read", description: "", effect: "read", available: false }]).includes("none"), true);
+});
