@@ -6,7 +6,7 @@
 // something that already exists.
 
 import { assert, assertEquals } from "jsr:@std/assert@1";
-import { COMPLETED_WORK_SENTENCES, FAILURE_SENTENCES, failureSentenceFor } from "../../_shared/turn_failure.ts";
+import { COMPLETED_WORK_SENTENCES, FAILURE_SENTENCES, PRESSURE_ANSWER, failureSentenceFor } from "../../_shared/turn_failure.ts";
 
 Deno.test("a turn that ran steps before it ran out of time does not say it stopped before answering", () => {
   const plain = failureSentenceFor("turn_deadline");
@@ -26,8 +26,11 @@ Deno.test("a turn that completed nothing keeps the plain sentence", () => {
 
 Deno.test("a cause with no sentence of its own is not re-attributed", () => {
   // No entry, so completed work cannot invent one: the code keeps its own words, or the pressure line.
-  assertEquals(failureSentenceFor("max_steps", { completedWork: true }), FAILURE_SENTENCES.max_steps);
-  assertEquals(failureSentenceFor("something_unheard_of", { completedWork: true }).length > 0, true);
+  // 21 Dec: `max_steps` was the example here, and it has its own completed-work sentence now - the
+  // rule that no path returns nothing while it holds a finished result. The example is a code the
+  // table has never heard of, and the rule still holds for it.
+  assertEquals(failureSentenceFor("something_unheard_of", { completedWork: true }), PRESSURE_ANSWER);
+  assertEquals(failureSentenceFor("planner_failed", { completedWork: true }), FAILURE_SENTENCES.planner_failed);
 });
 
 Deno.test("the router attributes the sentence from the steps the loop completed", async () => {

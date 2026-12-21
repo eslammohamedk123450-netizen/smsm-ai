@@ -133,6 +133,19 @@ function resolveSentence(
  */
 export const COMPLETED_WORK_SENTENCES: Readonly<Record<string, string>> = {
   turn_deadline: "الطلب خد وقت أطول من المتاح، بس نفّذت جزء منه قبل ما أقف. لو الباقي لسه مطلوب، قوللي وأنا كمّله.",
+  // Measured 21 Dec on v679, request e54cb5e3 at 20:44: «اقرا آخر إيميل جالي، وقوللي المهام اللي عندي،
+  // وقوللي الدولار بكام النهاردة» ran gmail.unread and task.list, repeated a step, and the person read
+  // «لقيت نفسي بعيد نفس الخطوة من غير ما أتقدّم، فوقفت» - with two finished results in hand and none
+  // of the three answers delivered. The plain sentence is right about the loop and wrong about the
+  // work: a turn that holds a finished result may not end saying nothing happened.
+  repeated_tool: "نفّذت جزء من طلبك، ووقفت لما لقيت نفسي بعيد خطوة من غير ما أتقدّم. اللي خلص موجود عندي، والباقي محتاج مني جولة تانية — قوللي الباقي وأنا كمّله.",
+  max_steps: "الطلب طلع أطول من الخطوات المسموح بيها، بس نفّذت جزء منه قبل ما أقف. الباقي محتاج مني جولة تانية — قوللي وأنا كمّله.",
+  // The other two ways the loop can end after tools have already run. Same rule, same reason: the
+  // loop's own failure is a fact about the loop, and the work it finished is a fact about the turn.
+  // `missing_required_input` is not here: the second empty call ends as a question that names the
+  // field, which is already the person's next step and not a failure to report.
+  unknown_tool: "نفّذت جزء من طلبك، وبعدها احتجت أداة مش كانت متاحة في اللحظة دي. اللي خلص موجود، والباقي محتاج مني أداة تانية — قوللي وأنا كمّله.",
+  invalid_decision: "نفّذت جزء من طلبك، وبعدها مقدرتش أرتّب الخطوة اللي بعدها. اللي خلص موجود، والباقي محتاج مني ترتيب تاني — قوللي وأنا كمّله.",
 };
 
 export function failureSentenceFor(

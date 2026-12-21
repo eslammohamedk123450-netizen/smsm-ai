@@ -478,3 +478,22 @@ Deno.test("one cause, one sentence, on every door - turn_deadline is the case th
   assert(partial.includes("نفّذت جزء منه"), `the completed-work variant says something else: ${partial}`);
   assertEquals(showsPressure("turn_deadline"), false, "turn_deadline is still listed as showing the one sentence");
 });
+
+Deno.test("a turn that already did part of the work never reads as if nothing happened", () => {
+  // Owner's rule, 21 Dec: no path in the product returns nothing while it holds a finished result.
+  // The three ways the agent loop can end a turn that had already run tools are the three that must
+  // have a completed-work sentence, and each one must say the work exists instead of only the stop.
+  // Measured on v679, request e54cb5e3: two finished tool results, and the person read the plain
+  // repeated_tool sentence - «لقيت نفسي بعيد نفس الخطوة من غير ما أتقدّم، فوقفت» - which is true
+  // about the loop and false about the work.
+  for (const code of ["repeated_tool", "max_steps", "turn_deadline", "unknown_tool", "invalid_decision"]) {
+    const plain = failureSentenceFor(code);
+    const afterWork = failureSentenceFor(code, { completedWork: true });
+    assert(afterWork !== plain, `${code} reads the same with and without finished work: ${afterWork}`);
+    assert(/جزء/.test(afterWork), `${code} does not say part of the work was done: ${afterWork}`);
+    assert(!/مفيش|مافيش|مش هديك/.test(afterWork), `${code} still tells the person nothing was done: ${afterWork}`);
+  }
+  // The plain sentence is unchanged for a turn that really did nothing: the exception is the work,
+  // not the code.
+  assertEquals(failureSentenceFor("repeated_tool"), FAILURE_SENTENCES.repeated_tool);
+});
