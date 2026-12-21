@@ -488,7 +488,14 @@ step "the harness gate: four replies through the door" harness_gate
 printf '   %s\n' "$(cat "$migration_summary" 2>/dev/null)"
 
 
-printf '\n== gate PASSED: all %s steps green on %s\n' "$steps_run" "$(git rev-parse --short "$sha")"
+# The count is what ran, not what was written: a step that said SKIPPED is named here, because
+# "all 15 steps green" over a step that never ran is a claim wider than the row behind it.
+if [ "$skipped" = "0" ]; then
+  printf '\n== gate PASSED: all %s steps green on %s\n' "$steps_run" "$(git rev-parse --short "$sha")"
+else
+  printf '\n== gate PASSED: %s of %s steps green on %s, %s SKIPPED\n' "$((steps_run - skipped))" "$steps_run" "$(git rev-parse --short "$sha")" "$skipped"
+  printf '   skipped: %s\n' "$(printf '%s' "$skipped_names" | tr '\n' ' ')"
+fi
 printf '== the steps, in order:\n'
 printf '%s' "$step_names" | nl -ba -w2 -s'. ' | sed 's/^/   /' 
 if [ -n "$record" ]; then
@@ -498,7 +505,7 @@ if [ -n "$record" ]; then
   # that actually ran, not on the commit's copy: if the gate was dirty, the two differ and the wrapper
   # refuses, which is the point.
   gate_blob="$(git -C "$tree" hash-object scripts/gate.sh)"
-  printf 'GATE PASSED %s tree=%s gate=%s %s steps=%s\n' "$(git rev-parse "$sha")" "$(git rev-parse "$sha^{tree}")" "$gate_blob" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$steps_run" > "$record"
+  printf 'GATE PASSED %s tree=%s gate=%s %s steps=%s skipped=%s\n' "$(git rev-parse "$sha")" "$(git rev-parse "$sha^{tree}")" "$gate_blob" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$steps_run" "$skipped" > "$record"
   # The names on a second line: the count alone says ten steps ran, not which ten. A wrapper that
   # reads this file matches on the first line, so this line is evidence and not a format change.
   printf 'STEPS %s: %s\n' "$steps_run" "$(printf '%s' "$step_names" | tr '\n' '|' | sed 's/|$//')" >> "$record"
