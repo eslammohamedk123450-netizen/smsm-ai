@@ -111,7 +111,7 @@ import { listUserVaultEntries, listUserVaultLabelAddresses } from "../_shared/us
 import { SERVICE_SLOTS, resolveServiceKey, serviceKeyChain } from "../_shared/service_keys.ts";
 import { shouldReadServedText } from "./agent/served_text.ts";
 import { requestTextForRecord } from "./agent/request_text.ts";
-import { failureSentenceFor, isLiveSourceEnding, liveSourceAnswer, OWNED_SENTENCES, PRESSURE_ANSWER, sentenceForCode, showsPressure, turnFailureInsertRow, type TurnFailure } from "../_shared/turn_failure.ts";
+import { failureSentenceFor, isLiveSourceEnding, liveSourceAnswer, OWNED_SENTENCES, PRESSURE_ANSWER, sentenceForCode, showsPressure, turnFailureInsertRow, UNTRUSTED_SOURCES_ANSWER, type TurnFailure } from "../_shared/turn_failure.ts";
 import { createRefusalGate, guardRefusalTurn } from "../_shared/refusal.ts";
 import { gatewayModelsAllowedFor, isGatewayProvider, resolveGatewayKey, type GatewayKey } from "./gateway_key.ts";
 import { resolveVaultProviderKey } from "./vault_provider_key.ts";
@@ -1934,6 +1934,10 @@ export async function handleRequest(req: Request, turnClock: TurnClock = createT
   // name and a queue, not its input hash: two identical calls running at once are two calls, and keying
   // them together gave the second one the first one's start and then deleted it.
   const toolStarts = new ToolStartQueue();
+  // True when the last search returned rows and the policy refused every one of them. The answer then
+  // says so, in the owner's wording, instead of a general line that claims the request was not carried
+  // out - the search ran, the pages were refused. Cleared by the next search that keeps a row.
+  let searchRefusedEveryRow = false;
   const recordToolExecution = async (
     toolName: string,
     input: Record<string, unknown> = {},
@@ -5808,6 +5812,7 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
             // which is the shape that produced the 2,082,176 EGP phone. Nothing is served from a set the
             // policy refused: the rows go, and the row says the search found nothing it trusts.
             rows.splice(0, rows.length, ...keptRows);
+            searchRefusedEveryRow = keptRows.length === 0;
             if (keptRows.length === 0) {
               await recordAnswerGate(
                 "search_source_policy_empty",
@@ -6185,6 +6190,10 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
     }
     if (failureCause) content = await pressureAnswer(failureCause, { completedWork: toolStepsCompleted > 0 });
     if (failureCause?.reason === "live_source_unavailable") content = liveSourceAnswer(latestUserMessage);
+    // The search ran and every page it returned was refused: the reply says that, and gives the person
+    // something to do. It is not a pressure line - the request was carried out, the sources were not
+    // trustworthy - so it does not say the request was not carried out.
+    if (searchRefusedEveryRow && !operationalReply) content = UNTRUSTED_SOURCES_ANSWER;
     let summarizerCandidateUsed: ReadyCandidate | null = null;
     let summarizerInputTokens = 0;
     let summarizerOutputTokens = 0;

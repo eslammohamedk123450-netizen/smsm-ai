@@ -46,7 +46,9 @@ Deno.test("the matrix exists and carries its rows", () => {
   // `claim_stripped_unrepaired`, the withholding the claim guard caused on a draft the reviewer
   // approved. The count is here so a row cannot disappear quietly; it moves when a row is added on
   // purpose.
-  check(rows.length === 61, `the matrix has ${rows.length} rows, not 61`);
+  // 62 on 21 Dec: row 62 is `search_no_trusted_source`, the search that ran and had every page refused
+  // by the source policy - a search failure with its own sentence, not the pressure line.
+  check(rows.length === 62, `the matrix has ${rows.length} rows, not 62`);
 });
 
 Deno.test("every row carries a surface, a behaviour and a sentence", () => {

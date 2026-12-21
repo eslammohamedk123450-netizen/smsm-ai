@@ -137,6 +137,10 @@ export const PRESSURE_CODES: ReadonlySet<string> = new Set([
   // again - which is exactly what this list is for. Its own sentence still comes from
   // FAILURE_SENTENCES above, because failureSentenceFor reads that table first.
   "turn_deadline",
+  // A search that returned only refused pages is a failure of the search, not of the execution: the
+  // turn did what it was asked and the pages were not trustworthy. Classifying it as an execution
+  // failure makes the health counters lie about which part broke.
+  "search_no_trusted_source",
   "model_catalog_unavailable",
   "model_health_unavailable",
   "suly_profile_unavailable",
@@ -244,6 +248,17 @@ export const PRICE_SOURCE_ANSWER =
  */
 export const NEUTRAL_SOURCE_ANSWER =
   "مش قادرة أوصل لمصدر موثوق للسؤال ده دلوقتي، ومش هخترع إجابة. أقدر أقولك المصادر الرسمية اللي تتأكد منها، أو ابعتلي لينك أو ملف وأنا أقراه وألخصهولك.";
+
+/**
+ * The answer when the search ran and every page it returned was refused by the source policy.
+ *
+ * Owner's wording, 21 Dec, from the reviewer's own sentence: the general pressure line says the request
+ * was not carried out, and that is false here - the search ran and returned pages, they were just not
+ * trustworthy. A sentence that says the wrong thing is not vague, it is untrue. And it ends with
+ * something the person can do, because a line that only says "I could not" leaves them standing.
+ */
+export const UNTRUSTED_SOURCES_ANSWER =
+  "البحث رجع صفحات مش موثوقة، ومش هبني جواب عليها. لو معاك لينك أو ملف، ابعتهولي.";
 
 export function liveSourceAnswer(question: string): string {
   const asked = String(question ?? "");
