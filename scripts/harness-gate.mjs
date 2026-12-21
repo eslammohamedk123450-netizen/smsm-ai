@@ -37,6 +37,15 @@ const reason = reasonAt >= 0 ? args[reasonAt + 1] ?? "" : "";
 // The four criteria. Each one is a sentence the person would recognise, and a check that reads the
 // reply the way he does: a number with its date and a page behind it, an actual image, a file that
 // exists rather than a promise, and a greeting answered as chat.
+// A signed URL carries a token that grants the page, and the repository is public. It never reaches a
+// file: not the baseline, not a run record. The token also dies on its own within the hour, so a stored
+// copy buys nothing and costs the whole door.
+const scrub = (text) => String(text ?? "").replace(/([?&](?:token|access_token|signature|sig)=)[^&\s)\]"']+/giu, "$1REDACTED");
+
+// A reply that says it could not do the thing is not a pass, whatever link it carries: the image
+// criterion matched a link in a reply that opened «مش قدرت أجهز الطلب ده كويس».
+const FAILED_ANSWER = /(مش قدرت|مش قادر|مقدرتش|مش هأدّيك|مش هقدر|معرفتش أجهز|حصل خطأ)/u;
+
 const CRITERIA = [
   {
     key: "dollar",
@@ -121,10 +130,18 @@ async function main() {
     ? { updated_at: new Date().toISOString(), reason: reason.trim(), criteria: {} }
     : JSON.parse(await readFile(BASELINE_PATH, "utf8"));
 
+  const baselineText = JSON.stringify(baseline);
+  if (/token=/iu.test(baselineText)) {
+    console.error("the baseline carries a signed token: a token in the tree is a door left open");
+    process.exit(1);
+  }
+
   const results = [];
   for (const criterion of CRITERIA) {
     const run = await turn(criterion.says);
-    const passed = criterion.pass(run.reply);
+    run.reply = scrub(run.reply);
+    const failed = FAILED_ANSWER.test(run.reply);
+    const passed = !failed && criterion.pass(run.reply);
     const before = baseline.criteria?.[criterion.key] ?? null;
     const regression = Boolean(before?.passed) && !passed;
     results.push({ key: criterion.key, describe: criterion.describe, says: criterion.says, passed, regression, before, run });
@@ -138,7 +155,7 @@ async function main() {
   if (updateBaseline) {
     const next = { updated_at: new Date().toISOString(), reason: reason.trim(), criteria: {} };
     for (const result of results) {
-      next.criteria[result.key] = { passed: result.passed, describe: result.describe, says: result.says, reply: result.run.reply.slice(0, 1200), at: next.updated_at };
+      next.criteria[result.key] = { passed: result.passed, describe: result.describe };
     }
     await writeFile(BASELINE_PATH, `${JSON.stringify(next, null, 1)}\n`);
     console.log(`baseline written: ${Object.entries(next.criteria).map(([key, value]) => `${key}=${value.passed ? "pass" : "fail"}`).join(" ")}`);
