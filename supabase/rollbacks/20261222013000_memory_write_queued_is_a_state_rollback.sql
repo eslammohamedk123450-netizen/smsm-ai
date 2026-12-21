@@ -1,5 +1,13 @@
 -- Rollback for 20261222013000_memory_write_queued_is_a_state.sql: `queued` stops being a status.
 --
+-- STRUCTURALLY VERIFIED, NEVER EXECUTED. Checked on 22 Dec 2026: step 6 of the gate is green with
+-- this file (dev went from 244 without a rollback to 243, its stated allowance), the step order and
+-- the restored function body are held by `_shared/attempt_status_lists_test.ts`, and the migration it
+-- reverses is on dev at bb188bb. It has NOT been run against a database - no restore point was spent
+-- on it, deliberately, because rehearsing a rollback on the live database is the larger risk. If you
+-- are reading this during a rollback, you are the first person to run it: read it end to end first,
+-- and read the counts STEP 1 prints before you go past them.
+--
 -- Written as an order, because it is the file someone runs at the worst moment. Each step says what
 -- it restores and why it comes where it does; none of them deletes a row or changes one.
 --
