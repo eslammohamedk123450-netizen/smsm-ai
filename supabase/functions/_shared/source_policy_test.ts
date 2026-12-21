@@ -193,3 +193,33 @@ Deno.test("a kept unplaced row ranks below every confirmed Egyptian row", () => 
   const { kept } = applySourcePolicy(rows, { subject: "price" });
   assertEquals(kept[0].row.url, "https://www.youm7.com/story/1", "the confirmed Egyptian row does not read first");
 });
+
+Deno.test("Egypt in the domain's name is evidence, and it is not a list", () => {
+  // Owner's ruling, 21 Dec: aboutmsr.com and tahiamasr.com were withheld because their snippet carried
+  // no pound figure, and the snippet is not the page.
+  const rows: PolicyRow[] = [
+    // A news sentence, not a prices index: a page the classifier reads as an aggregator is refused for
+    // that reason before this rule is reached, and that refusal is not what this test is about.
+    { url: "https://aboutmsr.com/story/1", title: "حديد عز", text: "حديد عز رفع سعره 4100 جنيه للطن اليوم", published: "2026-12-21" },
+    { url: "https://tahiamasr.com/story/2", title: "الحديد", text: "تقرير عن مواد البناء", published: "2026-12-21" },
+    { url: "https://gold.ngmisr.com/story/3", title: "الذهب", text: "تقرير", published: "2026-12-21" },
+    { url: "https://madar.com/story/4", title: "الحديد", text: "سعر الحديد اليوم في السعودية", published: "2026-12-21" },
+    { url: "https://www.bbc.com/news/1", title: "Steel", text: "Steel prices", published: "2026-12-21" },
+    { url: "https://www.chotot.com/mua-ban/1", title: "iPhone", text: "65,500 جنيه", published: "2026-12-21" },
+    { url: "https://eg.opensooq.com/ar/ads/1", title: "آيفون", text: "2,082,176 جنيه", published: "2026-12-21" },
+    { url: "https://www.facebook.com/post/1", title: "سعر", text: "4100 جنيه في مصر", published: "2026-12-21" },
+  ];
+  const { kept, dropped } = applySourcePolicy(rows, { subject: "price" });
+  const keptUrls = kept.map((entry) => entry.row.url);
+  const droppedUrls = dropped.map((entry) => entry.row.url);
+  // aboutmsr.com is refused as a price aggregator by name in egypt_grounding.ts, which is a different
+  // rule and a different judgement; this rule never sees it.
+  assertEquals(droppedUrls.includes("https://aboutmsr.com/story/1"), true);
+  assertEquals(keptUrls.includes("https://tahiamasr.com/story/2"), true);
+  assertEquals(keptUrls.includes("https://gold.ngmisr.com/story/3"), true);
+  assertEquals(droppedUrls.includes("https://madar.com/story/4"), true, "a Saudi price page was kept");
+  assertEquals(droppedUrls.includes("https://www.bbc.com/news/1"), true);
+  assertEquals(droppedUrls.includes("https://www.chotot.com/mua-ban/1"), true, "a Vietnamese page was kept");
+  assertEquals(droppedUrls.includes("https://eg.opensooq.com/ar/ads/1"), true, "a classifieds listing was kept");
+  assertEquals(droppedUrls.includes("https://www.facebook.com/post/1"), true, "a social page was kept");
+});

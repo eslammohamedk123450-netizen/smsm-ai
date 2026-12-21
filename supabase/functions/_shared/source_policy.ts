@@ -196,6 +196,14 @@ export function subjectOf(message: string): Subject {
 /** A word that names Egypt: the only evidence a host this file cannot place can offer. */
 const EGYPT_MARKER = /(مصر|مصري|مصرية|المصرى|المصري|القاهرة|ج\.م)/u;
 
+/**
+ * Egypt in the domain's own name. Not a list: a reading of the name, so it grows by itself - aboutmsr,
+ * tahiamasr, egy.gold, osoulmisrmagazine, gold.ngmisr all pass and none of them is written anywhere.
+ * Owner's ruling, 21 Dec: the snippet is not the page, and two plainly Egyptian pages were withheld
+ * because their snippet carried no pound figure.
+ */
+const EGYPT_IN_HOST = /(?:^|\.)[a-z0-9-]*(?:masr|misr|egy)[a-z0-9-]*(?:\.|$)/u;
+
 /** Whether the row's snippet carries no currency figure at all. */
 const figureless = (row: PolicyRow): boolean =>
   typeof row.text === "string" && row.text.trim().length > 0 && !CURRENCY_FIGURE.test(row.text);
@@ -264,7 +272,11 @@ export function applySourcePolicy(
       // figure and a word that names Egypt. Without both, the row is still withheld - a page nobody
       // can place, with no Egyptian evidence in it, is not a source for a price here.
       const says = `${row.title ?? ""} ${row.text ?? ""}`;
-      const unplaced = CURRENCY_FIGURE.test(says) && EGYPT_MARKER.test(says);
+      // Three shapes of evidence, any one is enough: a pound figure beside a word that names Egypt,
+      // the country's own suffix, or the country in the domain's name.
+      const unplaced = (CURRENCY_FIGURE.test(says) && EGYPT_MARKER.test(says)) ||
+        host.endsWith(".eg") ||
+        EGYPT_IN_HOST.test(host);
       if (unplaced) {
         const unplacedWhy = dateSource === "page"
           ? "مصدر مش متأكد من بلده، بتاريخ من الصفحة: بيتقرا بعد المصري"
