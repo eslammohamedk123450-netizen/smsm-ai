@@ -183,7 +183,23 @@ Deno.test("the decision rules fit the budget the small prompt was built for", ()
   // that prompt have to stay small, or they cost the thing the small prompt was built to protect.
   const chars = DECISION_RULES.join(" ").length;
   const tokens = Math.ceil(chars / 4);
-  assert(tokens < 300, `the decision rules are about ${tokens} tokens, over the 300 budget`);
+  // 450, not the 300 this started at, and the reason is measured rather than convenient: the 300 was
+  // set when the planner's prompt carried 203 tools and 26,357 characters, about 6.6k tokens against a
+  // 7,000-token input ceiling, so every line of rules competed with the catalog. The catalog is the
+  // door now and step 0 is 6,115 characters - about 1.5k tokens - and the rules are what is left that
+  // decides a step. The assertion stays, because a prompt that grows back past the ceiling is the
+  // failure it was written for.
+  assert(tokens < 450, `the decision rules are about ${tokens} tokens, over the 450 budget`);
+});
+
+Deno.test("a compose request is writing, and it needs no account", () => {
+  // Benchmark T7, 21 Dec: the user asked for a reply to an email with no mailbox connected, the
+  // planner called gmail.search, the tool answered with the connect sentence, and the answer gate
+  // served that sentence instead of the draft. The rule has to reach the planner that chooses the tool.
+  const prompt = buildPlannerSystemPrompt([{ name: "gmail.search", description: "Search the signed-in user's own Gmail", effect: "read" }]);
+  assert(prompt.includes("is writing, not reading"), "the compose rule is not in the planner prompt");
+  assert(prompt.includes("do not search his mailbox for what he already gave you"), "the rule does not forbid the search it replaced");
+  assert(prompt.includes("a draft he can send beats a link to connect"), "the rule does not say a draft outranks a connect link");
 });
 
 Deno.test("a missing recipient is a message written out, not a form", () => {
