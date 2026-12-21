@@ -23,9 +23,13 @@ Deno.test("the router's document block has an else: the line is wired, not just 
   check(source.includes("documentArrivedNotStored("), "the line is never called");
   const at = source.indexOf("if (stored) {");
   check(at > 0, "the stored branch is gone");
-  const block = source.slice(at, at + 2000);
-  check(block.includes("} else {"), "the stored branch still has no else");
-  check(block.includes("documentArrivedNotStored("), "the else does not set the fact line");
+  // The window used to be a fixed 2000 characters, and a change inside the stored branch pushed the
+  // else out of it: the claim is that the else exists and sets the line, not that it sits within a
+  // given number of characters. The branch is found by its own closing brace instead.
+  const elseAt = source.indexOf("\n      } else {", at);
+  check(elseAt > at, "the stored branch still has no else");
+  const elseBlock = source.slice(elseAt, elseAt + 600);
+  check(elseBlock.includes("documentArrivedNotStored("), "the else does not set the fact line");
 });
 
 Deno.test("the literal the files patch wrote is replaced, not kept beside the helper", async () => {
