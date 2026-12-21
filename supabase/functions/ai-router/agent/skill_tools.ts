@@ -251,9 +251,6 @@ export function opensFamilyDoor(text: string): boolean {
   return Object.values(FAMILY_OFFERS).some((offer) => offer.intent.test(value));
 }
 
-/** Every skill a family door can open. */
-const FAMILY_SKILLS: ReadonlyArray<string> = Object.values(FAMILY_OFFERS).flatMap((offer) => [...offer.skills]);
-
 /**
  * One line per family, in the words a person uses, for the plain-chat prompt.
  *
@@ -337,8 +334,19 @@ export function chatSkillsIndex(): string {
   ].join("\n");
 }
 
-/** Everything this module may put in front of the planner. */
-export const OFFERED_SKILLS: ReadonlyArray<string> = [...FREE_SKILLS, ...MEDIA_SKILLS, ...FAMILY_SKILLS];
+/**
+ * Whether this build may put this skill in front of the planner at all.
+ *
+ * The registry answers, not a list. There used to be a hand-written allow-list here, and on 21 Dec it
+ * shipped a surface that dropped every skill while the door could name 92 of 195: 103 skills with no
+ * tool and no menu entry, silently, because a list has to be kept in step with the registry and nobody
+ * keeps it. Whether a skill costs money is not this function's question - the cost gate answers that at
+ * the moment a skill runs, with the sentence the person is meant to read.
+ */
+export function offeredSkill(id: string): boolean {
+  const key = String(id ?? "").trim();
+  return key.length > 0 && isSkillTool(key);
+}
 
 /** The planner tool for one skill, in the shape the loop and the executor both accept. */
 export function skillTool(skill: SkillSpec): AgentTool {
@@ -358,7 +366,7 @@ export function skillTool(skill: SkillSpec): AgentTool {
  */
 export const SKILL_STEP_LABELS: Record<string, string> = {
   ...Object.fromEntries(
-    SKILLS.filter((skill) => OFFERED_SKILLS.includes(skill.id)).map((skill) => [skill.id, skill.title]),
+    SKILLS.filter((skill) => offeredSkill(skill.id)).map((skill) => [skill.id, skill.title]),
   ),
   // The door is a step the person sees in the panel, so it gets a label like every other step
   // instead of "تنفيذ خطوة الوكيل".
@@ -370,9 +378,9 @@ export function freeSkillIds(): string[] {
   return FREE_SKILLS.filter((id) => isSkillTool(id));
 }
 
-/** Every skill the planner may be offered at all, free and media alike. */
+/** Every skill the door may name: the registry, because the registry is what the build can run. */
 export function offeredSkillIds(): string[] {
-  return OFFERED_SKILLS.filter((id) => isSkillTool(id));
+  return SKILLS.filter((skill) => offeredSkill(skill.id)).map((skill) => skill.id);
 }
 
 /**
@@ -385,6 +393,18 @@ export function offeredSkillIds(): string[] {
  */
 export function familySkillIds(family: string): string[] {
   const key = String(family ?? "").trim().toLowerCase();
+  if (!key) return [];
+  const named = namedFamilySkillIds(key);
+  // The rest of the namespace, in registry order. The hand-written list sets what a family offers first;
+  // it does not set what exists. gmail has eight named asks and twenty-two skills, and the fourteen it
+  // did not name were unreachable: no tool on the surface, and a door that refused the id.
+  const namespace = key === "documents" ? "document" : key;
+  const rest = offeredSkillIds().filter((id) => id.startsWith(`${namespace}.`) && !named.includes(id));
+  return [...named, ...rest];
+}
+
+/** The hand-written part of a family: what it offers first, and the order it offers it in. */
+function namedFamilySkillIds(key: string): string[] {
   if (key === "documents") return ["document.word", "document.pdf", "document.excel", "document.presentation"];
   if (key === "reading") return ["reading.link_summary", "reading.pdf_text"];
   if (key === "media") return [...MEDIA_SKILLS];
@@ -404,6 +424,11 @@ export function familyOfSkill(id: string): string | null {
   for (const family of doorFamilyNames()) {
     if (familySkillIds(family).some((entry) => entry.toLowerCase() === key)) return family;
   }
+  // A namespace the index does not list as a family: the id's own prefix is its family, and the door
+  // opens it the same way. This is what keeps "every runnable skill is reachable" true as the registry
+  // grows, without anyone remembering to add the name to a list.
+  const prefix = key.split(".")[0];
+  if (prefix && prefix !== key && offeredSkill(key) && familySkillIds(prefix).length > 0) return prefix;
   return null;
 }
 
@@ -411,7 +436,7 @@ export function familyOfSkill(id: string): string | null {
 export function familySkillTools(family: string): AgentTool[] {
   const tools: AgentTool[] = [];
   for (const id of familySkillIds(family)) {
-    if (!OFFERED_SKILLS.includes(id) || !isSkillTool(id)) continue;
+    if (!offeredSkill(id)) continue;
     const skill = getSkill(id);
     if (skill) tools.push(skillTool(skill));
   }

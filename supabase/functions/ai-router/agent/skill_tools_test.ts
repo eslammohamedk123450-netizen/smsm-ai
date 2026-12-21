@@ -18,7 +18,6 @@ import {
   familySkillTools,
   FREE_SKILLS,
   MEDIA_SKILLS,
-  OFFERED_SKILLS,
   offeredSkillIds,
   freeSkillIds,
   opensFamilyDoor,
@@ -26,7 +25,7 @@ import {
   skillTool,
   turnFeatureFor,
 } from "./skill_tools.ts";
-import { METERED_SKILLS, billingModeFor } from "../../_shared/skill_cost_gate.ts";
+import { METERED_SKILLS, billingModeFor, decideSkillGate } from "../../_shared/skill_cost_gate.ts";
 import { isSkillTool, getSkill } from "../skills/registry.ts";
 
 Deno.test("every offered name is a skill the dispatcher will actually run", () => {
@@ -34,27 +33,34 @@ Deno.test("every offered name is a skill the dispatcher will actually run", () =
   for (const id of offeredSkillIds()) {
     assertEquals(isSkillTool(id), true, `${id} would be offered but the executor cannot run it`);
     assert(getSkill(id) !== null, `${id} has no spec`);
-    assert(OFFERED_SKILLS.includes(id), `${id} is not in the allow-list`);
   }
   for (const id of MEDIA_SKILLS) {
     assertEquals(isSkillTool(id), true, `${id} would be offered but the executor cannot run it`);
   }
 });
 
-Deno.test("no family door opens a skill that spends, or one that is not ready", () => {
-  const offered = new Set(offeredSkillIds());
+Deno.test("a metered skill behind a door is refused by the cost gate, not hidden from it", () => {
+  // The rule is the owner's - a metered skill never runs in free mode - and the place that enforces it
+  // is the gate at the moment the skill runs, with a sentence the person is meant to read. Hiding a
+  // metered skill from the door is a second copy of the same rule, and the copy is what shipped a
+  // surface with 103 skills nobody could reach (21 Dec, v680). So: every id a family names is runnable,
+  // and every metered one is refused by the gate itself.
+  assert(Object.keys(METERED_SKILLS).length > 0, "no metered skill in the gate's table");
+  let meteredReachable = 0;
   for (const family of doorFamilyNames()) {
     for (const id of familySkillIds(family)) {
-      assert(offered.has(id), `${family} offers ${id}, which is not offered at all`);
       assertEquals(isSkillTool(id), true, `${family} offers ${id}, which the executor cannot run`);
-      // One source of truth for what is metered: the gate's own table, which mirrors
-      // `skill_billing_modes` in the database. A family door may offer only what the gate calls flat,
-      // because a metered skill behind a door is refused at run time with a sentence about a plan.
-      assertEquals(billingModeFor(id), "flat", `${family} offers the metered ${id}`);
+      if (billingModeFor(id) === "flat") {
+        assertEquals(decideSkillGate("free", id).allowed, true, `${id} is flat and the gate refuses it in free mode`);
+        continue;
+      }
+      meteredReachable += 1;
+      const answer = decideSkillGate("free", id);
+      assertEquals(answer.allowed, false, `${id} is metered and the gate would let it run in free mode`);
+      assert((answer.reasonAr ?? "").length > 10, `${id} is refused with no sentence to show`);
     }
   }
-  // The gate's table is not empty, or the assertion above proves nothing.
-  assert(Object.keys(METERED_SKILLS).length > 0, "no metered skill in the gate's table");
+  assert(meteredReachable > 0, "no metered skill is reachable, so this test proves nothing about the gate");
 });
 
 Deno.test("each offered tool carries a real schema and a step label the panel can show", () => {

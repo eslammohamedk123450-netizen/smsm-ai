@@ -28,7 +28,7 @@
 
 import { foldArabicCliticSpelling } from "../../_shared/arabic_normalize.ts";
 import type { AgentTool } from "./orchestrator.ts";
-import { FAMILY_SUMMARY, doorFamilyNames, familyOfSkill, familySkillTools, offeredSkillIds } from "./skill_tools.ts";
+import { FAMILY_SUMMARY, doorFamilyNames, familyOfSkill, familySkillIds, familySkillTools, offeredSkillIds } from "./skill_tools.ts";
 
 /** The families a door can open. Re-exported here because the door is the only caller that matters. */
 export { doorFamilyNames };
@@ -181,7 +181,10 @@ export function familyFromDoorInput(input: unknown): string | null {
   const direct = known.find((family) => family.toLowerCase().replace(/[\s_-]+/g, "") === key);
   if (direct) return direct;
   const alias = FAMILY_ALIASES[cleaned] ?? FAMILY_ALIASES[cleaned.replace(/^ال/, "")] ?? null;
-  return alias && known.includes(alias) ? alias : null;
+  if (alias && known.includes(alias)) return alias;
+  // A namespace the index does not list: the registry has skills under it, so the door can open it.
+  const namespace = cleaned.toLowerCase();
+  return familySkillIds(namespace).length > 0 ? namespace : null;
 }
 
 export type RouteSource = "none" | "door";
