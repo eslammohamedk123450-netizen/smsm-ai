@@ -4383,9 +4383,17 @@ export async function handleRequest(req: Request, turnClock: TurnClock = createT
     // في ماتش الأهلي امبارح» and «الدولار بكام النهاردة» came out with zero skill tools on the surface.
     // That list is gone, and so is the floor resolveRoute seeded from the same regexes: the door is the
     // one route to a skill, and the model takes it.
+    // The skills are not on this surface any more: the door is. Every skill this build can run is named
+    // in the door's menu, and the family arrives when the model asks for it, so the planner reads nine
+    // tools instead of 203. The flat list of every skill was the thing that made it answer in prose:
+    // 195 names with one line each, and a model that picks `respond` from that is not choosing against
+    // anything. A registry that failed to load leaves the skills where they were - a skills outage must
+    // not take the skill surface away with it.
+    const skillRegistry = await loadSkillRegistry();
+    const isSkillName = (name: string): boolean => Boolean(skillRegistry && skillRegistry.isSkillTool(name));
     const plannerSkills = [capabilityDoorTool()];
     const agentTools: AgentTool[] = [
-      ...dbTools.filter((tool) => !plannerSkills.some((skill) => skill.name === tool.name)),
+      ...dbTools.filter((tool) => !isSkillName(tool.name) && !plannerSkills.some((skill) => skill.name === tool.name)),
       ...plannerSkills,
       // No path carries facts in the prompt any more, so the tool that reaches them is offered on both:
       // the chat path gets the entries resolved for it, and the agent path can ask for more.
