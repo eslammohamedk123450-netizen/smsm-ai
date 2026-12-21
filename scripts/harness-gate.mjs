@@ -19,6 +19,10 @@
 
 import { readFile, writeFile, mkdir } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
+// The same rule the sentence uses, not a copy of it. Owner's finding, 21 Dec, the third time the two were
+// out of step: the gate's own copy matched a figure against any number anywhere on the page, and the year
+// inside «٢١ ديسمبر ٢٠٢٦» passed the reply the gate was written for.
+import { appearsAsNumber, normalizeNumber, priceFiguresIn } from "../supabase/functions/_shared/price_numbers.mjs";
 
 const URL_BASE = (process.env.SUPABASE_URL ?? "").replace(/\/+$/, "");
 const ANON = process.env.SUPABASE_ANON_KEY ?? "";
@@ -86,20 +90,24 @@ const CRITERIA = [
     blocking: true,
     todo: "todo-01MACBTMV23Z4E72XKME390JGR",
     verdict: async (reply, effectRows) => {
-      const said = (reply.match(/[\d٠-٩][\d٠-٩.,٬]*/gu) ?? []).map(digits).filter((value) => value.length >= 2);
-      const currency = /(جنيه|ج\.م|دولار|ريال|درهم|يورو|EGP|USD)/iu.test(reply);
-      if (said.length === 0 || !currency) {
-        // The sentence the price path serves when it had nothing it could read, named from its own row.
+      // The numbers the reply states as money, by the same rule the sentence uses - not every number in it.
+      const said = priceFiguresIn(reply);
+      if (said.length === 0) {
         const gate = effectRows.find((row) => /price_sentence_by_code/u.test(String(row.tool_name ?? "")));
-        const unreadable = gate ? /on_page=0\/[1-9]/u.test(String(gate.result ?? "")) : false;
-        return unreadable ? "no_readable_source" : "fail";
+        const reason = String(gate?.result ?? "");
+        // Three states, and two of them are not the criterion's business: no row carried a number at all
+        // (`on_page=0/0`, `no_figure_found`), or rows carried numbers and no page could be read
+        // (`on_page=0/N`, `no_readable_source`). Neither is "a figure that is not on its page".
+        if (/on_page=0\/0\b/u.test(reason)) return "no_figure_found";
+        if (/on_page=0\/[1-9]/u.test(reason)) return "no_readable_source";
+        return "fail";
       }
       const url = (reply.match(/https?:\/\/[^\s)\]"']+/u) ?? [])[0];
       if (!url) return "fail";
       const page = await pageText(url);
       if (!page.ok) return "fail";
-      const onPage = new Set((page.text.match(/[\d٠-٩][\d٠-٩.,٬]*/gu) ?? []).map(digits));
-      return said.some((value) => onPage.has(value)) ? "pass" : "fail";
+      const hay = normalizeNumber(page.text);
+      return said.some((value) => appearsAsNumber(hay, value)) ? "pass" : "fail";
     },
   },
   {
@@ -233,6 +241,8 @@ async function main() {
       ? (quotaShut ? "not measured (quota)" : "not measured")
       : verdict === "no_readable_source"
       ? "no number (no readable source)"
+      : verdict === "no_figure_found"
+      ? "no number (no row carried one)"
       : `fail${blockingFail ? " BLOCKING" : ""}`;
     const suffix = regression
       ? " REGRESSION"
@@ -266,7 +276,7 @@ async function main() {
     console.error(`  now:    ${result.run.reply.slice(0, 400)}`);
   }
   const known = results.filter((result) => result.verdict === "fail" && !result.regression && !result.blockingFail).map((result) => `${result.key}${result.todo ? ` (${result.todo})` : " (NO TODO NUMBER)"}`);
-  const unmeasured = results.filter((result) => result.verdict === "not_measured" || result.verdict === "no_readable_source").map((result) => `${result.key}=${result.verdict}`);
+  const unmeasured = results.filter((result) => ["not_measured", "no_readable_source", "no_figure_found"].includes(result.verdict)).map((result) => `${result.key}=${result.verdict}`);
   console.log(`criteria: ${results.filter((result) => result.passed).length}/${results.length} pass${known.length > 0 ? `, known failures: ${known.join(", ")}` : ""}${unmeasured.length > 0 ? `, not judged: ${unmeasured.join(", ")}` : ""}`);
   const blocking = results.filter((result) => result.blockingFail);
   if (regressions.length > 0 || blocking.length > 0) {

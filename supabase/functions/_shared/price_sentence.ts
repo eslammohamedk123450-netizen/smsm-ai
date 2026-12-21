@@ -15,6 +15,9 @@
 // Owner's ruling, 21 Dec: «مسار السعر مابيعديش على freshness_gate، والجملة بتتبنى من {الرقم، الوحدة،
 // المصدر، تاريخ المصدر}، واللي مالوش مصدر ميتقالش.»
 
+// One normaliser and one whole-number test, shared with the harness gate that judges the same sentence:
+// two copies of this rule are two rules, and the hour they disagree in is the hour a defect gets through.
+import { appearsAsNumber, normalizeNumber } from "./price_numbers.mjs";
 import { readableDate } from "./freshness.ts";
 import { collectSourceDates } from "./source_dates.ts";
 
@@ -55,49 +58,14 @@ export type PriceSentenceResult = {
   date: string | null;
 };
 
-/**
- * One normaliser, and every comparison goes through it: Arabic-Indic digits to ASCII, the Arabic decimal
- * separator to a full stop, and the thousands separators out. Measured 21 Dec by the owner on the live
- * replies: they are written in Arabic digits («٥٠٫٨٥», «٤١٠٠», «٥٧٩٠»), so a page normalised and a figure
- * that is not is a comparison that never matches in production and always matches in a Latin test.
- */
-const normalizeNumber = (value: string): string => String(value ?? "")
-  .replace(/[٠-٩]/gu, (digit) => String("٠١٢٣٤٥٦٧٨٩".indexOf(digit)))
-  .replace(/[۰-۹]/gu, (digit) => String("۰۱۲۳۴۵۶۷۸۹".indexOf(digit)))
-  .replace(/٫/gu, ".")
-  .replace(/[,٬\s]/gu, "")
-  .trim();
-
 /** A figure compared as its digits: 45,000 and 45000 are the same number written two ways. */
 const bare = (value: string): string => normalizeNumber(value);
 
 /**
- * The figure appears on the page as a number of its own.
+ * The source as a person reads it: the host, not the page title.
  *
- * A plain `includes` matched «٢٠» inside «2026-12-21», which is the whole of the defect the owner found:
- * the dollar answer served «20 جنيه» out of a date. So a hit counts only when the characters on both
- * sides of it are not digits.
- */
-const appearsAsNumber = (haystack: string, needle: string): boolean => {
-  if (needle.length === 0) return false;
-  const isDigit = (character: string): boolean => character.length === 1 && character >= "0" && character <= "9";
-  let from = 0;
-  for (;;) {
-    const at = haystack.indexOf(needle, from);
-    if (at < 0) return false;
-    const before = at > 0 ? haystack[at - 1] : "";
-    const after = haystack[at + needle.length] ?? "";
-    if (!isDigit(before) && !isDigit(after)) return true;
-    from = at + 1;
-  }
-};
-
-/**
- * The source as a person reads it.
- *
- * The host, not the page title: «الدولار يسجل 54.02 جنيه اليوم» is a headline about the number, and
- * naming it as the source tells the reader nothing about who stands behind it. The title is the fallback
- * only when the address does not parse, because an unnamed source is still better than no sentence.
+ * «الدولار يسجل 54.02 جنيه اليوم» is a headline about the number, and naming it as the source tells the
+ * reader nothing about who stands behind it. The title is the fallback only when the address does not parse.
  */
 const sourceNameOf = (row: PriceSentenceRow): string => {
   const url = String(row.url ?? "").trim();
@@ -111,21 +79,11 @@ const sourceNameOf = (row: PriceSentenceRow): string => {
 };
 
 /**
- * One figure with its source and the source's date.
- *
- * A row with no date gets no date and says so. Owner's rule, 21 Dec: a date is a fact like a price, and
- * the clock is not a source - so a page that states no date licenses no date, and the reader is told the
- * one thing that is true instead of being handed today's date wearing the page's name.
- */
-/**
  * The row's date as YYYY-MM-DD, or "" when the row states none this module can read.
  *
- * The published field arrives in whatever shape the search engine wrote it - `2026-12-20`, a full
- * timestamp with a `Z` or an offset, `20 Dec 2026`, `20/12/2026` - and `readableDate` passes through
- * anything that is not a plain date, which put `2026-12-20T10:00:00Z` inside an Arabic sentence. The one
- * reader for all of those shapes already exists in `source_dates.ts`; this path asks it rather than
- * growing a second parser. Owner's ruling, 21 Dec: no raw timestamp inside an Arabic sentence, and no
- * «بتاريخ غير معروف» - a date nobody can read is the no-date branch.
+ * The published field arrives in whatever shape the search engine wrote it; `source_dates.ts` is the one
+ * reader for those shapes, and `readableDate` passes through anything that is not a plain date - which put
+ * `2026-12-20T10:00:00Z` inside an Arabic sentence once. `clear` is the doubt flag for a numeric date.
  */
 const dateOf = (row: PriceSentenceRow): { date: string; clear: boolean } => {
   const found = collectSourceDates(String(row.published ?? ""))[0];
