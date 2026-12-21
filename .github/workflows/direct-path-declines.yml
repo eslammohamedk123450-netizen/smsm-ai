@@ -1,0 +1,33 @@
+name: direct-path declines
+
+# The fast path stopping is silent by design: a decline is a row in a table nothing reads, and the
+# path not being attempted writes no row at all. Measured 21 Dec - forty declines on 17 Dec and one to
+# fourteen a day after, found four days late by a person looking at that table for another reason.
+#
+# Hourly, and the alert goes to Sentry from the script itself. It does not go through the runner's
+# result: cron.job_run_details has no reader either, and a monitor whose failure lands in a second
+# place nobody reads has been built to shout into the empty room.
+on:
+  schedule:
+    - cron: '40 * * * *'
+  workflow_dispatch:
+
+jobs:
+  declines:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: the rule, on planted cases
+        run: node --test scripts/check-declines.test.mjs
+      - name: ask the table
+        env:
+          SUPABASE_PROJECT_REF: ${{ secrets.SUPABASE_PROJECT_REF }}
+          SUPABASE_MANAGEMENT_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          SENTRY_DSN: ${{ secrets.SENTRY_DSN }}
+        # 0 green, 2 red and reported, 3 could not decide, 4 red and the report failed. Every code but
+        # 0 fails the run, because "could not decide" is not a pass and the fourth is the loudest state
+        # there is: the check found the thing and the telling did not happen.
+        run: node scripts/check-declines.mjs
