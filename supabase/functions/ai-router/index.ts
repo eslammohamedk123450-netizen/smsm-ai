@@ -5491,7 +5491,16 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
           const query = String(input.query ?? "").trim();
           const topic = input.topic === "news" ? "news" : "general";
           const askedRange = String(input.time_range ?? "");
-          const timeRange = SEARCH_TIME_RANGES.has(askedRange) ? askedRange : null;
+          // A price is not news. Measured 21 Dec: the same query «سعر آيفون 17 برو 256 جيجا مصر» with
+          // time_range=week returned instagram, facebook, a French and a Brazilian and a German page;
+          // without it, the same query returned ahram, youmsof, masrawy, almasryalyoum and fawsil - and
+          // the source policy then kept five of six. Price pages are updated over months, so a one-week
+          // filter removes exactly the pages that carry the number. News keeps its range; a price
+          // question does not get one, and the page's own date is what the freshness rule measures.
+          const timeRange = searchTimeRange(askedRange, {
+            priceQuestion: egyptIntent?.kind === "price",
+            allowed: SEARCH_TIME_RANGES,
+          });
           // The same rule at the tool boundary: a query that is one generic word, or a word lifted
           // from the sentence with nothing added, is a planning failure and does not run.
           if (!isConcreteSearchQuery(query)) return { status: "failed", reason: "search_query_not_concrete" };
@@ -9067,6 +9076,7 @@ import { documentRefSentences, newestDocumentForConversation, readDocumentParts,
 import { dropSecondClock, ensureNotTodaysClause } from "./agent/single_date.ts";
 import { toolTiming, ToolStartQueue } from "./agent/tool_timing.ts";
 import { applyPolicyToSearchRows, nextSearchRefused, type SearchRow } from "./agent/search_policy_step.ts";
+import { searchTimeRange } from "../_shared/search_range.ts";
 import { recordDocumentFailure } from "../_shared/document_failure_record.ts";
 import { ensureFiguresCarryTheirLink, figuresMustHaveRows, figuresMustHaveRowsWithAttachments, PRICE_NO_LINKED_SOURCE_SENTENCE, stripEmptyParens, turnEvidenceRows, withUnconfirmedFigureNote } from "../_shared/price_answer.ts";
 import { isToolCallRejection, noToolsBody, shouldRetryEmptyAnswer, withNoToolsInstruction } from "./agent/provider_retry.ts";
