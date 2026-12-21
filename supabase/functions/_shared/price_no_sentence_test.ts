@@ -6,7 +6,9 @@ import { assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
 // instead, and it is written by the code, not left to a cut.
 
 const SENTENCE = "مفيش رقم سعر أقدر أنقله من مصدر، ومش هقول رقم من دماغي.";
-const hasSentence = (content: string) => /[\u0600-\u06FF]{8}/u.test(content.replace(/https?:\/\/\S+/gu, ""));
+// Letters, not a run of them: Arabic words are short, so a run of eight letters never appears in a real
+// sentence - the first version of this check would have failed every good reply.
+const hasSentence = (content: string) => (content.replace(/https?:\/\/\S+/gu, "").match(/[\u0600-\u06FF]/gu) ?? []).length >= 12;
 
 Deno.test("a reply that is only a link and a sources header has no sentence", () => {
   const body = "(https://fawsil.com/2026/12/iphone-17-price-egypt-december-2026.html)\n\nالمصادر:\n";

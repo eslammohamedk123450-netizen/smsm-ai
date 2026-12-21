@@ -7657,7 +7657,8 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
     // source policy kept five rows, the figure gate rewrote the sentence, the freshness band cut it, and
     // what the person got was «(url)» and a sources line. The sentence that says there is no figure is
     // the honest reply, and it is written here rather than left to a cut.
-    if (priceIntentThisTurn && !/[\u0600-\u06FF]{8}/u.test(content.replace(/https?:\/\/\S+/gu, ""))) {
+    const arabicLetters = (content.replace(/https?:\/\/\S+/gu, "").match(/[\u0600-\u06FF]/gu) ?? []).length;
+    if (priceIntentThisTurn && arabicLetters < 12) {
       await recordAnswerGate(
         "price_no_sentence",
         content,
