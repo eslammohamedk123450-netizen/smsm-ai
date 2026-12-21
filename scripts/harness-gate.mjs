@@ -50,8 +50,11 @@ const FAILED_ANSWER = /(مش قدرت|مش قادر|مقدرتش|مش هأدّي
 // effect reads this, not the words. Measured 21 Dec - the old criteria passed a promise with no file,
 // a wrong dollar price behind a fake link, and «I cannot help with that» as a greeting.
 async function effects(requestId) {
-  const sql = `select tool_name, left(coalesce(result::text, ''), 400) as result, left(coalesce(args::text, ''), 200) as args
-               from tool_execution_logs where args::jsonb->>'request_id' = '${requestId}' order by id`;
+  // The match is on the text, not on args::jsonb: one row whose args is not valid json makes the cast
+  // throw and the whole query fail, and every criterion then reads "no effect" for a reason that has
+  // nothing to do with the turn. A bad row is a row, not an explosion.
+  const sql = `select tool_name, left(coalesce(result::text, ''), 400) as result
+               from tool_execution_logs where args::text like '%${requestId}%' order by id`;
   const response = await admin(sql);
   const rows = response.ok ? await response.json() : [];
   return Array.isArray(rows) ? rows : [];

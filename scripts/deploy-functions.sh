@@ -72,7 +72,7 @@ fi
 # SKIPPED every time and the workflow would go green without checking anything. Owner's decision, 21 Dec.
 # This is the only path that publishes, so a harness that cannot run here stops the publish - it does not
 # pass for it.
-if [ "$fn" = "ai-router" ] && [ "${HARNESS_SKIP:-}" != "1" ]; then
+if [ "$fn" = "ai-router" ]; then
   for needed in HARNESS_ACCESS_TOKEN SUPABASE_MANAGEMENT_TOKEN HARNESS_USER_ID SUPABASE_URL SUPABASE_ANON_KEY; do
     if [ -z "$(eval "printf '%s' \"\${$needed:-}\"")" ]; then
       echo "refusing to deploy $fn: the harness needs $needed, and it is not set." >&2
@@ -159,10 +159,9 @@ gate_record_ok() {
   [ -n "$expected" ] && [ "$expected" -gt 0 ] || return 2
   gate_blob=$(git rev-parse "$ok_sha:scripts/gate.sh" 2>/dev/null) || return 2
   [ -n "$gate_blob" ] || return 2
-  # The record gained `skipped=` when step 15 landed, and this line went on refusing every publish:
-  # a guard that stops the deploy has to be fixed before anything else. The count is still required;
-  # a record that says a step was skipped is read, and the wrapper reports it - it does not pass for it.
-  grep -qE "GATE PASSED $ok_sha tree=$ok_tree gate=$gate_blob .* steps=$expected( skipped=[0-9]+)?$" "$ok_record" || return 1
+  # Strict again, by decision 21 Dec: the count is what the gate ran, and a record that says a step was
+  # skipped is exactly the lie the count exists to catch. No harness, no publish.
+  grep -qx "GATE PASSED $ok_sha tree=$ok_tree gate=$gate_blob .* steps=$expected" "$ok_record" || return 1
   return 0
 }
 
