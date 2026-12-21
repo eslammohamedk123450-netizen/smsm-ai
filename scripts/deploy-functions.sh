@@ -68,6 +68,24 @@ if [ "$need_gate" = "1" ]; then
     exit 1
   fi
 fi
+# The harness gate lives here, not in the gate, and not in CI: CI has no token, so a step there would be
+# SKIPPED every time and the workflow would go green without checking anything. Owner's decision, 21 Dec.
+# This is the only path that publishes, so a harness that cannot run here stops the publish - it does not
+# pass for it.
+if [ "$fn" = "ai-router" ] && [ "${HARNESS_SKIP:-}" != "1" ]; then
+  for needed in HARNESS_ACCESS_TOKEN SUPABASE_MANAGEMENT_TOKEN HARNESS_USER_ID SUPABASE_URL SUPABASE_ANON_KEY; do
+    if [ -z "$(eval "printf '%s' \"\${$needed:-}\"")" ]; then
+      echo "refusing to deploy $fn: the harness needs $needed, and it is not set." >&2
+      echo "  the harness is the only step that reads a reply; a publish without it is unchecked." >&2
+      exit 1
+    fi
+  done
+  echo "running the harness gate (four replies through the door, about two minutes)" >&2
+  if ! node "$(pwd)/scripts/harness-gate.mjs"; then
+    echo "refusing to deploy $fn: the harness is red on $short." >&2
+    exit 1
+  fi
+fi
 if [ ! -f "$record" ]; then
   echo "refusing to deploy $fn: no gate record for $short." >&2
   echo "run: scripts/gate.sh --rev $short --function $fn" >&2

@@ -401,7 +401,10 @@ step "the gate file survives an independent read" "$deno_bin" test -A --node-mod
 # that pass alone and fail together. A gate that is red on a clean tree teaches people to skip it,
 # which costs more than the minute it saves. The cost is 1m34s against 29s, and the three tests that
 # leak between files are a separate item to fix, not a reason to keep a red gate.
-step "every test under supabase/functions" "$deno_bin" test -A --node-modules-dir=auto supabase/functions/
+# Split, 21 Dec: one step ran 92-97 seconds and any runner that stops at 120 cut the whole gate. Two
+# steps, same coverage, neither near the ceiling.
+step "every test under supabase/functions/_shared" "$deno_bin" test -A --node-modules-dir=auto supabase/functions/_shared/
+step "every test under supabase/functions/ai-router" "$deno_bin" test -A --node-modules-dir=auto supabase/functions/ai-router/
 
 # 9. Every migration the snapshot records has a file in the tree. A rollback restores code, not the
 # database: on 17 Dec the v518 rollback took 20261217120000_work_log_is_the_founders out of the tree
@@ -421,19 +424,6 @@ step "every test under supabase/functions" "$deno_bin" test -A --node-modules-di
 # the history is repaired, which is how a guard gets skipped. Only a version missing beyond them is
 # red. An absent or empty snapshot is red, never green: "I could not see the list" is not "nothing is
 # missing", and that is the in=0/out=0 lesson in one line.
-# The harness gate: four replies a person would recognise, sent through the door, read the way he reads
-# them. It is the only step that needs the network and a token, so it runs when they are given and says
-# so when they are not - a step that stayed quiet about a missing token would be the shape this gate was
-# built to refuse. Wired 21 Dec after the owner found it written and connected to nothing.
-harness_gate() {
-  if [ "${HARNESS_ACCESS_TOKEN:-}" = "" ] || [ "${SUPABASE_MANAGEMENT_TOKEN:-}" = "" ] || [ "${HARNESS_USER_ID:-}" = "" ]; then
-    printf 'SKIPPED (no harness env: needs SUPABASE_URL, SUPABASE_ANON_KEY, HARNESS_ACCESS_TOKEN, SUPABASE_MANAGEMENT_TOKEN, HARNESS_USER_ID)\n'
-    return 3
-  fi
-  [ "$gate_function" = "ai-router" ] || { printf 'SKIPPED (not an ai-router publish)\n'; return 3; }
-  node scripts/harness-gate.mjs
-}
-
 migration_tree() {
   local snapshot="scripts/schema-migrations.txt" baseline="scripts/migration-tree-baseline.txt"
   local recorded tree_versions missing line version new=0 known=0
@@ -484,7 +474,6 @@ EOF
 }
 migration_summary="$(mktemp)"
 step "every migration the snapshot records has a file in the tree" migration_tree
-step "the harness gate: four replies through the door" harness_gate
 printf '   %s\n' "$(cat "$migration_summary" 2>/dev/null)"
 
 
