@@ -125,5 +125,8 @@ export function stripForeignLinks(
     if (!next.replace(/[\s:،,.!?\-–—()«»]+/g, "")) continue;
     kept.push(next.replace(/[ \t]{2,}/g, " ").trim());
   }
-  return kept.join("\n").trim();
+  // The hole the removal leaves is filled here, where it is made. Measured on v646 (`10acbf0d`):
+  // «مقدرتش أتأكد من سعر بتاريخ ٢٠ ديسمبر ().» reached the person, because stripEmptyParens runs
+  // earlier in the turn and this guard runs after it. A guard that makes a hole fills its own hole.
+  return kept.join("\n").replace(/\(\s*\)/gu, "").replace(/[ \t]{2,}/gu, " ").trim();
 }

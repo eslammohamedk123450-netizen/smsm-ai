@@ -172,16 +172,47 @@ const FRESH_TOKEN = new RegExp(
   "giu",
 );
 
+/**
+ * The date as a person reads it, in Arabic: «٢٠ ديسمبر», not «2026-12-20» inside an Arabic sentence.
+ * Owner's instruction, 21 Dec. An ISO date in Arabic prose reads as a machine's field, not a sentence.
+ */
+const ARABIC_MONTHS = ["يناير", "فبراير", "مارس", "أبريل", "مايو", "يونيو", "يوليو", "أغسطس", "سبتمبر", "أكتوبر", "نوفمبر", "ديسمبر"];
+const arabicDigits = (value: string): string => String(value).replace(/[0-9]/gu, (digit) => "٠١٢٣٤٥٦٧٨٩"[Number(digit)]);
+export const readableDate = (isoDate: string): string => {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/u.exec(String(isoDate ?? "").trim());
+  if (!match) return String(isoDate ?? "").trim();
+  const day = Number(match[3]);
+  const month = ARABIC_MONTHS[Number(match[2]) - 1];
+  if (!month || !(day >= 1 && day <= 31)) return String(isoDate ?? "").trim();
+  return `${arabicDigits(String(day))} ${month}`;
+};
+
+/** Does the sentence already name this day, in either form? A date said twice is the defect. */
+const namesDay = (sentence: string, isoDate: string): boolean => {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/u.exec(String(isoDate ?? "").trim());
+  if (sentence.includes(isoDate)) return true;
+  if (!match) return false;
+  const day = String(Number(match[3]));
+  const month = ARABIC_MONTHS[Number(match[2]) - 1];
+  if (!month) return false;
+  return new RegExp(`(?:${day}|${arabicDigits(day)})\\s*${month}`, "u").test(sentence);
+};
+
 export const dateFreshSentences = (content: string, sourceDate: string): { text: string; changed: boolean } => {
   const date = String(sourceDate ?? "").trim();
   if (!date) return { text: content, changed: false };
+  const said = readableDate(date);
   let changed = false;
   // The separators are kept as they were: this rule rewrites one word inside a sentence, and a split
   // that dropped the whitespace between sentences glued «للأسعار.» to the next word. Measured by the
   // first run of this file's own test.
   const parts = String(content ?? "").split(FRESH_SPLIT).map((part) => {
     if (!FRESH_CLAIM.test(part)) return part;
-    const replaced = part.replace(FRESH_TOKEN, `بتاريخ ${date}`);
+    // Owner's rule, 21 Dec: an insertion asks whether it is already there. Measured on v646: the model
+    // had written the date and this rule added it twice more, so one line carried the same day three
+    // times and read as a machine talking to itself.
+    if (namesDay(part, date)) return part;
+    const replaced = part.replace(FRESH_TOKEN, `بتاريخ ${said}`);
     if (replaced !== part) changed = true;
     return replaced;
   });
@@ -203,7 +234,10 @@ export type FreshnessClaimOutcome = {
 export function resolveFreshnessClaim(input: { content: string; sourceDate: string; ageDays: number; priceQuestion: boolean }): FreshnessClaimOutcome {
   const content = String(input.content ?? "");
   if (!(input.ageDays > 0) || !claimsFreshWording(content)) return { text: content, outcome: "clean" };
-  if (input.priceQuestion && input.ageDays <= 2) {
+  // Owner's ruling, 21 Dec: the band between two days and a month dates the sentence like the two-day
+  // band does. A date with the number is a complete fact; the cut protects nobody, it just leaves the
+  // person without a number. What withholds is a source a month old, or another market.
+  if (input.priceQuestion && input.ageDays < 30) {
     const dated = dateFreshSentences(content, input.sourceDate);
     if (dated.changed && !claimsFreshWording(dated.text)) return { text: dated.text, outcome: "dated" };
   }
