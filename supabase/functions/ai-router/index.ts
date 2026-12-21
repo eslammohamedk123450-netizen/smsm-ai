@@ -7657,8 +7657,15 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
     // source policy kept five rows, the figure gate rewrote the sentence, the freshness band cut it, and
     // what the person got was «(url)» and a sources line. The sentence that says there is no figure is
     // the honest reply, and it is written here rather than left to a cut.
-    const arabicLetters = (content.replace(/https?:\/\/\S+/gu, "").match(/[\u0600-\u06FF]/gu) ?? []).length;
-    if (priceIntentThisTurn && arabicLetters < 12) {
+    // The guard asks whether there is a figure to carry, not whether the reply is long. Measured 21 Dec
+    // on v668: «٥٠٫٨٥ جنيه» is nine characters, and the Arabic-Indic digits sit inside \u0600-\u06FF, so a
+    // letter count read a correct short answer as no answer and replaced it. What it measures, it says
+    // here: a currency figure is a number next to a currency word, and a reply that has one is served
+    // whatever its length.
+    const withoutLinks = content.replace(/https?:\/\/\S+/gu, "");
+    const arabicLetters = (withoutLinks.match(/[\u0621-\u064A]/gu) ?? []).length;
+    const hasCurrencyFigure = /[\d\u0660-\u0669][\d\u0660-\u0669.,٫]*\s*(?:جنيه|ج\.م|دولار|ريال|درهم|يورو|EGP|USD)/u.test(withoutLinks);
+    if (priceIntentThisTurn && !hasCurrencyFigure && arabicLetters < 12) {
       await recordAnswerGate(
         "price_no_sentence",
         content,
