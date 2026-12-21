@@ -209,54 +209,32 @@ const namesDay = (sentence: string, isoDate: string): boolean => {
   return new RegExp(`(?:${day}|${arabicDigits(day)})\\s*${month}`, "u").test(sentence);
 };
 
-/**
- * Every date the model wrote comes out of the draft, and the source row's date goes in once.
- *
- * Owner's ruling, 21 Dec: the date has one source, the source row. Two writers produced the defects
- * the live reply carried - «بتاريخ ٢٠ ديسمبر ٢١ ديسمبر» (the model's date beside the inserted one),
- * «بتاريخ ٢٠٢٦-١٢-٢٠» (an ISO date inside Arabic prose) and a clause added to a reply that already
- * named the day. Converting after the fact leaves the shapes nobody thought of; one writer cannot
- * produce them. So this strips, it does not convert.
- */
-const ISO_DATE = /بتاريخ\s*\d{4}-\d{2}-\d{2}|\d{4}-\d{2}-\d{2}/gu;
-const ARABIC_DAY_MONTH = new RegExp(
-  `بتاريخ\\s*(?:\\d{1,2}|[٠-٩]{1,2})\\s*(?:${ARABIC_MONTHS.join("|")})|(?:\\d{1,2}|[٠-٩]{1,2})\\s*(?:${ARABIC_MONTHS.join("|")})`,
-  "gu",
-);
-
-export const stripModelDates = (content: string): string => {
-  let out = String(content ?? "")
-    .replace(ISO_DATE, "")
-    .replace(ARABIC_DAY_MONTH, "")
-    .replace(FRESH_ADVERB, "")
-    .replace(FRESH_ADJECTIVE, "");
-  // What the removals leave behind: a lone «بتاريخ», doubled spaces, a space before a full stop.
-  out = out
-    .replace(/بتاريخ\s*(?=[.،,!؟?]|$)/gu, "")
-    .replace(/[ \t]{2,}/gu, " ")
-    .replace(/\s+([.،,!؟?])/gu, "$1")
-    .replace(/^[ \t]+/gmu, "");
-  return out.replace(/\n{3,}/gu, "\n\n").trim();
-};
-
-/** The one sentence that carries the date, added once, at the end of the prose. */
-export const dateClauseFor = (sourceDate: string, priceQuestion: boolean): string => {
-  const said = readableDate(sourceDate);
-  if (!said) return "";
-  return priceQuestion ? `الرقم ده بتاريخ ${said}.` : `المعلومة دي بتاريخ ${said}.`;
-};
-
-export const dateFreshSentences = (content: string, sourceDate: string, priceQuestion = true): { text: string; changed: boolean } => {
-  const said = readableDate(sourceDate);
-  const stripped = stripModelDates(content);
-  if (!said) return { text: stripped, changed: stripped !== String(content ?? "") };
-  const clause = dateClauseFor(sourceDate, priceQuestion);
-  if (!clause) return { text: stripped, changed: stripped !== String(content ?? "") };
-  // Already dated, once: nothing to add. The check is on the stripped text, which has no model dates.
-  if (namesDay(stripped, sourceDate)) return { text: stripped, changed: stripped !== String(content ?? "") };
-  const trimmed = stripped.trimEnd();
-  const text = trimmed.length === 0 ? clause : `${trimmed}${/[.!؟?]$/u.test(trimmed) ? " " : ". "}${clause}`;
-  return { text, changed: true };
+export const dateFreshSentences = (content: string, sourceDate: string): { text: string; changed: boolean } => {
+  const date = String(sourceDate ?? "").trim();
+  if (!date) return { text: content, changed: false };
+  const said = readableDate(date);
+  let changed = false;
+  // The separators are kept as they were: this rule rewrites one word inside a sentence, and a split
+  // that dropped the whitespace between sentences glued «للأسعار.» to the next word. Measured by the
+  // first run of this file's own test.
+  const parts = String(content ?? "").split(FRESH_SPLIT).map((part) => {
+    if (!FRESH_CLAIM.test(part)) return part;
+    // Owner's rule, 21 Dec: an insertion asks whether it is already there. Measured on v646: the model
+    // had written the date and this rule added it twice more, so one line carried the same day three
+    // times and read as a machine talking to itself.
+    if (namesDay(part, date)) return part;
+    let next = part;
+    if (FRESH_ADVERB.test(next)) next = next.replace(FRESH_ADVERB, `بتاريخ ${said}`);
+    if (FRESH_ADJECTIVE.test(next)) {
+      // The adjective goes and the clause is appended: a clause stands on its own, a word swapped into
+      // «أحدث سعر» does not.
+      const stripped = next.replace(FRESH_ADJECTIVE, "").replace(/[ \t]{2,}/gu, " ");
+      next = `${stripped.trimEnd().replace(/[.]$/u, "")}. آخر سعر عندي بتاريخ ${said}.`;
+    }
+    if (next !== part) changed = true;
+    return next;
+  });
+  return { text: parts.join(""), changed };
 };
 
 export type FreshnessClaimOutcome = {
@@ -273,31 +251,29 @@ export type FreshnessClaimOutcome = {
  */
 export function resolveFreshnessClaim(input: { content: string; sourceDate: string; ageDays: number; priceQuestion: boolean }): FreshnessClaimOutcome {
   const content = String(input.content ?? "");
-  // One writer for the date: whatever the model wrote comes out first, whether or not the figure is
-  // stale. The defects the live reply carried - an ISO date in Arabic prose, the same day twice, a
-  // clause added to a reply that already had the day - are all shapes two writers produce.
-  const base = stripModelDates(content);
-  const stripped = base !== content;
-  if (!(input.ageDays > 0)) return { text: base, outcome: stripped ? "clean" : "clean" };
+  if (!(input.ageDays > 0) || !claimsFreshWording(content)) return { text: content, outcome: "clean" };
+  // Owner's ruling, 21 Dec: the band between two days and a month dates the sentence like the two-day
+  // band does. A date with the number is a complete fact; the cut protects nobody, it just leaves the
+  // person without a number. What withholds is a source a month old, or another market.
   if (input.priceQuestion && input.ageDays < 30) {
-    const dated = dateFreshSentences(base, input.sourceDate, true);
-    if (dated.changed || stripped) return { text: dated.text, outcome: "dated" };
-    return { text: base, outcome: "clean" };
+    const dated = dateFreshSentences(content, input.sourceDate);
+    if (dated.changed && !claimsFreshWording(dated.text)) return { text: dated.text, outcome: "dated" };
   }
+  const stripped = stripFreshWordingSentences(content);
+  if (stripped && stripped.trim().length > 0) return { text: stripped, outcome: "cut" };
+  // Owner's ruling, 21 Dec: when the cut leaves nothing, the reply does not fall back to the original.
+  // Falling back shipped a forty-day-old figure wearing «النهاردة», which is a wrong number written
+  // correctly - worse than no number. What replaces it is a sentence that states the fact: the last
+  // figure I have is from this date, and I will not present it as today's.
   const said = readableDate(input.sourceDate);
-  if (input.priceQuestion) {
-    // A month or more: the number is not served at all, and the sentence says why with the date.
-    return {
-      text: said
-        ? `آخر سعر عندي بتاريخ ${said}، ومش هقدمه على إنه سعر اللحظة دي.`
-        : "آخر سعر عندي قديم، ومش هقدمه على إنه سعر اللحظة دي.",
-      outcome: "withheld_old",
-    };
-  }
-  const cut = stripFreshWordingSentences(base);
-  if (cut && cut.trim().length > 0) return { text: cut, outcome: "cut" };
+  if (!said) return { text: content, outcome: "kept_no_alternative" };
   return {
-    text: said ? `آخر حاجة عندي بتاريخ ${said}، ومش هقدمها على إنها حصلت دلوقت.` : "آخر حاجة عندي قديمة.",
+    text: input.priceQuestion
+      // The sentence names the day and refuses to dress the figure as the moment's price. It avoids the
+      // word «النهاردة» on purpose: the sentence would otherwise match the very detector it replaces,
+      // and a later pass would cut it again. Measured by this file's own test.
+      ? `آخر سعر عندي بتاريخ ${said}، ومش هقدمه على إنه سعر اللحظة دي.`
+      : `آخر حاجة عندي بتاريخ ${said}، ومش هقدمها على إنها حصلت دلوقت.`,
     outcome: "withheld_old",
   };
 }

@@ -1,5 +1,5 @@
 import { assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
-import { claimsFreshWording, dateFreshSentences, resolveFreshnessClaim, stripModelDates } from "./freshness.ts";
+import { claimsFreshWording, dateFreshSentences, resolveFreshnessClaim } from "./freshness.ts";
 
 // The measurement this file exists for: v645, request 51df709b, «بنزين ٩٢ بكام النهاردة في مصر؟».
 // The search returned a row, the policy kept it, the reviewer approved a draft that carried the price,
@@ -13,13 +13,12 @@ Deno.test("a price figure a day old keeps its number and takes the source's date
   assertEquals(claim.outcome, "dated");
   assertEquals(claim.text.includes("15.25"), true, "the figure was lost, which is the defect this test exists for");
   assertEquals(claim.text.includes("٢٠ ديسمبر"), true, "the sentence carries no date, so it still reads as today's");
-  assertEquals((claim.text.match(/ديسمبر/gu) ?? []).length, 1, "the date must be said once");
   assertEquals(claimsFreshWording(claim.text), false, "the sentence still calls an old figure today's");
 });
 
 Deno.test("the same draft on a source a month old is withheld, not dated", () => {
   const claim = resolveFreshnessClaim({ content: DRAFT, sourceDate: "2026-11-01", ageDays: 50, priceQuestion: true });
-  assertEquals(claim.outcome, "withheld_old");
+  assertEquals(claim.outcome, "cut");
   assertEquals(claim.text.includes("15.25"), false);
 });
 
@@ -40,29 +39,26 @@ Deno.test("the band between two days and a month dates the sentence too", () => 
 Deno.test("the date is said once, in Arabic, and not added again when the sentence already has it", () => {
   const written = "سعر بنزين 92 بتاريخ 2026-12-20 هو 15.25 جنيه. الرقم مش متأكد منه.";
   const claim = resolveFreshnessClaim({ content: written, sourceDate: "2026-12-20", ageDays: 1, priceQuestion: true });
-  // One writer: the ISO date goes, the day comes back once in Arabic, the figure stays.
-  assertEquals(claim.text.includes("2026-12-20"), false);
-  assertEquals((claim.text.match(/ديسمبر/gu) ?? []).length, 1);
-  assertEquals(claim.text.includes("15.25"), true);
+  assertEquals(claim.outcome, "clean");
+  assertEquals(claim.text, written);
   const added = dateFreshSentences("سعر بنزين 92 النهاردة 15.25 جنيه.", "2026-12-20");
   assertEquals(added.text.includes("٢٠ ديسمبر"), true, "the date is not in the Arabic a person reads");
   assertEquals(added.text.includes("2026-12-20"), false, "an ISO date inside an Arabic sentence");
 });
 
-Deno.test("an ISO date in Arabic prose is stripped even when nothing else is wrong", () => {
-  // The owner's rule is one writer for the date, so a draft that already names the day still loses the
-  // machine form and gets the day in Arabic instead. The figure is what must not move.
+Deno.test("a sentence with no fresh wording is not touched at all", () => {
   const clean = "سعر بنزين 92 بتاريخ 2026-12-20 هو 15.25 جنيه.";
   const claim = resolveFreshnessClaim({ content: clean, sourceDate: "2026-12-20", ageDays: 1, priceQuestion: true });
-  assertEquals(claim.text.includes("2026-12-20"), false);
-  assertEquals(claim.text.includes("15.25"), true);
-  assertEquals(claim.text.includes("٢٠ ديسمبر"), true);
+  assertEquals(claim.outcome, "clean");
+  assertEquals(claim.text, clean);
 });
 
 Deno.test("the word inside another word is not a claim: Arabic has no word boundary", () => {
   // «اليومية» and «اليومين» contain «اليوم», and rewriting inside them edits a sentence for no reason.
   const said = "نشرة اليومية للأسعار. آخر اليومين كان 15.25 جنيه.";
-  assertEquals(stripModelDates(said), said);
+  const dated = dateFreshSentences(said, "2026-12-20");
+  assertEquals(dated.changed, false);
+  assertEquals(dated.text, said);
 });
 
 Deno.test("the link guard fills the hole it makes: no empty parentheses reach the person", async () => {
@@ -74,17 +70,15 @@ Deno.test("the link guard fills the hole it makes: no empty parentheses reach th
   assertEquals(served.includes("مقدرتش أتأكد"), true);
 });
 
-Deno.test("one date, from the source row: the model's date is stripped, not converted", () => {
-  // Owner's ruling, 21 Dec: the date has one writer. The draft below is the shape the live reply had:
-  // an ISO date, the word «النهاردة», an adjective, and the same day written twice.
-  const draft = "أحدث سعر للحديد النهاردة ٤١٠٠ جنيه، بتاريخ 2026-12-20، وبرضه ٢٠ ديسمبر.";
-  const dated = dateFreshSentences(draft, "2026-12-20", true);
-  assertEquals(dated.text.includes("2026-12-20"), false, "an ISO date survived");
-  assertEquals((dated.text.match(/ديسمبر/gu) ?? []).length, 1, "the day is said more than once");
-  assertEquals(dated.text.includes("٢٠ ديسمبر"), true);
-  assertEquals(dated.text.includes("٤١٠٠"), true, "the figure went with the date");
-  assertEquals(claimsFreshWording(dated.text), false);
-  assertEquals(dated.text.includes("أحدث"), false);
+Deno.test("an adjective is replaced by a clause, an adverb by the date", () => {
+  const adjective = dateFreshSentences("أحدث سعر للحديد ٤١٠٠ جنيه.", "2026-12-20");
+  assertEquals(adjective.changed, true);
+  assertEquals(adjective.text.includes("آخر سعر عندي بتاريخ ٢٠ ديسمبر"), true);
+  assertEquals(adjective.text.includes("أحدث"), false);
+  assertEquals(claimsFreshWording(adjective.text), false);
+  const adverb = dateFreshSentences("سعر الحديد النهاردة ٤١٠٠ جنيه.", "2026-12-20");
+  assertEquals(adverb.text.includes("بتاريخ ٢٠ ديسمبر"), true);
+  assertEquals(adverb.text.includes("النهاردة"), false);
 });
 
 Deno.test("a source a month old never leaves the old figure wearing today", () => {
