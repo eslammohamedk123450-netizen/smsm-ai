@@ -238,13 +238,24 @@ async function main() {
   for (const criterion of CRITERIA) {
     const run = await turn(criterion.says);
     run.reply = scrub(run.reply);
+    // A turn that never reached the build is not evidence about the build. Measured 21 Dec, three times in
+    // one night: the probe token expired, every reply came back empty, and the gate printed RED for a build
+    // nobody had asked anything. 401/403/429 are the request not arriving; 5xx is the build receiving it and
+    // failing, which is a real fault and stays a fail.
+    const transport = run.status === 401 || run.status === 403 || run.status === 429
+      ? "not_measured"
+      : run.status >= 500
+      ? "fail"
+      : null;
     const failed = FAILED_ANSWER.test(run.reply);
     const effectRows = await effects(run.request_id);
     // A criterion with `verdict` answers in three ways instead of two: pass, fail, or a state that is not a
     // judgement at all (`no_readable_source`, `not measured`). A state that is not a judgement is not a pass
     // and not a failure, and it may not hide a regression either.
     const quotaShut = Boolean(criterion.quota) && criterion.quota.test(run.reply);
-    const verdict = quotaShut
+    const verdict = transport
+      ? transport
+      : quotaShut
       ? "not_measured"
       : criterion.verdict
       ? await criterion.verdict(run.reply, effectRows)
@@ -261,6 +272,8 @@ async function main() {
       verdict,
       regression,
       blockingFail,
+      blocking: Boolean(criterion.blocking),
+      http_status: run.status,
       todo: criterion.todo ?? null,
       before,
       run: { ...run, effects: effectRows.map((row) => ({ tool_name: row.tool_name })) },
@@ -291,7 +304,13 @@ async function main() {
   if (updateBaseline) {
     const next = { updated_at: new Date().toISOString(), reason: reason.trim(), criteria: {} };
     for (const result of results) {
-      next.criteria[result.key] = { passed: result.passed, describe: result.describe };
+      next.criteria[result.key] = {
+        passed: result.passed,
+        describe: result.describe,
+        // The reply, not only the boolean: a REGRESSION line that says "before: (no baseline reply)" asks
+        // for trust it does not offer. 400 characters, the same window the line prints.
+        reply: result.run.reply.slice(0, 400),
+      };
     }
     await writeFile(BASELINE_PATH, `${JSON.stringify(next, null, 1)}\n`);
     console.log(`baseline written: ${Object.entries(next.criteria).map(([key, value]) => `${key}=${value.passed ? "pass" : "fail"}`).join(" ")}`);
@@ -309,6 +328,20 @@ async function main() {
   const unmeasured = results.filter((result) => ["not_measured", "no_readable_source", "no_figure_found"].includes(result.verdict)).map((result) => `${result.key}=${result.verdict}`);
   console.log(`criteria: ${results.filter((result) => result.passed).length}/${results.length} pass${known.length > 0 ? `, known failures: ${known.join(", ")}` : ""}${unmeasured.length > 0 ? `, not judged: ${unmeasured.join(", ")}` : ""}`);
   const blocking = results.filter((result) => result.blockingFail);
+  // The third outcome, and the one this file was missing: a run where nothing was judged. Without it the
+  // token fix turns a false RED into a false GREEN - the caller writes "green" on exit 0, and a green row
+  // for a build nobody measured is worse than a red one, because a red at least gets looked at.
+  const unjudgedVerdicts = ["not_measured", "no_readable_source", "no_figure_found"];
+  const blockingUnjudged = results.filter((result) => result.blocking && unjudgedVerdicts.includes(result.verdict));
+  const allUnjudged = results.length > 0 && results.every((result) => unjudgedVerdicts.includes(result.verdict));
+  if (allUnjudged || blockingUnjudged.length > 0) {
+    const why = allUnjudged
+      ? "every criterion was not measured"
+      : `a blocking criterion was not measured: ${blockingUnjudged.map((result) => `${result.key}=${result.verdict} (http ${result.http_status})`).join(", ")}`;
+    console.error(`gate NOT JUDGED: ${why}`);
+    console.error("  the build was not measured, and this is not a pass and not a failure");
+    process.exit(3);
+  }
   if (regressions.length > 0 || blocking.length > 0) {
     if (regressions.length > 0) console.error(`gate RED on: ${regressions.map((result) => `${result.key} (${result.describe})`).join(", ")}`);
     if (blocking.length > 0) console.error(`gate RED on blocking: ${blocking.map((result) => `${result.key} (todo ${result.todo ?? "MISSING"}) - ${result.describe}`).join(", ")}`);

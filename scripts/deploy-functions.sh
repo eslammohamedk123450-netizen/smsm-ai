@@ -301,7 +301,9 @@ if $cli functions deploy "$fn" --project-ref "$project" --yes --use-api; then
       *)
         printf '%s %s v%s not_judged(exit %s)\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$short" "$live_version" "$harness_rc" >> "$(pwd)/docs/harness-verdicts.md"
         echo "harness: NOT JUDGED (exit $harness_rc) - $fn is serving v$live_version unmeasured." >&2
-        exit 0 ;;
+        # 3, not 0. Owner's ruling, 22 Dec: "not judged" is neither green nor red, and an exit 0 here made
+        # a publish that was never measured look like a pass to everything downstream.
+        exit 3 ;;
     esac
   fi
   exit 0
