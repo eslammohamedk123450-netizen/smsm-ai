@@ -31,6 +31,9 @@ export type PriceSentenceRow = { url: string; title: string; published: string }
  * invent one. It is not «مفيش رقم سعر أقدر أنقله من مصدر» - that one is for a turn that searched and
  * had no page at all; this one is about the number, and it is served on the price path itself.
  */
+/** The whole page check, all pages together. */
+export const PRICE_PAGE_BUDGET_MS = 6000;
+
 export const PRICE_NO_FIGURE_SENTENCE =
   "مفيش رقم سعر موثوق في المصادر اللي رجعت، ومش هقول رقم من دماغي.";
 
@@ -52,8 +55,42 @@ export type PriceSentenceResult = {
   date: string | null;
 };
 
+/**
+ * One normaliser, and every comparison goes through it: Arabic-Indic digits to ASCII, the Arabic decimal
+ * separator to a full stop, and the thousands separators out. Measured 21 Dec by the owner on the live
+ * replies: they are written in Arabic digits («٥٠٫٨٥», «٤١٠٠», «٥٧٩٠»), so a page normalised and a figure
+ * that is not is a comparison that never matches in production and always matches in a Latin test.
+ */
+const normalizeNumber = (value: string): string => String(value ?? "")
+  .replace(/[٠-٩]/gu, (digit) => String("٠١٢٣٤٥٦٧٨٩".indexOf(digit)))
+  .replace(/[۰-۹]/gu, (digit) => String("۰۱۲۳۴۵۶۷۸۹".indexOf(digit)))
+  .replace(/٫/gu, ".")
+  .replace(/[,٬\s]/gu, "")
+  .trim();
+
 /** A figure compared as its digits: 45,000 and 45000 are the same number written two ways. */
-const bare = (value: string): string => String(value ?? "").replace(/[,٬\s]/gu, "").trim();
+const bare = (value: string): string => normalizeNumber(value);
+
+/**
+ * The figure appears on the page as a number of its own.
+ *
+ * A plain `includes` matched «٢٠» inside «2026-12-21», which is the whole of the defect the owner found:
+ * the dollar answer served «20 جنيه» out of a date. So a hit counts only when the characters on both
+ * sides of it are not digits.
+ */
+const appearsAsNumber = (haystack: string, needle: string): boolean => {
+  if (needle.length === 0) return false;
+  const isDigit = (character: string): boolean => character.length === 1 && character >= "0" && character <= "9";
+  let from = 0;
+  for (;;) {
+    const at = haystack.indexOf(needle, from);
+    if (at < 0) return false;
+    const before = at > 0 ? haystack[at - 1] : "";
+    const after = haystack[at + needle.length] ?? "";
+    if (!isDigit(before) && !isDigit(after)) return true;
+    from = at + 1;
+  }
+};
 
 /**
  * The source as a person reads it.
@@ -190,31 +227,45 @@ export async function figuresOnTheirPage(input: {
   rows: readonly PriceSentenceRow[];
   /** The page behind a url as text, or null when it does not open. */
   readPage: (url: string) => Promise<string | null>;
+  /**
+   * The whole page check's budget, not one page's. Five pages fetched one after another inside a turn is
+   * five round trips on the turn's own clock; the owner's ruling of 21 Dec is a single cap for all of
+   * them, and a page that misses it gives no figure rather than holding the turn open.
+   */
+  budgetMs?: number;
 }): Promise<PriceSentenceFigure[]> {
-  const known = new Set((input.rows ?? []).map((row) => String(row?.url ?? "").trim()).filter((url) => url.length > 0));
-  const pages = new Map<string, string | null>();
-  const kept: PriceSentenceFigure[] = [];
-  for (const figure of input.figures ?? []) {
-    const url = String(figure?.url ?? "").trim();
-    const value = bare(String(figure?.value ?? ""));
-    if (!url || !known.has(url) || value.length === 0) continue;
-    if (!pages.has(url)) {
-      let text: string | null = null;
-      try {
-        text = await input.readPage(url);
-      } catch {
-        text = null;
-      }
-      pages.set(url, text);
+  const budgetMs = Number(input.budgetMs ?? PRICE_PAGE_BUDGET_MS);
+  const rows = (input.rows ?? []).filter((row) => String(row?.url ?? "").trim().length > 0);
+  const known = new Set(rows.map((row) => String(row.url).trim()));
+  const wanted = (input.figures ?? [])
+    .map((figure) => ({ figure, url: String(figure?.url ?? "").trim(), value: bare(String(figure?.value ?? "")) }))
+    .filter((entry) => entry.url.length > 0 && known.has(entry.url) && entry.value.length > 0);
+  if (wanted.length === 0) return [];
+  // The pages are fetched together, under one deadline for all of them: a page that is still open when the
+  // budget runs out gives no figure, and the turn is not held open waiting for it.
+  const urls = [...new Set(wanted.map((entry) => entry.url))];
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  const expired = new Promise<null>((resolve) => {
+    timer = setTimeout(() => resolve(null), budgetMs);
+  });
+  const fetchOne = async (url: string): Promise<string | null> => {
+    try {
+      return await input.readPage(url);
+    } catch {
+      return null;
     }
-    const page = pages.get(url) ?? null;
+  };
+  const settled = await Promise.all(
+    urls.map(async (url) => [url, await Promise.race([fetchOne(url), expired])] as const),
+  );
+  if (timer !== null) clearTimeout(timer);
+  const pages = new Map<string, string | null>(settled);
+  const kept: PriceSentenceFigure[] = [];
+  for (const entry of wanted) {
+    const page = pages.get(entry.url) ?? null;
     if (page === null) continue;
-    // The page's digits, read the way the figure was: Arabic-Indic to ASCII, separators out. A page that
-    // states the figure to more places than the snippet quoted still carries it.
-    const hay = String(page)
-      .replace(/[٠-٩]/gu, (digit) => String("٠١٢٣٤٥٦٧٨٩".indexOf(digit)))
-      .replace(/[,٬\s]/gu, "");
-    if (hay.includes(value)) kept.push(figure);
+    // The page's digits, read the way the figure was, and the figure has to be a number of its own.
+    if (appearsAsNumber(normalizeNumber(page), entry.value)) kept.push(entry.figure);
   }
   return kept;
 }

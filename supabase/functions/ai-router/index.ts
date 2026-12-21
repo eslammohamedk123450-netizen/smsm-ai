@@ -7160,6 +7160,9 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
         rows,
         readPage: (url) => readPricePage(url, fetch as unknown as Parameters<typeof readPricePage>[1]),
       });
+      // The pages are fetched inside the turn, so their time is on the turn's clock: marked here so the
+      // timing summary names it, and bounded inside figuresOnTheirPage (one budget for all the pages).
+      turnClock.mark("price_pages");
       const composed = withheldBy !== null
         ? buildPriceSentence({ figures: [], rows: [] })
         : buildPriceSentence({ figures: onTheirPage, rows });

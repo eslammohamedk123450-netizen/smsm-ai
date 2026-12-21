@@ -213,3 +213,68 @@ Deno.test("a figure whose page is not in the rows is never fetched", async () =>
   assertEquals(kept.length, 0);
   assertEquals(asked, 0);
 });
+
+Deno.test("an Arabic figure on an Arabic page matches: the live shape, not a Latin example", async () => {
+  // The owner's measurement, 21 Dec: every live reply is written in Arabic digits («٥٠٫٨٥», «٤١٠٠»,
+  // «٥٧٩٠»), so a suite that only tests Latin numbers is green about a comparison that never runs.
+  const kept = await figuresOnTheirPage({
+    figures: [{ value: "٥٠٫٨٥", url: ROW.url }],
+    rows: [ROW],
+    readPage: async () => "<p>سعر الدولار ٥٠٫٨٥ جنيه للبيع</p>",
+  });
+  assertEquals(kept.length, 1);
+  // And the two shapes cross: an Arabic figure on a page written in Latin digits is the same number.
+  const crossed = await figuresOnTheirPage({
+    figures: [{ value: "٥٤٫٠٢", url: ROW.url }],
+    rows: [ROW],
+    readPage: async () => "<p>سعر الدولار 54.02 جنيه</p>",
+  });
+  assertEquals(crossed.length, 1);
+});
+
+Deno.test("a figure is a number of its own: «٢٠» is not inside «2026-12-21»", async () => {
+  // This is the defect the owner named: «٢٠» matched inside the date and the dollar answer served «20 جنيه».
+  const kept = await figuresOnTheirPage({
+    figures: [{ value: "٢٠", url: ROW.url }],
+    rows: [ROW],
+    readPage: async () => "<p>آخر تحديث 2026-12-21 — سعر الدولار غير معلن</p>",
+  });
+  assertEquals(kept.length, 0);
+  // A page that does state 20 on its own keeps it.
+  const stated = await figuresOnTheirPage({
+    figures: [{ value: "20", url: ROW.url }],
+    rows: [ROW],
+    readPage: async () => "<p>الحد الأدنى 20 جنيه</p>",
+  });
+  assertEquals(stated.length, 1);
+});
+
+Deno.test("one budget for all the pages: a page that never opens gives no figure and does not hold the turn", async () => {
+  const kept = await figuresOnTheirPage({
+    figures: [{ value: "54.02", url: ROW.url }],
+    rows: [ROW],
+    readPage: () => new Promise<string | null>(() => {}),
+    budgetMs: 120,
+  });
+  assertEquals(kept.length, 0);
+});
+
+Deno.test("the pages are fetched together, not one after another", async () => {
+  const urls = ["https://a.example/1", "https://b.example/2", "https://c.example/3"];
+  let inFlight = 0;
+  let peak = 0;
+  const kept = await figuresOnTheirPage({
+    figures: urls.map((url, index) => ({ value: String(50 + index), url })),
+    rows: urls.map((url) => ({ url, title: "t", published: "2026-12-20" })),
+    readPage: async () => {
+      inFlight += 1;
+      peak = Math.max(peak, inFlight);
+      await new Promise((resolve) => setTimeout(resolve, 40));
+      inFlight -= 1;
+      return "السعر 50 و51 و52 جنيه";
+    },
+    budgetMs: 1000,
+  });
+  assertEquals(peak, 3);
+  assertEquals(kept.length, 3);
+});
