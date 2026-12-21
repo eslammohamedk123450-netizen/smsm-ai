@@ -7653,6 +7653,19 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
     // it (sse_answer.ts -> finalizeReply -> serveAnswer); this door stores `content` itself, so the
     // same removal runs here, on the text that is stored and returned.
     content = stripModelMarkers(content);
+    // A price answer with no sentence is not an answer. Measured 21 Dec on v667, turn 83155bd9: the
+    // source policy kept five rows, the figure gate rewrote the sentence, the freshness band cut it, and
+    // what the person got was «(url)» and a sources line. The sentence that says there is no figure is
+    // the honest reply, and it is written here rather than left to a cut.
+    if (priceIntentThisTurn && !/[\u0600-\u06FF]{8}/u.test(content.replace(/https?:\/\/\S+/gu, ""))) {
+      await recordAnswerGate(
+        "price_no_sentence",
+        content,
+        PRICE_NO_LINKED_SOURCE_SENTENCE,
+        "the reply carried no sentence after the guards; the sentence that says there is no figure is served",
+      );
+      content = PRICE_NO_LINKED_SOURCE_SENTENCE;
+    }
     // A tool that refused and said something to the person has already answered. Measured 21 Dec:
     // calendar.list_events returned «محتاج تربط حساب جوجل كالندر بتاعك الأول… اربطه من صفحة الربط اللي
     // هبعتهالك», and the reply served «اللي كان هيتقال هنا مش مضمون». The sentence is not summarised
