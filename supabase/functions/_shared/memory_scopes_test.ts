@@ -363,6 +363,18 @@ Deno.test("a memory that came out of a test conversation never reaches the block
   assertEquals(read.person.map((memory) => memory.id), ["m-tanta"]);
 });
 
+Deno.test("a real conversation whose first message says harness still reaches the block", async () => {
+  // The reviewer's measurement on 21 Dec: the writer stopped reading titles, and this lock still did,
+  // so a memory was written and dropped on every read. Both locks read `is_test` and nothing else.
+  const supabase = fakeProvenanceStore(
+    [{ id: "m-harness", content: "بيشتغل على الharness الجديد بتاع الفريق", kind: "fact", importance: 4 }],
+    [{ id: "m-harness", source_ref: REAL_CONVERSATION, tags: null }],
+    [{ id: REAL_CONVERSATION, title: "إيه رأيك في الharness الجديد؟", is_test: false }],
+  );
+  const read = await readMemoryContext(supabase as any, "user-1", "الharness الجديد");
+  assertEquals(read.person.map((memory) => memory.id), ["m-harness"]);
+});
+
 Deno.test("a row marked as a probe's never reaches the block either", async () => {
   // The three rows written on 15 Dec have no source at all, so the conversation check cannot see
   // them; the marker is what keeps them out.
