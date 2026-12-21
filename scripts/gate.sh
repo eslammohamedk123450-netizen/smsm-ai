@@ -115,8 +115,9 @@ step() {
   local started=$SECONDS
   local code=0
   out="$(cd "$tree" && "$@" 2>&1)" || code=$?
-  if [ "$code" = "3" ]; then
-    # 3 is the step saying it did not run: a step that cannot run is not a step that passed, and the
+  if [ "$code" = "4" ]; then
+    # 4 is the step saying it did not run (3 belongs to deploy-functions.sh, where it means "published and
+    # the row is missing": one exit code, one meaning, in one directory): a step that cannot run is not a step that passed, and the
     # record names it so a green cannot be read as fifteen.
     skipped=$((skipped + 1))
     skipped_names="${skipped_names}${name}

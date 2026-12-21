@@ -15,6 +15,13 @@
 set -euo pipefail
 . "$(dirname "$0")/gate-record.sh"
 cd "$(dirname "$0")/.." || exit 1
+# jq builds the ledger row's body. Without it the first query is empty, the script carries on, the row is
+# never written and the publish exits 3 - the same failure, later and wearing the wrong name.
+if ! command -v jq >/dev/null 2>&1; then
+  echo "refusing to deploy: jq is not installed, and the ledger row is built with it." >&2
+  echo "  a publish whose row cannot be written is not a publish." >&2
+  exit 2
+fi
 
 fn="${1:?usage: deploy-functions.sh <function-name> [--rev <rev>] [--rollback]}"
 shift || true

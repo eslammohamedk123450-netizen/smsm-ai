@@ -12,6 +12,8 @@
 // the database is a failed step she reads, not the end of his turn.
 
 import { readDocumentParts, newestDocumentForConversation } from "./document_store.ts";
+import { searchTimeRange } from "./search_range.ts";
+import { SEARCH_TIME_RANGES } from "./tavily.ts";
 import { rememberAccountMemoryResult } from "./account_memory.ts";
 import { readTavilyApiKey, runWebSearch, windowDaysForRange } from "./tavily.ts";
 import { labelledSearchBlock } from "./source_quality.ts";
@@ -75,6 +77,11 @@ export interface ToolSurfaceDeps {
   client: any;
   /** The account's search key, resolved once per turn and only when a search is asked for. */
   searchKey?: () => Promise<string | null>;
+  /**
+   * Whether this turn asks the price of something. The search rule needs it: a price question runs with
+   * no time window, because a one-week filter removes exactly the pages that carry the number.
+   */
+  priceQuestion?: boolean;
   /**
    * The account's own date, so "today" means his today and not the server's. Optional: a caller without
    * it behaves exactly as before, and the date sentence is simply never owed.
@@ -153,7 +160,14 @@ export function directLoopTools(deps: ToolSurfaceDeps): LoopTool[] {
     async run(args): Promise<LoopToolResult> {
       const query = String(args.query ?? "").trim();
       if (!query) return { ok: false, code: "empty_query", sentence: "مفيش كلمة أدور بيها" };
-      const range = typeof args.time_range === "string" ? args.time_range : null;
+      // The same rule as the planner path, from one place: a price question runs with no window.
+      // Measured 21 Dec - the fix landed in index.ts only, and the direct loop went on sending the
+      // week the model asked for, which is the shape that returned instagram and foreign shops.
+      const askedRange = typeof args.time_range === "string" ? args.time_range : null;
+      const range = searchTimeRange(askedRange, {
+        priceQuestion: deps.priceQuestion === true,
+        allowed: SEARCH_TIME_RANGES,
+      });
       let key: string | null = null;
       try {
         key = deps.searchKey ? await deps.searchKey() : null;

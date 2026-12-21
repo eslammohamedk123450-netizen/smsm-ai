@@ -68,14 +68,17 @@ corrects_sql=null
 [ "$corrects" -gt 0 ] && corrects_sql=$corrects
 
 esc() { printf '%s' "$1" | sed "s/'/''/g"; }
-# The id comes from the sequence, never from max(id)+1: two publishes in the same second computed the
-# same next id and one of them lost its row. The sequence is set to max(id) first, because rows written by
-# hand carried explicit ids and left it behind.
-query "select setval('deploy_log_id_seq', greatest((select coalesce(max(id),0) from deploy_log), 1)) as v" > /dev/null
+# The dry run stops here, before anything that touches the table: the comment above says it prints and
+# does not write, and a setval under it was a write.
 if [ "$dry" = "1" ]; then
   echo "deploy-row --dry-run: would write slug=$slug sha=$sha version=$version corrects=$corrects_sql bytes=$ezbr note=$note"
   exit 0
 fi
+
+# The id comes from the sequence, never from max(id)+1: two publishes in the same second computed the
+# same next id and one of them lost its row. The sequence is set to max(id) first, because rows written by
+# hand carried explicit ids and left it behind.
+query "select setval('deploy_log_id_seq', greatest((select coalesce(max(id),0) from deploy_log), 1)) as v" > /dev/null
 result=$(query "insert into deploy_log (slug, sha, version, lane, note, deployed_at, corrects_version, ezbr_sha256) values ('$(esc "$slug")', '$(esc "$sha")', $version, '$(esc "$lane")', '$(esc "$note")', now(), $corrects_sql, '$ezbr') returning id")
 case "$result" in
   *'"id"'*) echo "deploy-row: row written for $slug v$version ($sha), bytes $ezbr"; exit 0 ;;

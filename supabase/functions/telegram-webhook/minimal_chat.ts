@@ -18,6 +18,7 @@
  */
 
 import type { AgentAnswer, AgentDeps, AgentInput } from "./agent.ts";
+import { detectEgyptIntent } from "../_shared/egypt_grounding.ts";
 import { searchRowsFrom, sourcesLine } from "../_shared/sources_line.ts";
 import type { FetchLike } from "./telegram_api.ts";
 import { fingerprintAiRequest } from "../_shared/ai_request_idempotency.ts";
@@ -1684,6 +1685,10 @@ async function askMinimalChatTurn(
         serviceRoleKey: deps.config.serviceRoleKey,
         fetchImpl,
       }),
+      // The same rule the router applies: a price question searches with no time window. Without it this
+      // path went on sending the week the model asked for, which is the shape that returned instagram and
+      // foreign shops for an Egyptian price question.
+      priceQuestion: detectEgyptIntent(input.message ?? "")?.kind === "price",
     });
     // The work door is a tool, not something called after the reply: the row exists before she can
     // write a sentence about a delivery. Without a door on this surface there is no tool and no work.
