@@ -41,12 +41,12 @@ export const FAILURE_SENTENCES: Readonly<Record<string, string>> = {
   invalid_decision: "فهمت الطلب، بس مقدرتش أرتّبه في خطوة أنفّذها، فمش هبعتلك رد من غير تنفيذ. جرّب تقوله بطريقة تانية أو قسّمه لخطوتين.",
   planner_failed: "ما قدرتش أرتّب خطوات الطلب، فمش هديك جواب من غير تنفيذ.",
   agent_incomplete: "الطلب ما اكتملش، فمش هديك جواب ناقص.",
+  turn_deadline: "الطلب خد وقت أطول من المتاح، فوقفت قبل ما يبقى معايا رد كامل أبعتهولك.",
   model_no_response: "مفيش رد جه في الوقت المتاح، فمفيش جواب أقدر أديه.",
   model_timeout: "الرد اتأخر أكتر من الوقت المتاح، فمش هبعتلك نص ناقص.",
   stream_error: "الرد اتقطع وأنا بكتبه، فمش هبعتلك نص ناقص.",
   stream_incomplete: "الرد اتقطع وأنا بكتبه، فمش هبعتلك نص ناقص.",
   stream_finalize_error: "الرد اتقطع وأنا ببعته، فمش هبعتلك نص ناقص.",
-  review_rejected: "اللي اتكتب مكنش مبني على حاجة أتأكد منها، فمش هبعته.",
   // The reviewer passed the draft and the claim guard still withheld it: a sentence claimed an act
   // with nothing behind it, and taking that sentence out left nothing. Its own sentence, because the
   // reviewer did not refuse this reply - saying it did is the row lying about its own cause.
@@ -60,7 +60,6 @@ export const FAILURE_SENTENCES: Readonly<Record<string, string>> = {
   // The turn ran out of wall clock. Its own reason, because the fix is a different one: max_steps is
   // the model taking too many steps, this is the turn taking too long. Measured 19 Dec: a turn whose
   // third planner call never returned left the person on a typing indicator with no row anywhere.
-  turn_deadline: "الطلب خد وقت أطول من المتاح، فوقفت قبل ما يبقى معايا رد كامل أبعتهولك.",
 };
 
 /**
@@ -81,11 +80,13 @@ export const LIVE_SOURCE_ENDING_CODES: ReadonlySet<string> = new Set([
   "planner_failed",
   "agent_incomplete",
   // The answer stage refusing what was written
-  "review_rejected",
   "claim_stripped_unrepaired",
   "answer_leaked_identifier",
   "answer_denied_held_evidence",
   "evidence_denial",
+  // A rejected draft ends a live-fact turn the same way: the answer needed a source and did not get
+  // one it could stand on. It speaks in its own words and is still an ending here.
+  "review_rejected",
   // The model or the stream giving out
   "model_no_response",
   "model_timeout",
@@ -122,7 +123,10 @@ export function failureSentenceFor(
   // Only a cause with a sentence of its own is re-attributed. A code that falls back to the pressure
   // line has nothing to say about work, so it keeps saying nothing.
   if (options.completedWork === true && COMPLETED_WORK_SENTENCES[key]) return COMPLETED_WORK_SENTENCES[key];
-  return FAILURE_SENTENCES[key] ?? PRESSURE_ANSWER;
+  // A cause that speaks in OWNED_SENTENCES speaks at this door too. Without the middle term the two
+  // doors disagreed: `turn_deadline` had a sentence in this table and showed the one sentence at the
+  // other, which is how a sentence can exist and never be read.
+  return FAILURE_SENTENCES[key] ?? OWNED_SENTENCES[key] ?? PRESSURE_ANSWER;
 }
 
 /**
@@ -136,11 +140,9 @@ export const PRESSURE_CODES: ReadonlySet<string> = new Set([
   // is a failure of the turn itself, and the person can do nothing about it but send the message
   // again - which is exactly what this list is for. Its own sentence still comes from
   // FAILURE_SENTENCES above, because failureSentenceFor reads that table first.
-  "turn_deadline",
   // A search that returned only refused pages is a failure of the search, not of the execution: the
   // turn did what it was asked and the pages were not trustworthy. Classifying it as an execution
   // failure makes the health counters lie about which part broke.
-  "search_no_trusted_source",
   "model_catalog_unavailable",
   "model_health_unavailable",
   "suly_profile_unavailable",
@@ -150,10 +152,16 @@ export const PRESSURE_CODES: ReadonlySet<string> = new Set([
   "planner_failed",
   "unknown_tool",
   "agent_incomplete",
+  // It speaks through failureSentenceFor, which has a second variant for a turn that completed part of
+  // the work; the classification here is what makes that ending a known one.
+  "turn_deadline",
+  // A search that returned only refused pages is a failure of the search, not of the execution: the
+  // turn did what it was asked and the pages were not trustworthy. It speaks through
+  // UNTRUSTED_SOURCES_ANSWER at the ending and stays here so the health counters read it as a search.
+  "search_no_trusted_source",
   // A tool arrived without the content it needs. Nothing was attempted, so the sentence says what was
   // missing and offers the retry; the loop stops after naming the field once instead of re-firing it.
   "missing_required_input",
-  "review_rejected",
   // A draft the reviewer approved, withheld because a claim in it had nothing behind it and the claim
   // took the whole reply. Same reason as review_rejected for the sentence: nothing the person did.
   "claim_stripped_unrepaired",
@@ -301,6 +309,19 @@ export const OWNED_SENTENCES: Readonly<Record<string, string>> = {
   // someone the server was under pressure because they pressed stop. It is a code with its own words
   // now, in the same table as the other honest endings.
   client_cancelled: "الطلب اتوقف بناءً على طلبك.",
+  // The eight causes `suly_turn_failures` recorded on 21 Dec. Each says what happened and the one
+  // thing he can do about it. `turn_deadline` keeps the wording this table already used for it and
+  // gains the half it was missing.
+  review_rejected:
+    "اللي اتكتب مكنش مبني على حاجة أتأكد منها، فمش هبعته. اسألني عن جزء أصغر وأنا أجاوبك من اللي أتأكدت منه.",
+  reviewer_no_verdict:
+    "الرد اتكتب، بس التأكيد اللي محتاجه مارجعش، فمش هبعته وأنا مش متأكدة منه. اسألني تاني وأنا أجاوبك من حاجة أتأكدت منها.",
+  figure_unsupported:
+    "الرد كان فيه رقم مالقيتش له مصدر أقدر أتأكد منه، فمش هبعته برقم مش متأكدة منه. ابعتلي اللينك أو المصدر وأنا أقولك الرقم اللي فيه.",
+  asked_for_secrets:
+    "مش هبعتلك كلمة سر ولا مفتاح في الرسالة دي، لأن أي حد يشوفها يقدر يستخدمه. سيبها في الخزنة وأنا أستخدمها من هناك.",
+  review_skipped_freshness_retry:
+    "اللي كان هيتكتب ممكن يكون قديم، فوقفت قبل ما أبعته. اسألني تاني وأنا أجاوبك من أحدث حاجة أقدر أوصلها.",
 };
 
 /** The codes that speak for themselves instead of showing the one sentence. */

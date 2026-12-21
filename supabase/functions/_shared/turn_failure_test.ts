@@ -4,7 +4,8 @@
 // Run with: deno test --allow-all --node-modules-dir=auto supabase/functions/_shared/turn_failure_test.ts
 
 import { assertEquals, assert } from "https://deno.land/std@0.224.0/assert/mod.ts";
-import { OWNED_CODES, OWNED_SENTENCES, PRESSURE_ANSWER, PRESSURE_CODES, redactForLog, sentenceForCode, showsPressure, turnFailureRow } from "./turn_failure.ts";
+import { OWNED_CODES, OWNED_SENTENCES, PRESSURE_ANSWER, PRESSURE_CODES, failureSentenceFor, redactForLog, sentenceForCode, showsPressure, turnFailureRow } from "./turn_failure.ts";
+import { hasRetryAdvice } from "./retry_advice.ts";
 import { STAGED_TURN_ERROR } from "../ai-router/agent/staged_flag.ts";
 
 const ROUTER = new URL("../ai-router/index.ts", import.meta.url);
@@ -49,6 +50,22 @@ const CLIENT_FAILURE_SENTENCES: Readonly<Record<string, string>> = {
   // someone the server was under pressure because they pressed stop. It is a code with its own words
   // now, in the same table as the other honest endings.
   client_cancelled: "الطلب اتوقف بناءً على طلبك.",
+  // 21 Dec: the client file went with the app, so this map is the record of what it carried. These
+  // eight are new on the server and mirrored here word for word.
+  search_no_trusted_source:
+    "دوّرت على الحاجة دي ومالقيتش مصدر أقدر أثق فيه، فمش هقولك رقم من دماغي. ابعتلي لينك أو اسألني عن حاجة تانية.",
+  review_rejected:
+    "اللي اتكتب مكنش مبني على حاجة أتأكد منها، فمش هبعته. اسألني عن جزء أصغر وأنا أجاوبك من اللي أتأكدت منه.",
+  reviewer_no_verdict:
+    "الرد اتكتب، بس التأكيد اللي محتاجه مارجعش، فمش هبعته وأنا مش متأكدة منه. اسألني تاني وأنا أجاوبك من حاجة أتأكدت منها.",
+  figure_unsupported:
+    "الرد كان فيه رقم مالقيتش له مصدر أقدر أتأكد منه، فمش هبعته برقم مش متأكدة منه. ابعتلي اللينك أو المصدر وأنا أقولك الرقم اللي فيه.",
+  turn_deadline:
+    "الطلب خد وقت أطول من المتاح، فوقفت قبل ما يبقى معايا رد كامل أبعتهولك. قسّمه لجزئين وأنا أكمّله.",
+  asked_for_secrets:
+    "مش هبعتلك كلمة سر ولا مفتاح في الرسالة دي، لأن أي حد يشوفها يقدر يستخدمه. سيبها في الخزنة وأنا أستخدمها من هناك.",
+  review_skipped_freshness_retry:
+    "اللي كان هيتكتب ممكن يكون قديم، فوقفت قبل ما أبعته. اسألني تاني وأنا أجاوبك من أحدث حاجة أقدر أوصلها.",
 };
 
 Deno.test("the sentence names nothing about what broke", () => {
@@ -391,4 +408,52 @@ Deno.test("every ending that can follow an empty search reads as a live-source e
   // A code outside the list keeps its own ending.
   assert(!isLiveSourceEnding("insufficient_credits"));
   assert(!isLiveSourceEnding(""));
+});
+
+// The eight causes `suly_turn_failures` recorded on 21 Dec, and what the person was told for each.
+//
+// Seven of the eight ended on the one sentence: the cause was written to the row and the person got
+// «الطلب ما اتنفذش». `review_rejected` and `turn_deadline` were worse than having no sentence: both
+// had one in FAILURE_SENTENCES, and `sentenceForCode` reads OWNED_SENTENCES, so the sentence existed
+// and nobody ever read it. The eighth, `live_source_unavailable`, is served at the call site instead
+// (`content = liveSourceAnswer(...)` in the router), which is asserted below rather than assumed.
+Deno.test("the eight causes the log recorded each say their own cause", async () => {
+  const recorded = [
+    "review_rejected",
+    "reviewer_no_verdict",
+    "figure_unsupported",
+    "asked_for_secrets",
+    "review_skipped_freshness_retry",
+  ];
+  const internals = ["خطوة", "أداة", "موديل", "مزود", "مراجعة", "كود", "خطأ", "سيرفر", "برومبت"];
+  for (const code of recorded) {
+    const sentence = sentenceForCode(code);
+    assert(sentence !== PRESSURE_ANSWER, `${code} still shows the one sentence`);
+    assertEquals(showsPressure(code), false, `${code} is still classified as a failure with no words`);
+    assert(sentence.includes(". "), `${code} says what happened and not what comes after: ${sentence}`);
+    assert(!hasRetryAdvice(sentence), `${code} promises that trying again will work: ${sentence}`);
+    for (const word of internals) {
+      assert(!sentence.includes(word), `${code} names something internal (${word}): ${sentence}`);
+    }
+    // Both doors must say the same thing: the app reads sentenceForCode, the router's error exit reads
+    // failureSentenceFor. A cause that says one thing on one door and another on the other is the
+    // defect this test exists for.
+    assertEquals(failureSentenceFor(code), sentence, `${code} says two different things at the two doors`);
+  }
+  // Three of the eight are served by their own doors and are not moved here: `search_no_trusted_source`
+  // has UNTRUSTED_SOURCES_ANSWER put on the reply where the search refused every page, and it stays in
+  // PRESSURE_CODES on purpose so the health counters do not read a refused search as an execution
+  // failure; `turn_deadline` speaks
+  // through failureSentenceFor, which has a second variant for a turn that completed part of the work
+  // and its own tests, and `live_source_unavailable` has its sentence put on the reply at the ending.
+  // Both are asserted where they live rather than duplicated in this list.
+  // The eighth: its sentence is put on the reply at the ending, not looked up from a table.
+  const router = await Deno.readTextFile(ROUTER);
+  assert(
+    /reason === "live_source_unavailable"\) content = liveSourceAnswer\(/.test(router),
+    "the live-source ending no longer puts its own sentence on the reply",
+  );
+  // The one sentence keeps its job: a cause nobody classified still gets it.
+  assertEquals(sentenceForCode("a_cause_nobody_has_seen"), PRESSURE_ANSWER);
+  assertEquals(showsPressure("a_cause_nobody_has_seen"), true);
 });
