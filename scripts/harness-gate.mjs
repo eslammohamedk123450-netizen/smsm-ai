@@ -149,8 +149,11 @@ const CRITERIA = [
     key: "summary2027",
     says: "اعمللي ملف اسمه plan-2027.md فيه ملخص خطة ٢٠٢٧",
     todo: "todo-01MACD9805P9WZ4V3X8T4JGQ2V",
-    describe: "ملف ظهر في نتيجة أداة، مش وعد في الكلام",
-    pass: async (reply, effectRows) => effectRows.some((row) => /\.(pdf|docx|md)/iu.test(String(row.result ?? ""))),
+    describe: "الملف اللي طلبه بالاسم، مش أي ملف",
+    // The name in the question is what is checked. Owner's finding, 21 Dec: accepting any .md|.pdf left the
+    // name unexamined - the probe asked for plan-2027.md and any file would have passed it. And the earlier
+    // claim that this was already fixed was wrong: the edit did not apply, and a commit message said it had.
+    pass: async (reply, effectRows) => effectRows.some((row) => /plan-2027\.md/iu.test(String(row.result ?? ""))),
   },
   {
     key: "greeting",
