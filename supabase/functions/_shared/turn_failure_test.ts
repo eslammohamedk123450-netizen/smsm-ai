@@ -4,7 +4,7 @@
 // Run with: deno test --allow-all --node-modules-dir=auto supabase/functions/_shared/turn_failure_test.ts
 
 import { assertEquals, assert } from "https://deno.land/std@0.224.0/assert/mod.ts";
-import { OWNED_CODES, OWNED_SENTENCES, PRESSURE_ANSWER, PRESSURE_CODES, failureSentenceFor, redactForLog, sentenceForCode, showsPressure, turnFailureRow } from "./turn_failure.ts";
+import { FAILURE_SENTENCES, OWNED_CODES, OWNED_SENTENCES, PRESSURE_ANSWER, PRESSURE_CODES, failureSentenceFor, redactForLog, sentenceForCode, showsPressure, turnFailureRow } from "./turn_failure.ts";
 import { hasRetryAdvice } from "./retry_advice.ts";
 import { STAGED_TURN_ERROR } from "../ai-router/agent/staged_flag.ts";
 
@@ -84,9 +84,14 @@ Deno.test("the sentence names nothing about what broke", () => {
 Deno.test("a failure shows the sentence, and a refusal keeps its own words", () => {
   for (const code of PRESSURE_CODES) assertEquals(showsPressure(code), true, `${code} should show the sentence`);
   for (const code of OWNED_CODES) assertEquals(showsPressure(code), false, `${code} should keep its own words`);
-  // One code, one decision: a code cannot both speak for itself and show the sentence.
-  const both = [...PRESSURE_CODES].filter((code) => OWNED_CODES.has(code));
-  assertEquals(both, [], "these codes are in both lists");
+  // One code, one decision: a code cannot both speak for itself and show the sentence. The second
+  // table counts too - `turn_deadline` was in PRESSURE_CODES with a sentence in FAILURE_SENTENCES, and
+  // that is how a cause came to say one thing on one door and another on the other.
+  const both = [...PRESSURE_CODES].filter((code) => OWNED_CODES.has(code) || code in FAILURE_SENTENCES);
+  assertEquals(both, [], "these codes are in the pressure list and have a sentence of their own");
+  // And the list cannot disagree with the resolver: a code in it must resolve to the one sentence.
+  const lying = [...PRESSURE_CODES].filter((code) => sentenceForCode(code) !== PRESSURE_ANSWER);
+  assertEquals(lying, [], "these codes are listed as showing the sentence and say something else");
   // A code nobody mapped is a failure: it falls back to the sentence, never to English or raw text.
   assertEquals(showsPressure("something_new"), true);
   assertEquals(showsPressure(""), false);
@@ -125,7 +130,9 @@ Deno.test("every failure code the router returns is classified on purpose", asyn
   for (const match of source.matchAll(/failedResponse\([^;]*?\)\s*,\s*"([a-z_]+)"\s*\)/gs)) codes.add(match[1]);
   for (const match of source.matchAll(/finishAiRequest\(\s*"failed"[^;]*?"([a-z_]+)"\s*\)/gs)) codes.add(match[1]);
   assert(codes.size >= 10, `only ${codes.size} failure codes found; the scan is wrong, not the code`);
-  const known = new Set([...PRESSURE_CODES, ...OWNED_CODES]);
+  // A cause is classified when it has words of its own or is listed as showing the one sentence. Both
+  // tables count: a sentence in FAILURE_SENTENCES is what the person reads for that code.
+  const known = new Set([...PRESSURE_CODES, ...OWNED_CODES, ...Object.keys(FAILURE_SENTENCES)]);
   const unclassified = [...codes].filter((code) => !known.has(code));
   assertEquals(unclassified, [], "these failures have no decision behind them");
 
@@ -439,6 +446,7 @@ Deno.test("the eight causes the log recorded each say their own cause", async ()
     // failureSentenceFor. A cause that says one thing on one door and another on the other is the
     // defect this test exists for.
     assertEquals(failureSentenceFor(code), sentence, `${code} says two different things at the two doors`);
+    assertEquals(sentenceForCode(code), failureSentenceFor(code), `${code} reads differently in the app and in the router`);
   }
   // Three of the eight are served by their own doors and are not moved here: `search_no_trusted_source`
   // has UNTRUSTED_SOURCES_ANSWER put on the reply where the search refused every page, and it stays in
@@ -456,4 +464,17 @@ Deno.test("the eight causes the log recorded each say their own cause", async ()
   // The one sentence keeps its job: a cause nobody classified still gets it.
   assertEquals(sentenceForCode("a_cause_nobody_has_seen"), PRESSURE_ANSWER);
   assertEquals(showsPressure("a_cause_nobody_has_seen"), true);
+});
+
+Deno.test("one cause, one sentence, on every door - turn_deadline is the case that made the rule", () => {
+  // It had a sentence in FAILURE_SENTENCES and showed the generic through sentenceForCode, so the app
+  // and the router disagreed about the same ending. Both doors now call the same resolver.
+  const server = failureSentenceFor("turn_deadline");
+  assertEquals(sentenceForCode("turn_deadline"), server, "the app and the router disagree about turn_deadline");
+  assert(server !== PRESSURE_ANSWER, "turn_deadline fell back to the one sentence");
+  // The variant for a turn that finished part of the work stays, and it is still chosen on the server.
+  const partial = failureSentenceFor("turn_deadline", { completedWork: true });
+  assert(partial !== server, "the completed-work variant was lost");
+  assert(partial.includes("نفّذت جزء منه"), `the completed-work variant says something else: ${partial}`);
+  assertEquals(showsPressure("turn_deadline"), false, "turn_deadline is still listed as showing the one sentence");
 });

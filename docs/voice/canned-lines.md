@@ -8,7 +8,13 @@ The fourth column is the point of the table. **A sentence states one fact about 
 to put in that column, it is a sentence that should not be sent.
 
 **The rule:** a new sentence is added to this table in the same publish that adds it, and a sentence that is in the code
-and not in this table fails `supabase/functions/ai-router/canned_lines_doc_test.ts` - which is gate step 8. The table is read
+and not in this table fails `supabase/functions/ai-router/canned_lines_doc_test.ts` - which is gate step 8.
+
+**Before you add a sentence for a cause, check that the cause is not already speaking somewhere else.** On 21 Dec five
+causes had no words and seven were being answered with the generic line; three of those seven already spoke at their own
+door - a call site that puts its sentence on the reply, or the failure exit's own table - and a fourth, `review_rejected`,
+had a sentence written and never read. A sentence that exists and is not wired is worse than no sentence, because whoever
+reads the table believes it is live. The table is read
 from the code, not from memory: the test compares both directions, so an edited sentence has to be edited here too.
 
 Line numbers are as of 19 Dec 2026 and drift; the test matches on the sentence, not the line.

@@ -101,6 +101,26 @@ export function isLiveSourceEnding(code: string | null | undefined): boolean {
   return LIVE_SOURCE_ENDING_CODES.has(String(code ?? "").trim());
 }
 
+/**
+ * The one resolution every door uses.
+ *
+ * A cause speaks in exactly one table, and both doors read the same table through this function: the
+ * server's failure exit and the client's code-to-sentence map. They used to read different tables, so
+ * `turn_deadline` said one thing to the router and another to the app, and `review_rejected`'s sentence
+ * was written and never read. The person sees one reply, so there is one answer.
+ *
+ * `completedWork` is the one exception and it stays where it was: a turn that finished part of the work
+ * before it ran out of time has its own variant, and it is chosen here so the client cannot lose it.
+ */
+function resolveSentence(
+  code: string | null | undefined,
+  options: { completedWork?: boolean } = {},
+): string {
+  const key = String(code ?? "").trim();
+  if (options.completedWork === true && COMPLETED_WORK_SENTENCES[key]) return COMPLETED_WORK_SENTENCES[key];
+  return OWNED_SENTENCES[key] ?? FAILURE_SENTENCES[key] ?? PRESSURE_ANSWER;
+}
+
 /** The sentence for a failure code, or the one sentence when the cause has none of its own. */
 /**
  * The sentence for a turn that failed after it had already done part of the work.
@@ -119,14 +139,7 @@ export function failureSentenceFor(
   code: string | null | undefined,
   options: { completedWork?: boolean } = {},
 ): string {
-  const key = String(code ?? "").trim();
-  // Only a cause with a sentence of its own is re-attributed. A code that falls back to the pressure
-  // line has nothing to say about work, so it keeps saying nothing.
-  if (options.completedWork === true && COMPLETED_WORK_SENTENCES[key]) return COMPLETED_WORK_SENTENCES[key];
-  // A cause that speaks in OWNED_SENTENCES speaks at this door too. Without the middle term the two
-  // doors disagreed: `turn_deadline` had a sentence in this table and showed the one sentence at the
-  // other, which is how a sentence can exist and never be read.
-  return FAILURE_SENTENCES[key] ?? OWNED_SENTENCES[key] ?? PRESSURE_ANSWER;
+  return resolveSentence(code, options);
 }
 
 /**
@@ -134,6 +147,11 @@ export function failureSentenceFor(
  * did or chose, and nothing they could act on if we named it.
  */
 export const PRESSURE_CODES: ReadonlySet<string> = new Set([
+  // A code that has a sentence of its own is not here. Both doors resolve a cause through
+  // resolveSentence, so the sentence is what a person reads for it, and `showsPressure` is defined
+  // against that same function. The 21 Dec prune removed fifteen codes that had a sentence written
+  // for them and were listed here as if they did not: the sentence existed and was never read, which
+  // is worse than no sentence at all.
   // The turn ran out of its own wall clock (agent/turn_budget.ts). It belongs here and not in
   // OWNED_CODES: OWNED_CODES is the table the client mirrors word for word, and the app is no longer
   // in this repo, so adding a code there would claim a client carries a sentence no client has. This
@@ -148,31 +166,19 @@ export const PRESSURE_CODES: ReadonlySet<string> = new Set([
   "suly_profile_unavailable",
   "profile_context_unavailable",
   "chat_route_unavailable",
-  "model_no_response",
-  "planner_failed",
-  "unknown_tool",
-  "agent_incomplete",
   // It speaks through failureSentenceFor, which has a second variant for a turn that completed part of
   // the work; the classification here is what makes that ending a known one.
-  "turn_deadline",
   // A search that returned only refused pages is a failure of the search, not of the execution: the
   // turn did what it was asked and the pages were not trustworthy. It speaks through
   // UNTRUSTED_SOURCES_ANSWER at the ending and stays here so the health counters read it as a search.
   "search_no_trusted_source",
   // A tool arrived without the content it needs. Nothing was attempted, so the sentence says what was
   // missing and offers the retry; the loop stops after naming the field once instead of re-firing it.
-  "missing_required_input",
   // A draft the reviewer approved, withheld because a claim in it had nothing behind it and the claim
   // took the whole reply. Same reason as review_rejected for the sentence: nothing the person did.
-  "claim_stripped_unrepaired",
   // A withheld draft that carried an account identifier or a credential. It shows the sentence for the
   // same reason a rejected review does: nothing the person did, and nothing they could act on if we
   // named it. The cause is written to the row instead.
-  "answer_leaked_identifier",
-  "stream_error",
-  "stream_finalize_error",
-  "stream_incomplete",
-  "model_timeout",
   "staged_turn_error",
   "unhandled_router_error",
   "chat_provider_unavailable",
@@ -188,9 +194,6 @@ export const PRESSURE_CODES: ReadonlySet<string> = new Set([
   // one that mattered: two turns showed the sentence on the morning of Dec 10 while the code sat
   // outside this list, so every count taken from the list was short by exactly the turns people saw.
   // A list that decides what the person reads has to name everything that reads it.
-  "repeated_tool",
-  "max_steps",
-  "invalid_decision",
 ]);
 
 /**
@@ -331,8 +334,9 @@ export const OWNED_CODES: ReadonlySet<string> = new Set(Object.keys(OWNED_SENTEN
 export function showsPressure(code: string | null | undefined): boolean {
   const clean = String(code ?? "").trim();
   if (!clean) return false;
-  // A code with no mapping falls back to the one sentence, never to English and never to raw text.
-  return !OWNED_CODES.has(clean);
+  // Defined against the resolver rather than against one list, so the list and the sentence cannot
+  // drift: a code shows the sentence exactly when the sentence is what it resolves to.
+  return resolveSentence(clean) === PRESSURE_ANSWER;
 }
 
 /** The sentence a code speaks in its own words, when it has one. */
@@ -346,7 +350,9 @@ export function ownedSentence(code: string | null | undefined): string | null {
  * cannot say two different things about the same failure.
  */
 export function sentenceForCode(code: string | null | undefined): string {
-  return ownedSentence(code) ?? PRESSURE_ANSWER;
+  // The same function the server door calls. A code cannot say one sentence in the router and another
+  // in the app.
+  return resolveSentence(code);
 }
 
 export interface TurnFailure {
