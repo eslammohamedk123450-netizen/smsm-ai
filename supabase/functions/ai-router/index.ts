@@ -1862,6 +1862,9 @@ export async function handleRequest(req: Request, turnClock: TurnClock = createT
   // The document block rides with the message it belongs to, not with the system prompt. Measured
   // 21 Dec: in the system prompt it read as a fact about the account, and the model asked the person to
   // send a file it was already holding.
+  const originalLastUserContent = documentBlock
+    ? (messages.findLast((entry) => entry.role === "user")?.content ?? "")
+    : "";
   if (documentBlock) {
     const lastUserAt = messages.findLastIndex((entry) => entry.role === "user");
     if (lastUserAt >= 0) {
@@ -2078,7 +2081,7 @@ export async function handleRequest(req: Request, turnClock: TurnClock = createT
   // the first two were wrong. It answers the three questions in the order that decides the fix: is the
   // file envelope in the message that reached this function at all (if not, the surface drops it and
   // nothing here can help); was a document parsed; and which branch built the prompt.
-  if (pendingDocument || documentBlock.length > 0) await recordAnswerGate(
+  if (pendingDocument || documentBlock.length > 0 || rawUserInstruction.includes("<<solina-file")) await recordAnswerGate(
     "document_prompt",
     "",
     "",
@@ -2251,7 +2254,12 @@ export async function handleRequest(req: Request, turnClock: TurnClock = createT
   // the document text or the summary, and the link path refuses to summarise a page it did not read.
   // The conversation's own recent turns, so "الصفحة دي" can find the link the person sent a turn ago.
   // A page reference with no link in either place answers that there is no page, never content.
-  const recentTurns = messages.slice(-8).map((message) => message.content).join("\n");
+  // The document block rides in the user message for the model's sake, but it is not part of the
+  // conversation: a link inside a person's invoice would otherwise be the "last URL in context" and
+  // decide the route. recentTurns reads the messages as they arrived, before the block was injected.
+  const recentTurns = messages.slice(-8).map((message) => message.role === "user"
+    ? (message.content.endsWith(originalLastUserContent) ? originalLastUserContent : message.content)
+    : message.content).join("\n");
   // A page reference whose link is not in the messages the client sent is resolved against the
   // conversation this router already holds, before the answer becomes "there is no page".
   const preRouteContext = refersToPage(latestUserMessage) && !lastUrlInContext(recentTurns) && conversationId

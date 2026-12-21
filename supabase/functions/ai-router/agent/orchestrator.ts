@@ -751,8 +751,10 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
     await options.onStep?.({ index, kind: "tool", tool: tool.name, status: "running" });
     let result: unknown;
     try {
-      const replay = tool.effect === "write" ? options.priorWrites?.get(fingerprint) : undefined;
-      if (replay !== undefined) {
+      const replay = tool.effect === "write" && options.priorWrites?.has(fingerprint)
+        ? options.priorWrites.get(fingerprint)
+        : undefined;
+      if (tool.effect === "write" && options.priorWrites?.has(fingerprint)) {
         // The same write, the same arguments, already ran in this turn. Its own result goes back, and
         // the row says it was a replay: a person gets one reminder, not two.
         result = replay;

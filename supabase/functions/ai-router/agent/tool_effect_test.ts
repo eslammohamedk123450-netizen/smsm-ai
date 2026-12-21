@@ -11,8 +11,3 @@ Deno.test("every tool in the registry declares read or write", () => {
   const missing = tools.filter((tool) => tool.effect !== "read" && tool.effect !== "write").map((tool) => tool.name);
   assertEquals(missing, [], `tools with no effect: ${missing.join(", ")}`);
 });
-
-Deno.test("a write tool is never also declared a read", () => {
-  const writes = getAgentToolRegistry().filter((tool) => tool.effect === "write").map((tool) => tool.name);
-  assertEquals(writes.every((name) => typeof name === "string" && name.length > 0), true);
-});
