@@ -235,6 +235,53 @@ export const unknownToolNote = (attempted: string, offered: readonly AgentTool[]
 };
 
 /**
+ * The answer a turn still has when no step is left to write one.
+ *
+ * The correction step is a step, and the loop only has so many: a refused call at the last step used
+ * to spend the correction and then end as `max_steps` with `answer: null`, and the results it had
+ * already earned went with it - the same defect one window narrower. Measured by the reviewer, 22 Dec,
+ * `maxSteps: 2`: vault.list completed, gmail.read refused, and the vault's own row was dropped.
+ *
+ * So this is not prose and does not pretend to be: it is the results the tools returned, in the order
+ * they returned them, trimmed, plus one sentence for the part that could not be done. A person can
+ * read their own vault from it; a failure sentence reads as nothing at all.
+ */
+/**
+ * The tool results this turn already received, read back out of the messages the loop wrote.
+ *
+ * Read from the messages rather than kept in a second list: the loop writes each result into the
+ * conversation with its own prefix, and a parallel array would be a second copy of the same facts -
+ * one that misses a path the moment a result is produced somewhere else.
+ */
+export function resultsFromMessages(messages: ReadonlyArray<{ role: string; content: string }>): Array<{ tool: string; text: string }> {
+  const results: Array<{ tool: string; text: string }> = [];
+  for (const message of messages) {
+    if (message.role !== "system") continue;
+    const match = message.content.match(/^Agent tool result for ([^\s]+)[^\n]*\n([\s\S]*)$/);
+    if (!match) continue;
+    results.push({ tool: match[1], text: match[2].trim() });
+  }
+  return results;
+}
+
+export function answerFromResultsInHand(
+  results: ReadonlyArray<{ tool: string; text: string }>,
+  request: string,
+  refused: string,
+): string {
+  const arabic = /[\u0600-\u06FF]/.test(request);
+  const lines = results.map((entry, position) => {
+    const text = entry.text.length > 240 ? `${entry.text.slice(0, 240)}…` : entry.text;
+    return `${position + 1}. ${entry.tool}: ${text}`;
+  });
+  const head = arabic ? "اللي خلص في الطلب ده قبل ما أقف:" : "What this turn finished before it stopped:";
+  const tail = arabic
+    ? `الجزء اللي مش قادر أعمله دلوقتي: ${refused} مش متاحة في اللفة دي، فالجزء ده ما اتنفذش.`
+    : `The part I could not do: ${refused} is not available on this turn, so that part did not run.`;
+  return [head, ...lines, "", tail].join("\n");
+}
+
+/**
  * The required fields a tool's own schema declares and this call left empty.
  *
  * A card is a promise about one specific action. A card built from an empty payload promises nothing:
@@ -581,7 +628,11 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
       // work; the refused call is one part of the request that cannot be done here, and the answer
       // says both. A turn with nothing in hand has nothing to say, and still fails here.
       const resultsInHand = steps.filter((item) => item.kind === "tool" && item.status === "completed");
-      if (resultsInHand.length > 0 && !unknownToolCorrectionUsed) {
+      // A correction is a step, and it is only worth spending when a step follows it: on the last
+      // step it was spent and the loop then ended as `max_steps` with nothing to serve. The work is
+      // answered from here instead, because a refused call may not cost the turn its results.
+      const stepsLeft = maxSteps - (index + 1);
+      if (resultsInHand.length > 0 && !unknownToolCorrectionUsed && stepsLeft > 0) {
         unknownToolCorrectionUsed = true;
         // The refused call is a step of its own, closed with the reason it closed on: a row that
         // vanished would leave the answer looking like it was built from a surface that had the tool.
@@ -597,6 +648,19 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
         }));
         if (await options.isCancelled?.()) return { status: "cancelled", steps };
         continue;
+      }
+      // No step left for a correction, or the one correction is already spent: the turn answers with
+      // what it has. A turn with nothing in hand still fails here, because there is nothing to say.
+      if (resultsInHand.length > 0) {
+        const request = [...messages].reverse().find((message) => message.role === "user")?.content ?? "";
+        const step: AgentLoopStep = { index, kind: "error", tool: decision.tool, status: "failed", error: "rejected_unknown_tool" };
+        steps.push(step);
+        await options.onStep?.(step);
+        return {
+          status: "completed",
+          answer: answerFromResultsInHand(resultsFromMessages(messages), request, decision.tool),
+          steps,
+        };
       }
       const step: AgentLoopStep = { index, kind: "error", tool: decision.tool, status: "failed" };
       steps.push(step);
