@@ -198,13 +198,6 @@ export const readableDate = (isoDate: string): string => {
   return `${arabicDigits(String(day))} ${month}`;
 };
 
-/** Does the answer already name the source's day in the Arabic form this rule writes? */
-export const namesSourceDateInArabic = (content: string, sourceDate: string): boolean => {
-  const said = readableDate(sourceDate);
-  if (!said) return false;
-  return String(content ?? "").includes(said);
-};
-
 /** Does the sentence already name this day, in either form? A date said twice is the defect. */
 const namesDay = (sentence: string, isoDate: string): boolean => {
   const match = /^(\d{4})-(\d{2})-(\d{2})$/u.exec(String(isoDate ?? "").trim());

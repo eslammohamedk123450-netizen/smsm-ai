@@ -1,5 +1,5 @@
 import { assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
-import { claimsFreshWording, dateFreshSentences, namesSourceDateInArabic, resolveFreshnessClaim, stripModelDates } from "./freshness.ts";
+import { claimsFreshWording, dateFreshSentences, resolveFreshnessClaim, stripModelDates } from "./freshness.ts";
 
 // The measurement this file exists for: v645, request 51df709b, «بنزين ٩٢ بكام النهاردة في مصر؟».
 // The search returned a row, the policy kept it, the reviewer approved a draft that carried the price,
@@ -96,12 +96,4 @@ Deno.test("a source a month old never leaves the old figure wearing today", () =
   assertEquals(claim.text.includes("٤١٠٠"), false, "an old figure is not served as today's");
   assertEquals(claim.text.includes("١١ نوفمبر"), true);
   assertEquals(claimsFreshWording(claim.text), false, "the honest sentence must not match the detector it replaces");
-});
-
-Deno.test("the answer's own Arabic date is a date: no second ISO line under it", () => {
-  // v648, request c0e93e04: the reply carried «الرقم ده بتاريخ ٢٠ ديسمبر» and an ISO line was added
-  // under it saying «مصدر التاريخ مش معروف» about the date printed in the same line.
-  const served = "حديد عز 41,729 جنيهًا للطن. الرقم ده بتاريخ ٢٠ ديسمبر.";
-  assertEquals(namesSourceDateInArabic(served, "2026-12-20"), true);
-  assertEquals(namesSourceDateInArabic("سعر الحديد 41,729 جنيهًا.", "2026-12-20"), false);
 });
