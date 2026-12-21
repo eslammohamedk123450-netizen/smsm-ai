@@ -167,17 +167,39 @@ column is what the database says names the table; the last column is whether the
 
 ### Rows that need a second look
 
-These rows have nothing in either column: the table exists in the database, and no database function and
-no file in the tree refers to it.
+**20 closed tables have no `create table` anywhere in the tree.** The migrations in the repository do not
+produce them. They exist in the database, and database functions or app code use them, so whatever created
+them is outside the tree. Until that is known, the tree is not the source of truth for their shape.
 
-- `nova_client_errors`
-- `nova_conversations`
-- `nova_messages`
-- `nova_owner_sessions`
-- `nova_speech_provider_keys`
-- `nova_speech_settings`
-- `published_sites`
-- `telegram_handoff_codes`
+This is a different question from the two lists above: those say who reaches a table, this one says where the
+table comes from. Some tables appear in both.
+
+| table | functions in the database that name it | where the name appears in the tree |
+| --- | --- | --- |
+| `ai_providers` | `suly_admin_add_provider()`, `suly_admin_custom_page_source()`, `suly_admin_delete_provider()`, `suly_admin_list_archived_providers()`, `suly_admin_list_media_model_capability_evidence()` +17 more | `./supabase/functions/ai-router/index.ts` +89 more |
+| `engine_runtime_catalog` | `approve_engine_collaboration_handoff()`, `create_engine_collaboration_handoff()` | **nowhere** |
+| `hermes_delegation_outbox` | `cancel_hermes_delegation_outbox_on_parent_cancel()`, `claim_hermes_delegation_plan()`, `claim_task_step()`, `complete_hermes_delegation_plan()`, `enqueue_completed_hermes_delegation_plan()` +2 more | `./supabase/MIGRATION_HISTORY.md` |
+| `invite_probes` | `suly_invite_state_public()` | **nowhere** |
+| `nova_client_errors` | **none** | **nowhere** |
+| `nova_conversations` | **none** | **nowhere** |
+| `nova_messages` | **none** | **nowhere** |
+| `nova_owner_pin_auth` | `nova_record_pin_failure()` | **nowhere** |
+| `nova_owner_profile_memory` | **none** | `./supabase/MIGRATION_HISTORY.md` |
+| `nova_owner_sessions` | **none** | **nowhere** |
+| `nova_rate_limit_buckets` | `nova_consume_rate_limit()` | `./supabase/MIGRATION_HISTORY.md` |
+| `nova_speech_provider_keys` | **none** | **nowhere** |
+| `nova_speech_settings` | **none** | **nowhere** |
+| `project_file_revisions` | `capture_project_file_revision()` | **nowhere** |
+| `published_sites` | **none** | **nowhere** |
+| `suly_client_failures` | `suly_purge_client_failures()` | **nowhere** |
+| `telegram_handoff_codes` | **none** | **nowhere** |
+| `tool_execution_logs` | `suly_cleanup_daily()` | `./supabase/functions/ai-router/index.ts` +15 more |
+| `user_vault_deposit_tokens` | `suly_vault_deposit_form()`, `suly_vault_deposit_session()` | **nowhere** |
+| `vault_reader_allowlist` | `suly_vault_reader_findings()` | **nowhere** |
+
+`ai_providers` and `tool_execution_logs` are the loudest: app code reads and writes them from many files, and
+no migration in the tree creates either one. The `nova_*` tables and `published_sites` are the quietest:
+nothing in the tree names them at all.
 
 Before deleting or writing to one of these, find out who created it. A table with no `create table` in the
 tree was made outside the tree, and the reason is not recorded anywhere else.
