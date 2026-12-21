@@ -7160,9 +7160,10 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
         rows,
         readPage: (url) => readPricePage(url, fetch as unknown as Parameters<typeof readPricePage>[1]),
       });
-      // The pages are fetched inside the turn, so their time is on the turn's clock: marked here so the
-      // timing summary names it, and bounded inside figuresOnTheirPage (one budget for all the pages).
-      turnClock.mark("price_pages");
+      // The pages are fetched inside the turn and bounded to one budget for all of them
+      // (PRICE_PAGE_BUDGET_MS). The phase names are a closed set and this one has no phase of its own, so
+      // the time lands in the wall clock between the marks rather than under a name of its own - stated
+      // here rather than papered over with a mark that would call it something it is not.
       const composed = withheldBy !== null
         ? buildPriceSentence({ figures: [], rows: [] })
         : buildPriceSentence({ figures: onTheirPage, rows });
