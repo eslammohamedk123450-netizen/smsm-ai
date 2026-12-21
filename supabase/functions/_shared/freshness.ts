@@ -119,7 +119,15 @@ export const numbersIn = (text: string): string[] => {
 export const dateOfUsedRow = (content: string, rows: EvidenceRow[]): SourceDate | null => {
   const wanted = numbersIn(content);
   if (wanted.length === 0) return null;
-  const matching = rows.filter((row) => wanted.some((value) => row.text.includes(value)));
+  // Both sides read as numbers, not as text. Measured 21 Dec, T5 on v671: the reply carried «88,000
+  // جنيه» and the row that number came from was written «88,000» too, so `row.text.includes("88000")`
+  // never matched it - the other row matched alone, and its date was served as "the newest source".
+  // A row that drops out of the match does not make the clause wrong by a day; it makes the clause name
+  // a different row, which is a false statement about which source is newest.
+  const matching = rows.filter((row) => {
+    const rowNumbers = new Set(numbersIn(row.text));
+    return wanted.some((value) => rowNumbers.has(value));
+  });
   if (matching.length === 0) return null;
   const best = matching.reduce<EvidenceRow | null>((acc, row) => (!acc || row.date > acc.date ? row : acc), null);
   return best ? { date: best.date, clear: best.clear } : null;

@@ -7192,7 +7192,11 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
     if (agentCancellationObserved) content = "تم إيقاف المهمة بناءً على طلبك. احتُفظ باستهلاك الخطوات التي اكتملت قبل الإيقاف.";
     // Deterministic freshness note: only when the evidence carried a date and the
     // answer itself names none. One short clause, appended, never a rewrite.
-    if (loopResult.status === "completed" && withheldBy === null && !agentCancellationObserved) {
+    // Not on the price path: the price sentence is composed by code with its own date inside it
+    // (`price_sentence.ts`), and this clause would be a second writer of the same fact on one reply -
+    // it printed a raw ISO date beside «مصدر التاريخ مش معروف» after a sentence that had already dated
+    // itself. Owner's ruling, 21 Dec: one writer for the date on this path.
+    if (loopResult.status === "completed" && withheldBy === null && !agentCancellationObserved && !priceIntentThisTurn) {
       // The date must belong to the row the answer actually used, not the newest
       // date anywhere in the pile: that is how a today-dated noise page ended up
       // printed next to an eight-day-old rate. No matching row, no clause.
