@@ -193,6 +193,13 @@ export function subjectOf(message: string): Subject {
   return "local";
 }
 
+/** A word that names Egypt: the only evidence a host this file cannot place can offer. */
+const EGYPT_MARKER = /(مصر|مصري|مصرية|المصرى|المصري|القاهرة|ج\.م)/u;
+
+/** Whether the row's snippet carries no currency figure at all. */
+const figureless = (row: PolicyRow): boolean =>
+  typeof row.text === "string" && row.text.trim().length > 0 && !CURRENCY_FIGURE.test(row.text);
+
 export function applySourcePolicy(
   rows: readonly PolicyRow[],
   options: { subject: Subject },
@@ -247,7 +254,32 @@ export function applySourcePolicy(
         verdict(false, 99, `دليل إن الصفحة من سوق تاني: ${foreign}`);
         continue;
       }
-      verdict(false, 99, "مش متأكد إنه مصري: مش في الليستة ومفيش دليل أجنبي");
+      // Owner's ruling, 21 Dec, on the measurement that followed: of twelve hosts withheld as "not
+      // sure", eleven carried Arabic text, an Egyptian pound figure and Egypt-specific content -
+      // «القاهرة - مباشر: أسعار الحديد والأسمنت في الأسواق المصرية», «أسعار الوقود الرسمية في مصر».
+      // Withholding them emptied thirteen of thirteen replayed price queries. So a host this file
+      // cannot place is kept, below every confirmed Egyptian row and with its own sentence, and no
+      // warning is added to the answer: the source line already carries the site's name.
+      // What keeps it is evidence in the row that the page is about this market: an Egyptian pound
+      // figure and a word that names Egypt. Without both, the row is still withheld - a page nobody
+      // can place, with no Egyptian evidence in it, is not a source for a price here.
+      const says = `${row.title ?? ""} ${row.text ?? ""}`;
+      const unplaced = CURRENCY_FIGURE.test(says) && EGYPT_MARKER.test(says);
+      if (unplaced) {
+        const unplacedWhy = dateSource === "page"
+          ? "مصدر مش متأكد من بلده، بتاريخ من الصفحة: بيتقرا بعد المصري"
+          : dateSource === "index"
+          ? "مصدر مش متأكد من بلده، بتاريخ من الفهرس: بيتقرا بعد المصري"
+          : "مصدر مش متأكد من بلده، من غير تاريخ";
+        const unplacedRank = dateSource === "page" ? 4 : dateSource === "index" ? 5 : 7;
+        if (figureless(row)) {
+          verdict(true, 9, "مصدر مش متأكد من بلده، والمقتطف مفيهوش رقم بعملة: بيتأخر، ومش بيتشال");
+          continue;
+        }
+        verdict(true, unplacedRank, unplacedWhy);
+        continue;
+      }
+      verdict(false, 99, "مش متأكد إنه مصري، ومفيش في المقتطف دليل مصري: بيتشال");
       continue;
     }
     // A row whose snippet carries no currency figure is not proof of anything: the snippet is not the

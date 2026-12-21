@@ -25,7 +25,7 @@ Deno.test("the five rows from v594: none of them is a source for a phone price i
   // Changed 21 Dec with the owner's rule that absence from the Egyptian list is not evidence of a
   // foreign market: this row is still refused on a price question, and it is refused as uncertain
   // rather than called foreign, because nothing in it names another market.
-  assertEquals(why["https://www.chotot.com/mua-ban/dien-thoai"], "مش متأكد إنه مصري: مش في الليستة ومفيش دليل أجنبي");
+  assertEquals(why["https://www.chotot.com/mua-ban/dien-thoai"], "مش متأكد إنه مصري، ومفيش في المقتطف دليل مصري: بيتشال");
   const figureless = kept.find((entry) => entry.row.url === "https://mobi3araby.com/article/ios-27-3");
   assertEquals(figureless !== undefined, true, "the Egyptian row with no figure in its snippet was removed, not ranked last");
   assertEquals(figureless?.rank, 9, "a figureless price row must rank behind every row that carries a figure");
@@ -69,7 +69,7 @@ Deno.test("a question about Egypt keeps a foreign page and ranks the Egyptian on
 Deno.test("a foreign page is kept for a news question and dropped for a price question", () => {
   const rows: PolicyRow[] = [{ url: "https://www.bbc.com/news/technology-1", published: "2026-12-18" }];
   assertEquals(applySourcePolicy(rows, { subject: "news" }).kept.length, 1);
-  assertEquals(applySourcePolicy(rows, { subject: "price" }).dropped[0].why, "مش متأكد إنه مصري: مش في الليستة ومفيش دليل أجنبي");
+  assertEquals(applySourcePolicy(rows, { subject: "price" }).dropped[0].why, "مش متأكد إنه مصري، ومفيش في المقتطف دليل مصري: بيتشال");
 });
 
 Deno.test("the date says where it came from, so the answer cannot call an index date the page's", () => {
@@ -163,10 +163,33 @@ Deno.test("the refusal names another market only when the row carries one", () =
   const why = Object.fromEntries(dropped.map((entry) => [entry.row.url, entry.why]));
   assertEquals(why["https://www.alkhaleej.ae/story/1"], "دليل إن الصفحة من سوق تاني: نطاق بلد تانية: .ae");
   assertEquals(why["https://www.bbc.com/news/technology-1"], "دليل إن الصفحة من سوق تاني: النص مش عربي");
-  assertEquals(why["https://example-news.com/story/3"], "مش متأكد إنه مصري: مش في الليستة ومفيش دليل أجنبي");
+  assertEquals(why["https://example-news.com/story/3"], "مش متأكد إنه مصري، ومفيش في المقتطف دليل مصري: بيتشال");
 });
 
 Deno.test("a t.co row is a social page, not a foreign domain", () => {
   const { dropped } = applySourcePolicy([{ url: "https://t.co/abc123", title: "سعر الذهب", text: "٣٬٤٥٠ جنيه" }], { subject: "price" });
   assertEquals(dropped[0].why, "صفحة سوشيال: مش مصدر لرقم");
+});
+
+Deno.test("a host nobody can place is kept when the row itself shows an Egyptian market", () => {
+  // Owner's ruling, 21 Dec, on the measurement: of twelve hosts withheld as "not sure", eleven carried
+  // Arabic, an Egyptian pound figure and content that names Egypt, and withholding them emptied
+  // thirteen of thirteen replayed price queries.
+  const rows: PolicyRow[] = [
+    { url: "https://mubasher.info/news/1", title: "حديد", text: "القاهرة - مباشر: أسعار الحديد في الأسواق المصرية 4100 جنيه", published: "2026-12-21" },
+    { url: "https://unknown-shop.example/2", title: "offer", text: "65,500 جنيه" },
+  ];
+  const { kept, dropped } = applySourcePolicy(rows, { subject: "price" });
+  const keptUrls = kept.map((entry) => entry.row.url);
+  assertEquals(keptUrls.includes("https://mubasher.info/news/1"), true, "an Egyptian market page was withheld for not being on the list");
+  assertEquals(dropped.map((entry) => entry.row.url).includes("https://unknown-shop.example/2"), true, "a page with no Egyptian evidence was kept");
+});
+
+Deno.test("a kept unplaced row ranks below every confirmed Egyptian row", () => {
+  const rows: PolicyRow[] = [
+    { url: "https://mubasher.info/news/1", title: "حديد", text: "القاهرة: أسعار الحديد في مصر 4100 جنيه", published: "2026-12-21" },
+    { url: "https://www.youm7.com/story/1", title: "حديد", text: "سعر الحديد في مصر 4100 جنيه", published: "2026-12-21" },
+  ];
+  const { kept } = applySourcePolicy(rows, { subject: "price" });
+  assertEquals(kept[0].row.url, "https://www.youm7.com/story/1", "the confirmed Egyptian row does not read first");
 });
