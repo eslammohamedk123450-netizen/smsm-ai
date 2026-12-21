@@ -193,6 +193,21 @@ export interface MinimalChatBody {
  * deleted the persona (prompt_tokens 96 for a 1542-character persona, and «مين إنتي؟» came back
  * «أنا مساعد ذكاء اصطناعي»). With no memory the content is `MINIMAL_CHAT_PERSONA` itself.
  */
+/**
+ * The blocks a plain-chat turn carries, in the order the model reads them.
+ *
+ * Memory first, then the thread block: memory is what she knows about him, the thread block is where
+ * he was last talking on another surface, and the rule that shapes this reply still rides after both
+ * (see systemContentFor). Extracted so the order and the join are held by a test rather than by the
+ * one call site - the same reason the sources line was extracted.
+ */
+export function composePromptBlock(memoryBlock?: string | null, threadBlock?: string | null): string | null {
+  const parts = [memoryBlock, threadBlock]
+    .map((part) => (typeof part === "string" ? part.trim() : ""))
+    .filter((part) => part.length > 0);
+  return parts.length > 0 ? parts.join("\n\n") : null;
+}
+
 export function buildMinimalChatBody(
   input: AgentInput,
   memoryBlock?: string | null,
@@ -1283,7 +1298,7 @@ async function askMinimalChatTurn(
       saveFailed: true,
     })
     : memoryBlock;
-  const promptBlock = [memoryBlockForReply, threadBlock].filter((part): part is string => Boolean(part)).join("\n\n") || null;
+  const promptBlock = composePromptBlock(memoryBlockForReply, threadBlock);
 
   // A turn with work in it stays here when the loop is on: it runs in the turn, step by step, until
   // it is done or the budget is spent, and only what does not fit hands off. Off is the line below,
