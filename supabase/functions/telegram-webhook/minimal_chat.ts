@@ -24,7 +24,7 @@ import type { FetchLike } from "./telegram_api.ts";
 import { fingerprintAiRequest } from "../_shared/ai_request_idempotency.ts";
 import { documentFactLine, documentOpeningLine, documentRest } from "../_shared/document_store.ts";
 import { firstKeyedModel, laneModels, laneModelsWithKey } from "../_shared/model_lanes.ts";
-import { enqueueMemoryJudgement, finishMemoryWrite, keepAlive, memoryBlockForTurn, memoryStore, rememberWhatMatters } from "./minimal_memory.ts";
+import { enqueueMemoryJudgement, finishMemoryWrite, keepAlive, memoryBlockForTurn, memoryStore, rememberWhatMatters, type Judge, type TurnMemoryOutcome, writeTurnMemory } from "./minimal_memory.ts";
 import { stampTurnMemory } from "../_shared/memory_stamp.ts";
 import { buildThreadBlock, readRecentThreads } from "../_shared/thread_context.ts";
 import { readPage, safeHttpUrl } from "../ai-router/skills/lib/web.ts";
@@ -52,7 +52,7 @@ import {
 } from "../_shared/direct_loop.ts";
 import { directLoopTools, searchKeyResolver, workOpenTool } from "../_shared/direct_loop_tools.ts";
 import { directSurfaceGaps } from "../_shared/direct_surface.ts";
-import { writeMemoryThenPersist } from "../_shared/memory_write_order.ts";
+import { type MemoryOutcome, writeMemoryThenPersist } from "../_shared/memory_write_order.ts";
 import { documentsDeliveryTool } from "../_shared/documents_delivery.ts";
 import {
   clearDirectResume,
@@ -817,10 +817,26 @@ async function recordJudgement(
   });
 }
 
-async function recordAttempt(
+/**
+ * A row that fails to record is a fact nobody will read.
+ *
+ * `lost` is the state that tells the person his words were not kept, and the row that says so was
+ * written under a `.catch(() => {})` - so the one record of a lost memory could itself vanish without
+ * a line. Every attempt write on this path says why it failed now, with the code it was writing.
+ */
+function logAttemptFailure(code: string | null, error: unknown): void {
+  console.warn(JSON.stringify({
+    fn: "minimal_chat",
+    event: "attempt_row_unrecorded",
+    code,
+    reason: error instanceof Error ? error.message : String(error),
+  }));
+}
+
+export async function recordAttempt(
   rest: RestContext,
   input: AgentInput,
-  status: "success" | "error" | "empty",
+  status: "success" | "error" | "empty" | "queued",
   durationMs: number,
   code: string | null,
   reason: string | null,
@@ -1211,7 +1227,7 @@ async function closeTurnRow(
     });
   } catch {
     await recordAttempt(rest, input, "error", durationMs, "turn_row_not_closed", "the turn's row could not be closed")
-      .catch(() => {});
+      .catch((error) => logAttemptFailure("turn_row_not_closed", error));
   }
 }
 
@@ -1367,9 +1383,29 @@ async function askMinimalChatTurn(
         lane: "judgement",
         fetchImpl,
       });
+      // An empty lane used to reach `model.providerId` and throw a TypeError, so the log said
+      // «Cannot read properties of undefined» instead of «the judgement lane has no model in it».
       const model = lane[0];
+      if (!model) {
+        console.warn(JSON.stringify({
+          fn: "minimal_chat",
+          event: "judgement_lane_unavailable",
+          reason: "the judgement lane returned no model",
+        }));
+        return null;
+      }
       const key = await resolveKey(deps, fetchImpl, model.providerId, model.model);
-      if (!key) return null;
+      if (!key) {
+        // The branch that returns null has to say so. Without this line the only trace of a turn that
+        // kept nothing was the reply it sent.
+        console.warn(JSON.stringify({
+          fn: "minimal_chat",
+          event: "judgement_key_missing",
+          provider_id: model.providerId,
+          model: model.model,
+        }));
+        return null;
+      }
       return {
         model: model.model,
         endpoint: key.endpoint,
@@ -1471,7 +1507,15 @@ async function askMinimalChatTurn(
         verdict: reading.verdict,
         reason: reason.slice(0, 300),
       }));
-      await recordTurnFailure(classifierRest, input, "classifier_row", reason).catch(() => {});
+      await recordTurnFailure(classifierRest, input, "classifier_row", reason).catch((error) => {
+        // The classifier's row is where a refused turn says why. Swallowing it leaves the refusal
+        // visible only as a turn that did not answer.
+        console.warn(JSON.stringify({
+          fn: "minimal_chat",
+          event: "classifier_row_unrecorded",
+          reason: error instanceof Error ? error.message : String(error),
+        }));
+      });
     }
   }
   // A failed insert has one thing to say, and it is not in the memory block the read produced.
@@ -1569,50 +1613,21 @@ async function askMinimalChatTurn(
    * Shared by the single call and the loop: both deliver one reply, and both owe the same judgement.
    * A judgement that fails costs the memory, never the turn.
    */
-  const writeMemoryForTurn = async (
-    spoken: string,
-    judge: { model: string; endpoint: string; key: string; step: { providerId: number; model: string; modelId: number } } | null,
-  ): Promise<void> => {
-    // No judgement lane, no judgement: the turn still answers and nothing is written.
-    if (!judge) return;
-    const judged = rememberWhatMatters(store, {
-      userId: input.userId,
-      message: input.message,
-      answer: spoken,
-      conversationId: input.conversationId,
+  const writeMemoryForTurn = (spoken: string, judge: Judge | null): Promise<TurnMemoryOutcome> =>
+    writeTurnMemory(spoken, judge, {
+      store,
+      input,
       surface: options.surface ?? null,
-      model: judge.model,
-      endpoint: judge.endpoint,
-      key: judge.key,
-      fetchImpl,
-      onJudged: (usage) => {
-        keepAlive(recordJudgement(rest, input, judge.step, usage).catch(() => {}));
-      },
-      knownText: memoryBlockForReply,
-      // The message this turn stored, so the fact can cite it. A reference, not a copy.
-      messageId: input.userMessageId ?? null,
-      // The row written before the answer settles into the fact this judgement names.
+      memoryBlockForReply,
       stampId: stamped.stampId,
-      onJudgementFailed: (info: { status: number | null; reason: string; durationMs: number }) => {
-        keepAlive(
-          recordAttempt(rest, input, "error", info.durationMs, info.reason.slice(0, 60), info.reason, judge.step)
-            .catch(() => {}),
-        );
-      },
+      fetchImpl,
+      keepAlive,
+      recordAttempt: (status, durationMs, code, detail, step) =>
+        recordAttempt(rest, input, status, durationMs, code, detail, step ?? undefined),
+      recordJudgement: (step, usage) => recordJudgement(rest, input, step, usage),
+      enqueue: enqueueMemoryJudgement,
+      finish: finishMemoryWrite,
     });
-    // Past the budget the runtime holds the write, and the queue keeps a copy of the work, so a
-    // runtime that drops the promise costs a retry instead of the memory.
-    await finishMemoryWrite(judged, input.conversationId, () =>
-      enqueueMemoryJudgement(store, {
-        userId: input.userId,
-        message: input.message,
-        answer: spoken,
-        conversationId: input.conversationId,
-        surface: options.surface ?? null,
-        knownText: memoryBlockForReply,
-        messageId: input.userMessageId ?? null,
-      }));
-  };
 
   // The loop. A turn with work in it runs here: she asks for a tool, the server runs it, the result
   // goes back to her as data, and the first reply with no block in it is the one he reads.
@@ -1883,14 +1898,22 @@ async function askMinimalChatTurn(
         `every model in the chat lane was tried and none returned text (${chatLane.map((entry) => entry.model).join(", ")})`,
         { model: first.model, modelId: first.id },
         { providerId: first.providerId, promptTokens: loop.promptTokens, completionTokens: loop.completionTokens },
-      ).catch(() => {});
+      ).catch((error) => logAttemptFailure(loop.reason ?? "loop_failed", error));
       await noteDecline(deps, fetchImpl, input, "loop_failed", startedAt);
       // The sentence he reads is the turn's answer, so it belongs in the transcript with the other
       // answers. A turn that spoke and left no row is the same defect as a promise with no row.
       await persistTurn(rest, input, MINIMAL_CHAT_FAILURE_SENTENCE, loop.turnMs, null, {
         promptTokens: loop.promptTokens,
         completionTokens: loop.completionTokens,
-      }).catch(() => {});
+      }).catch((error) => {
+        // The failure sentence he read and the row that records it are the same fact. Losing the row
+        // silently is how a day of failure sentences went missing on 16 Dec.
+        console.warn(JSON.stringify({
+          fn: "minimal_chat",
+          event: "failure_sentence_unrecorded",
+          reason: error instanceof Error ? error.message : String(error),
+        }));
+      });
       return { kind: "failed", reason: loop.reason ?? "loop_failed", status: "empty" };
     }
     // The word-matching reminder guard lived here until 16 Dec: it fired on a reminder-shaped claim
@@ -1925,7 +1948,7 @@ async function askMinimalChatTurn(
       emptyAnswer ? "the loop returned no text; the turn answered with the failure sentence" : null,
       { model: first.model, modelId: first.id },
       { providerId: first.providerId, promptTokens: loop.promptTokens, completionTokens: loop.completionTokens },
-    ).catch(() => {});
+    ).catch((error) => logAttemptFailure(null, error));
     // The fact first, the sentence second: a turn that dies between the two loses what he can ask
     // for again, not what he cannot. A memory write that fails is recorded on the turn instead of
     // vanishing, so the rows say a reply went out that kept nothing.
@@ -1938,16 +1961,30 @@ async function askMinimalChatTurn(
         }),
       delivered,
     );
-    if (!kept.memoryWritten) {
+    if (kept.memory === "lost") {
       await recordAttempt(rest, input, "error", loop.turnMs, "memory_write_failed", "the turn answered and its memory write failed")
-        .catch(() => {});
+        .catch((error) => logAttemptFailure("memory_write_failed", error));
+    } else if (kept.memory === "queued") {
+      // A queued row is closed by the worker through the turn it belongs to. With no turn id there is
+      // nothing to close it by, and a row that can never be closed is worse than no row: the job row
+      // is the record then.
+      if (input.userMessageId) {
+        await recordAttempt(rest, input, "queued", loop.turnMs, "memory_write_queued", "the turn answered and its memory write went to the queue")
+          .catch((error) => {
+            console.warn(JSON.stringify({
+              fn: "minimal_chat",
+              event: "queued_attempt_unrecorded",
+              reason: error instanceof Error ? error.message : String(error),
+            }));
+          });
+      }
     }
     // The reply row is the only record of the turn. When it does not land, the turn still happened and
     // he still read an answer, so the row that says so is the difference between a missing reply and a
     // reply nobody wrote down. Swallowing this is how a day of failure sentences went missing.
     if (kept.persistFailed) {
       await recordAttempt(rest, input, "error", loop.turnMs, "reply_not_persisted", "the turn answered and its reply row did not land")
-        .catch(() => {});
+        .catch((error) => logAttemptFailure("reply_not_persisted", error));
     }
     return { kind: "answered", answer: { ok: true, text: kept.text, model: MINIMAL_CHAT_MODEL, minimal: true } };
   }
@@ -1982,7 +2019,7 @@ async function askMinimalChatTurn(
       const spoken = handed ? handed.text : result.text;
       if (spoken.trim().length === 0) {
         await recordAttempt(rest, input, "error", result.durationMs, "empty_response", "the reply was only a work block", step)
-          .catch(() => {});
+          .catch((error) => logAttemptFailure("empty_response", error));
         return { kind: "failed", reason: "empty_response", status: "empty" };
       }
       // The provider's own count travels with the answer and used to be dropped right here: the call
@@ -1993,7 +2030,7 @@ async function askMinimalChatTurn(
         providerId: step.providerId,
         promptTokens: result.promptTokens,
         completionTokens: result.completionTokens,
-      }).catch(() => {});
+      }).catch((error) => logAttemptFailure(null, error));
       // The trace goes in before the answer goes out, so a delivered reply is always recorded.
       // What this turn taught the account, written after the answer exists and after it is delivered.
       //
@@ -2018,9 +2055,21 @@ async function askMinimalChatTurn(
           }),
         spoken,
       );
-      if (!kept.memoryWritten) {
+      if (kept.memory === "lost") {
         await recordAttempt(rest, input, "error", result.durationMs, "memory_write_failed", "the turn answered and its memory write failed", step)
-          .catch(() => {});
+          .catch((error) => logAttemptFailure("memory_write_failed", error));
+      } else if (kept.memory === "queued") {
+        // Same rule as the loop: no turn id, no row to close, so no row.
+        if (input.userMessageId) {
+          await recordAttempt(rest, input, "queued", result.durationMs, "memory_write_queued", "the turn answered and its memory write went to the queue", step)
+            .catch((error) => {
+              console.warn(JSON.stringify({
+                fn: "minimal_chat",
+                event: "queued_attempt_unrecorded",
+                reason: error instanceof Error ? error.message : String(error),
+              }));
+            });
+        }
       }
       // And the work opens after the reply is written: a queue that is down costs him nothing he has
       // already read, and a handoff that throws still leaves the answer in place.
@@ -2038,7 +2087,7 @@ async function askMinimalChatTurn(
       };
     }
     await recordAttempt(rest, input, "error", result.durationMs, result.code, result.reason, step)
-      .catch(() => {});
+      .catch((error) => logAttemptFailure(result.code, error));
     // A fatal error (a malformed request, an auth failure) would fail the same way on the next
     // model, so only a provider fault is worth the next step in the chain.
     if (!result.retry) break;

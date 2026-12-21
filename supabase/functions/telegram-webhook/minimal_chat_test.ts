@@ -1033,3 +1033,31 @@ Deno.test("the classifier asks for a live fact, not only for an action on his ac
 Deno.test("every call the suite made was scripted, and an unscripted one is named here", () => {
   assertEquals(UNSCRIPTED, []);
 });
+
+// The row, through the door, with the field that says what it is.
+//
+// The reviewer planted the original defect on 22 Dec: both call sites changed from "queued" to
+// "success" and the whole suite stayed green, because every test closed the decision and the contract
+// and none closed what the call writes. So this drives `askMinimalChat` with no judgement lane - the
+// state that produced `queued` in the first place - and reads the attempt row's own field.
+Deno.test("a turn with no judgement lane writes its attempt row as queued, not as success", async () => {
+  const posted: Record<string, unknown>[] = [];
+  const answer = await askMinimalChat(
+    deps(said("تمام يا حبيبي."), {
+      // The lane read fails, so `judgementModel` returns null and the turn takes the queued path.
+      "/rest/v1/rpc/suly_lane_models": () => Promise.resolve(new Response("{}", { status: 500 })),
+      // Where the deferred write goes. Without it the queue answers nothing and the turn is a loss.
+      "/rest/v1/agent_task_jobs": accepted(201),
+      "/rest/v1/rpc/record_ai_model_attempt": (url: string, init?: RequestInit) => {
+        if (typeof init?.body === "string") posted.push(JSON.parse(init.body));
+        return Promise.resolve(new Response("{}", { status: 200 }));
+      },
+    }),
+    input(),
+  );
+  assertEquals(answer.kind, "answered");
+  const queued = posted.filter((row) => row.p_error_code === "memory_write_queued");
+  assertEquals(queued.length, 1, `expected one queued attempt row, got ${JSON.stringify(posted)}`);
+  assertEquals(queued[0].p_status, "queued", `the row must say queued, not success: ${JSON.stringify(queued[0])}`);
+  assertEquals(queued[0].p_turn_id, "m1", `the row must carry the turn id: ${JSON.stringify(queued[0])}`);
+});

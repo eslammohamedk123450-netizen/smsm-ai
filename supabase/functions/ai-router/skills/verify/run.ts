@@ -187,6 +187,19 @@ const gateFile = guardGateFile(GATE_FILE.pathname, previousGate, {
   exit: (code) => Deno.exit(code),
 });
 
+// The guard covers every exit this process chooses. It does not cover the ones chosen for it, and a
+// killed run is exactly how the bootstrap placeholder survived into a commit on 22 Dec: the suite ran
+// under a timeout, the child was killed mid-run, and the file on disk was the fake. A signal is an
+// exit too, so it restores before it dies. `try` because a platform without signal support must not
+// lose the run over this.
+for (const signal of ["SIGINT", "SIGTERM"] as const) {
+  try {
+    Deno.addSignalListener(signal, () => gateFile.finish(signal === "SIGINT" ? 130 : 143));
+  } catch {
+    // Not supported here; the test that drives this file restores its own copy.
+  }
+}
+
 const files = testFiles();
 if (files.length === 0) {
   console.error("no test files under skills/tests/ - refusing to write a gate with nothing proven");

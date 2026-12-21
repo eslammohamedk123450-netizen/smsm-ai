@@ -32,6 +32,7 @@ export {
   MEMORY_EXTRACTION_SYSTEM,
   rememberWhatMatters,
 } from "../_shared/memory_judgement.ts";
+import { rememberWhatMatters } from "../_shared/memory_judgement.ts";
 export type { ExtractedMemory, JudgedTurn, MemoryKindName } from "../_shared/memory_judgement.ts";
 import type { FetchLike } from "./telegram_api.ts";
 
@@ -258,7 +259,7 @@ export async function finishMemoryWrite(
   work: Promise<unknown>,
   conversationId?: string | null,
   onSlow?: () => Promise<unknown>,
-): Promise<void> {
+): Promise<"settled" | "queued"> {
   let settled = false;
   const guarded = work.then(
     () => {
@@ -272,7 +273,7 @@ export async function finishMemoryWrite(
     guarded,
     new Promise<void>((resolve) => setTimeout(resolve, MEMORY_WRITE_BUDGET_MS)),
   ]);
-  if (settled) return;
+  if (settled) return "settled";
   console.warn(JSON.stringify({
     fn: "memory_write_slow",
     conversation_id: conversationId ?? null,
@@ -283,6 +284,9 @@ export async function finishMemoryWrite(
   // not wait for the model, only for the row that says to ask it.
   if (onSlow) await onSlow().catch(() => undefined);
   keepAlive(guarded);
+  // The write did not finish in the turn. It is a promise now, not a fact, and the caller says so
+  // instead of reporting a write that has not happened yet.
+  return "queued";
 }
 
 /**
@@ -300,3 +304,143 @@ export async function finishMemoryWrite(
  * used this turn, or it is dropped whatever the model thought of it.
  */
 
+
+/** The judgement lane's model, as the turn resolved it. */
+export interface JudgeStep {
+  providerId: number;
+  model: string;
+  modelId: number;
+}
+
+export interface Judge {
+  model: string;
+  endpoint: string;
+  key: string;
+  step: JudgeStep;
+}
+
+/**
+ * What this turn taught the account: written, queued, or lost.
+ *
+ * Exported because the branch it carries was untestable while it lived inside the chat handler, and
+ * an untestable branch is how `if (!judge) return;` survived: the reviewer restored it on 22 Dec and
+ * the whole Telegram suite stayed green. The decision lives here now, the handler passes its turn in,
+ * and a test drives the branch directly.
+ */
+export type TurnMemoryOutcome = "written" | "queued" | "lost";
+
+export interface TurnMemoryDeps {
+  store: MemoryStore | null;
+  input: {
+    userId: string;
+    message: string;
+    conversationId?: string | null;
+    userMessageId?: string | null;
+  };
+  surface: string | null;
+  memoryBlockForReply: string | null;
+  stampId: string | null;
+  fetchImpl: FetchLike;
+  keepAlive: (work: Promise<unknown>) => void;
+  recordAttempt: (
+    status: "success" | "error" | "queued",
+    durationMs: number,
+    code: string | null,
+    detail: string | null,
+    step?: JudgeStep | null,
+  ) => Promise<unknown>;
+  recordJudgement: (
+    step: JudgeStep,
+    usage: { promptTokens: number; completionTokens: number; durationMs: number },
+  ) => Promise<unknown>;
+  enqueue: typeof enqueueMemoryJudgement;
+  finish: typeof finishMemoryWrite;
+}
+
+export async function writeTurnMemory(
+  spoken: string,
+  judge: Judge | null,
+  deps: TurnMemoryDeps,
+): Promise<TurnMemoryOutcome> {
+  const { store, input } = deps;
+  // No judgement lane: the turn still answers, and the memory is not dropped on the floor.
+  //
+  // This used to be `if (!judge) return;` - a clean return that `writeMemoryThenPersist` counted as a
+  // write. Measured 22 Dec on v683: the Telegram door stamped every turn, wrote no fact, and left no
+  // row saying anything was missing. Now the turn says it had no judgement, and the write goes to the
+  // queue, which is a promise kept later instead of a fact lost quietly.
+  if (!judge) {
+    deps.keepAlive(
+      deps.recordAttempt("error", 0, "judgement_unavailable", "no judgement model resolved for this turn")
+        .catch((error) => {
+          console.warn(JSON.stringify({
+            fn: "minimal_chat",
+            event: "judgement_attempt_unrecorded",
+            reason: error instanceof Error ? error.message : String(error),
+          }));
+        }),
+    );
+    const queued = await deps.enqueue(store, {
+      userId: input.userId,
+      message: input.message,
+      answer: spoken,
+      conversationId: input.conversationId,
+      surface: deps.surface,
+      knownText: deps.memoryBlockForReply,
+      messageId: input.userMessageId ?? null,
+    }).catch(() => false);
+    return queued ? "queued" : "lost";
+  }
+  const judged = rememberWhatMatters(store, {
+    userId: input.userId,
+    message: input.message,
+    answer: spoken,
+    conversationId: input.conversationId,
+    surface: deps.surface,
+    model: judge.model,
+    endpoint: judge.endpoint,
+    key: judge.key,
+    fetchImpl: deps.fetchImpl as never,
+    onJudged: (usage) => {
+      // An empty catch is `if (!judge) return` in different clothes: a judgement that cost tokens and
+      // left no row is a bill nobody can read. It says so instead.
+      deps.keepAlive(deps.recordJudgement(judge.step, usage).catch((error) => {
+        console.warn(JSON.stringify({
+          fn: "minimal_chat",
+          event: "judgement_usage_unrecorded",
+          reason: error instanceof Error ? error.message : String(error),
+        }));
+      }));
+    },
+    knownText: deps.memoryBlockForReply,
+    // The message this turn stored, so the fact can cite it. A reference, not a copy.
+    messageId: input.userMessageId ?? null,
+    // The row written before the answer settles into the fact this judgement names.
+    stampId: deps.stampId,
+    onJudgementFailed: (info: { status: number | null; reason: string; durationMs: number }) => {
+      deps.keepAlive(
+        deps.recordAttempt("error", info.durationMs, info.reason.slice(0, 60), info.reason, judge.step)
+          .catch((error) => {
+            console.warn(JSON.stringify({
+              fn: "minimal_chat",
+              event: "judgement_failure_unrecorded",
+              reason: error instanceof Error ? error.message : String(error),
+            }));
+          }),
+      );
+    },
+  });
+  const settled = await deps.finish(judged, input.conversationId ?? null, () =>
+    deps.enqueue(store, {
+      userId: input.userId,
+      message: input.message,
+      answer: spoken,
+      conversationId: input.conversationId,
+      surface: deps.surface,
+      knownText: deps.memoryBlockForReply,
+      messageId: input.userMessageId ?? null,
+    }));
+  // Settled inside the budget means written. Past it, `finishMemoryWrite` handed the same work to the
+  // queue, and that is the promise this returns.
+  return settled === "settled" ? "written" : "queued";
+}
