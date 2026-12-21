@@ -2080,6 +2080,11 @@ export async function handleRequest(req: Request, turnClock: TurnClock = createT
       `parsed=${pendingDocument ? "yes" : "no"}`,
       `block_chars=${documentBlock.length}`,
       `pruned=${prunedPrompt ? "yes" : "no"}`,
+      // Whether the built prompt actually carries the block, and whether the logged request carries the
+      // prompt: request_text was 24,631 characters in two turns with and without a block, which says it
+      // is not the whole request.
+      `prompt_chars=${systemPrompt.length}`,
+      `prompt_has_block=${documentBlock.length > 0 && systemPrompt.includes(documentBlock.slice(0, 24)) ? "yes" : "no"}`, 
     ].join(" "),
   );
 
