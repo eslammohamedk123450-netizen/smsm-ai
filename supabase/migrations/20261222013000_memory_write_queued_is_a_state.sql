@@ -133,4 +133,44 @@ begin
 end;
 $function$;
 
+
+-- The proof travels with the migration.
+--
+-- A test can read this file and show the three lists agree as text. It cannot show the database
+-- accepted them, and a migration that silently did nothing leaves every queued row rejected by the
+-- door while the column looks widened. So the migration checks its own result: the two constraints
+-- and the function's body are read back from the catalog, and any one of them missing `queued`
+-- rolls the whole thing back with a sentence that names which.
+do $proof$
+declare
+  v_attempts text;
+  v_log text;
+  v_function text;
+begin
+  select pg_get_constraintdef(c.oid) into v_attempts
+  from pg_constraint c
+  where c.conname = 'ai_model_attempt_logs_attempt_status_check';
+
+  select pg_get_constraintdef(c.oid) into v_log
+  from pg_constraint c
+  where c.conname = 'suly_message_model_log_attempt_status_check';
+
+  select p.prosrc into v_function
+  from pg_proc p
+  join pg_namespace n on n.oid = p.pronamespace
+  where p.proname = 'record_ai_model_attempt' and n.nspname = 'public'
+  limit 1;
+
+  if v_attempts is null or position('queued' in v_attempts) = 0 then
+    raise exception 'ai_model_attempt_logs still rejects queued: %', coalesce(v_attempts, 'constraint missing');
+  end if;
+  if v_log is null or position('queued' in v_log) = 0 then
+    raise exception 'suly_message_model_log still rejects queued: %', coalesce(v_log, 'constraint missing');
+  end if;
+  if v_function is null or position('queued' in v_function) = 0 then
+    raise exception 'record_ai_model_attempt still rejects queued';
+  end if;
+end
+$proof$;
+
 commit;

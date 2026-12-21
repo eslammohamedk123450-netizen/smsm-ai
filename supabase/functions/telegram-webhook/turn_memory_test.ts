@@ -87,3 +87,35 @@ Deno.test("a judgement that runs past the budget is queued, not written", async 
   const outcome = await writeTurnMemory("تمام.", JUDGE, deps({ finish: () => Promise.resolve("queued" as const) }));
   check(outcome === "queued", `a slow write is queued, got ${outcome}`);
 });
+
+// The row, not only the decision.
+//
+// `writeTurnMemory` decides `queued`, and a fake `recordAttempt` in the tests above proves the
+// decision. It does not prove the row lands: the row goes through `record_ai_model_attempt`, which
+// rejected `queued` until this change, and a decision with no row leaves the person unaware his words
+// were not kept. So the real `recordAttempt` is driven here, with a fake transport, and the body it
+// posts is read.
+Deno.test("the queued row carries the state and the turn it can be closed by", async () => {
+  const { recordAttempt } = await import("./minimal_chat.ts");
+  const posted: Record<string, unknown>[] = [];
+  const rest = {
+    base: "https://project.supabase.co",
+    service: "service-key",
+    fetchImpl: ((url: string, init?: { body?: string }) => {
+      if (String(url).includes("record_ai_model_attempt") && init?.body) posted.push(JSON.parse(init.body));
+      return Promise.resolve(new Response("{}", { status: 200 }));
+    }) as unknown as typeof fetch,
+  };
+  await recordAttempt(
+    rest as never,
+    { userId: "u1", userMessageId: "m1" } as never,
+    "queued",
+    1234,
+    "memory_write_queued",
+    "the turn answered and its memory write went to the queue",
+  );
+  check(posted.length === 1, `expected one attempt row, got ${posted.length}`);
+  check(posted[0].p_status === "queued", `the row must say queued, not success: ${JSON.stringify(posted[0])}`);
+  check(posted[0].p_turn_id === "m1", `the row must carry the turn id the worker closes it by: ${JSON.stringify(posted[0])}`);
+  check(posted[0].p_error_code === "memory_write_queued", `the row must carry the code the worker looks for: ${JSON.stringify(posted[0])}`);
+});
