@@ -243,9 +243,121 @@ export const unknownToolNote = (attempted: string, offered: readonly AgentTool[]
  * `maxSteps: 2`: vault.list completed, gmail.read refused, and the vault's own row was dropped.
  *
  * So this is not prose and does not pretend to be: it is the results the tools returned, in the order
- * they returned them, trimmed, plus one sentence for the part that could not be done. A person can
- * read their own vault from it; a failure sentence reads as nothing at all.
+ * they returned them, plus one sentence for the part that could not be done. A person can read their
+ * own vault from it; a failure sentence reads as nothing at all.
+ *
+ * It speaks in the person's words and never in the machine's. `gmail.read` is a name a planner uses,
+ * and a reply that says «gmail.read مش متاحة» tells the person about our plumbing instead of their
+ * mail. Every tool a person can meet here has a name in their own dialect, and a tool with no name is
+ * "something I needed" - a vague sentence is better than a technical one.
  */
+const TOOL_LABELS: Readonly<Record<string, string>> = {
+  "gmail.read": "قراية إيميلك",
+  "gmail.search": "الدوران في إيميلك",
+  "gmail.send": "إرسال الإيميل",
+  "vault.list": "الخزنة",
+  "vault.get": "الخزنة",
+  "web.search": "البحث",
+  "research.deep_search": "البحث",
+  "task.create": "التذكير",
+  "user_tasks": "مهامك",
+  "tasks.list": "مهامك",
+  "calendar.list_events": "مواعيدك",
+  "calendar.create_event": "المواعيد",
+  "drive.search": "ملفاتك",
+  "drive.read": "ملفاتك",
+  "document.read": "الملف",
+  "work.open": "تسليم الشغل",
+  "memory.save": "الذاكرة",
+  "memory.search": "الذاكرة",
+};
+
+/** The same name for a whole family, when the exact tool has none: `gmail.*` is still the person's mail. */
+const TOOL_FAMILY_LABELS: Readonly<Record<string, string>> = {
+  gmail: "إيميلك",
+  vault: "الخزنة",
+  web: "البحث",
+  research: "البحث",
+  task: "التذكير",
+  tasks: "مهامك",
+  user_tasks: "مهامك",
+  calendar: "مواعيدك",
+  drive: "ملفاتك",
+  document: "الملف",
+  memory: "الذاكرة",
+  work: "تسليم الشغل",
+  notion: "ملاحظاتك",
+  slack: "الشات",
+  github: "الكود",
+  linear: "مهام الشغل",
+};
+
+/**
+ * What a tool is called when a person reads about it.
+ *
+ * Never the tool's own name. A name with no label is "something I needed", because a person reading
+ * «حاجة كنت محتاجها» learns what happened to their request, and a person reading `gmail.read` learns
+ * the name of a function they will never call.
+ */
+export function humanToolLabel(name: string): string {
+  const exact = TOOL_LABELS[name];
+  if (exact) return exact;
+  const family = String(name ?? "").split(".")[0];
+  return TOOL_FAMILY_LABELS[family] ?? "حاجة كنت محتاجها";
+}
+
+/**
+ * A result a person can read, and whether anything was left out of it.
+ *
+ * Cutting at a character count erased what sat at the end - a total, a name, a date - which is the
+ * part the person asked for. So a structured result gives its first field with its value intact.
+ *
+ * The "there is more" clause is a claim about the turn, so it is returned as its own fact rather than
+ * inferred from a length: a string that ends exactly at a sentence boundary has nothing left out, and
+ * a sentence that promises details nobody holds is the same defect as a row that says work was done
+ * when it was not. `truncated` is true only when text was actually dropped, and the clause says where
+ * the rest is instead of promising it in general.
+ */
+export type ReadableResult = { text: string; truncated: boolean; dropped: number };
+
+export function readableResult(text: string): ReadableResult {
+  const raw = String(text ?? "").trim();
+  if (!raw) return { text: "", truncated: false, dropped: 0 };
+  let parsed: unknown = null;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    parsed = null;
+  }
+  const firstValue = (value: unknown): string => {
+    if (value === null || value === undefined) return "";
+    if (typeof value === "string") return value.trim();
+    if (typeof value === "number" || typeof value === "boolean") return String(value);
+    if (Array.isArray(value)) return value.length > 0 ? firstValue(value[0]) : "";
+    if (typeof value === "object") {
+      const entries = Object.entries(value as Record<string, unknown>);
+      return entries.length > 0 ? firstValue(entries[0][1]) : "";
+    }
+    return String(value);
+  };
+  if (parsed !== null && typeof parsed === "object") {
+    const record = parsed as Record<string, unknown>;
+    const head = firstValue(parsed);
+    // One field shown, the rest left in the result the turn already has.
+    const rest = Array.isArray(parsed) ? (parsed as unknown[]).length > 1 : Object.entries(record).length > 1;
+    if (head) return { text: head, truncated: rest, dropped: rest ? 1 : 0 };
+    return rest ? { text: "فيها أكتر من حاجة", truncated: true, dropped: 1 } : { text: "", truncated: false, dropped: 0 };
+  }
+  // A plain string: its first sentence, and only when a real sentence follows is anything dropped.
+  const match = raw.match(/^[\s\S]*?[.!؟\n]/u);
+  const firstSentence = (match ? match[0] : raw).trim();
+  const rest = raw.slice(firstSentence.length).trim();
+  return { text: firstSentence, truncated: rest.length > 0, dropped: rest.length };
+}
+
+/** The one clause a truncated result adds, naming where the rest is rather than promising it. */
+export const RESULT_HAS_MORE = "وفي تفاصيل تانية في اللي وصلني.";
+
 /**
  * The tool results this turn already received, read back out of the messages the loop wrote.
  *
@@ -271,13 +383,16 @@ export function answerFromResultsInHand(
 ): string {
   const arabic = /[\u0600-\u06FF]/.test(request);
   const lines = results.map((entry, position) => {
-    const text = entry.text.length > 240 ? `${entry.text.slice(0, 240)}…` : entry.text;
-    return `${position + 1}. ${entry.tool}: ${text}`;
+    const readable = readableResult(entry.text);
+    const body = readable.truncated ? `${readable.text} ${RESULT_HAS_MORE}` : readable.text;
+    return arabic
+      ? `${position + 1}. ${humanToolLabel(entry.tool)}: ${body}`
+      : `${position + 1}. ${humanToolLabel(entry.tool)}: ${body}`;
   });
   const head = arabic ? "اللي خلص في الطلب ده قبل ما أقف:" : "What this turn finished before it stopped:";
   const tail = arabic
-    ? `الجزء اللي مش قادر أعمله دلوقتي: ${refused} مش متاحة في اللفة دي، فالجزء ده ما اتنفذش.`
-    : `The part I could not do: ${refused} is not available on this turn, so that part did not run.`;
+    ? `الجزء اللي مش قادر أعمله دلوقتي: ${humanToolLabel(refused)}.`
+    : `The part I could not do: ${humanToolLabel(refused)}.`;
   return [head, ...lines, "", tail].join("\n");
 }
 
