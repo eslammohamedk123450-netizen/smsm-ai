@@ -8,7 +8,16 @@
 // and both are said out loud in one plain sentence, because an answer that hides its own gaps is
 // worse than a shorter answer.
 
-export type EvidenceEntry = { tool: string; result: string };
+export type EvidenceEntry = { tool: string; result: string  /**
+   * The tool answered that the account is not connected.
+   *
+   * The marker comes from the skill's own structured refusal (`fail(text, "not_connected")`), not from
+   * reading its sentence: every family already returns that code, and the sentence itself says «محتاج
+   * أربط ... بتاعك الأول», which a prose filter never matched. Measured 21 Dec by the reviewer: the
+   * filter that looked for «مش مربوط» in tool text could not fire on the one case it existed for.
+   */
+  unconnected?: boolean;
+};
 
 /** The total characters of tool results the loop will carry into the answer. */
 export const EVIDENCE_CHAR_LIMIT = 24000;
@@ -54,6 +63,32 @@ export function cutResultNoteForPlanner(truncated: boolean): string[] {
  * invalid JSON, the reader then reports nothing at all, and the answer is written as if the tool
  * never ran. `entry: null` means there was no room left for this result at all.
  */
+/**
+ * The connection refusals a skill can return, from its own structured `refused` code.
+ *
+ * Both are the same fact - there is no account to read from - and both are already returned by the
+ * families (`fail(text, "not_connected")`, `fail(text, "no_connection_service")`), so nothing has to be
+ * inferred from the sentence.
+ */
+const CONNECTION_REFUSALS = new Set(["not_connected", "no_connection_service"]);
+
+/**
+ * Carry a skill's connection refusal onto its evidence entry as a flag.
+ *
+ * The sentence is not read: the code the skill returned is. A prose filter over tool text was the
+ * earlier attempt and it could not fire, because the families answer «محتاج أربط ... بتاعك الأول» and
+ * the filter looked for «مش مربوط» (measured 21 Dec by the reviewer).
+ */
+export function isConnectionRefusal(result: unknown): boolean {
+  const refused = result && typeof result === "object" ? (result as { refused?: unknown }).refused : undefined;
+  return typeof refused === "string" && CONNECTION_REFUSALS.has(refused);
+}
+
+export function markUnconnected(entry: EvidenceEntry | null, result: unknown): EvidenceEntry | null {
+  if (!entry) return null;
+  return isConnectionRefusal(result) ? { ...entry, unconnected: true } : entry;
+}
+
 export function boundEvidenceResult(
   tool: string,
   serialized: string,
@@ -190,7 +225,11 @@ export function evidenceRecord(result: unknown): string {
       : "";
     if (spoken) {
       const handles = evidenceHandles(result);
-      return JSON.stringify(Object.keys(handles).length > 0 ? { text: spoken, handles } : { text: spoken });
+      // The connection marker travels inside the record as well as on the entry, because a caller that
+      // carries only the serialized text (the reviewer's prompt, a probe, a stored row) would otherwise
+      // read the sentence and miss the fact. It is a field, not a phrase: the sentence is not parsed.
+      const marked = isConnectionRefusal(result) ? { unconnected: true } : {};
+      return JSON.stringify(Object.keys(handles).length > 0 ? { text: spoken, handles, ...marked } : { text: spoken, ...marked });
     }
     // A value is not a record: a bare string, a number or a list cannot be read back as evidence.
     if (result && typeof result === "object" && !Array.isArray(result)) return JSON.stringify(result);

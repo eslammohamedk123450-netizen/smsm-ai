@@ -194,7 +194,15 @@ export type ReviewRecordInput = {
    * candidate, zero attempts" when the reviewer had simply not been called. Two skips need two
    * reasons: an answer built from the connector's rows, and a freshness retry that is about to run.
    */
-  skippedBecause?: "answer_is_rows" | "freshness_retry" | null;
+  skippedBecause?: "answer_is_rows" | "freshness_retry" | null;  /**
+   * How many calls were made, and how many candidates were passed over because they planned this turn.
+   *
+   * Without these, `attempts=0` reads as one thing when it is two: a pool that could not start, and a
+   * pool whose only member was the planner. Measured 21 Dec: every `attempts=0` row that day had one
+   * candidate and that candidate was the planner, and the cause row called it `reviewer_no_verdict`.
+   */
+  attempts?: number;
+  skippedSelf?: number;
 };
 
 /**
@@ -221,6 +229,10 @@ export type ReviewRecordResult = {
     | "reviewer_unavailable"
     | "reviewer_no_verdict"
     | "reviewer_invalid_verdict"
+    // The pool existed and every candidate in it planned this turn, so no call was made. Its own
+    // reason because it is a different fact from a pool that could not start: the fix is a second
+    // reviewer in the route, not a key or a timeout.
+    | "reviewer_skipped_self"
     | "review_skipped_answer_is_rows"
     | "review_skipped_freshness_retry"
     | null;
@@ -276,7 +288,10 @@ export function reviewRecord(input: ReviewRecordInput): ReviewRecordResult {
     // replying to the request rather than judging the draft, and it must not hide inside "no verdict".
     reason: available === 0
       ? "reviewer_unavailable"
-      : invalid > 0 ? "reviewer_invalid_verdict" : "reviewer_no_verdict",
+      : invalid > 0 ? "reviewer_invalid_verdict"
+      : Math.max(0, Math.floor(input.attempts ?? 1)) === 0 && Math.max(0, Math.floor(input.skippedSelf ?? 0)) > 0
+        ? "reviewer_skipped_self"
+        : "reviewer_no_verdict",
   };
 }
 
@@ -321,8 +336,51 @@ const DENIAL_MARKERS: RegExp[] = [
  */
 const ACCOUNT_STATE_DENIAL = /(?:مش|غير|ما)\s*(?:مربوط|مربوطة|موصول|موصولة|متصل|متصلة)|(?:not|isn't|is\s+not)\s*(?:connected|linked)/iu;
 
-export function deniesHeldEvidence(content: string, toolResults: Array<{ tool: string; result: string }>): boolean {
-  const results = (toolResults ?? []).filter((entry) => entry && typeof entry.result === "string" && entry.result.trim().length > 0);
+/**
+ * Whether this result says the account was not connected.
+ *
+ * The flag is the skill's own refusal code carried onto the entry (`markUnconnected`). The serialized
+ * record carries the same field for a caller that holds only text. Neither reads the sentence: the
+ * earlier attempt matched prose, and the prose it matched («مش مربوط») is not the prose the families
+ * write («محتاج أربط ... بتاعك الأول»), so it could not fire on the one case it existed for.
+ */
+function markedUnconnected(entry: { tool: string; result: string; unconnected?: boolean }): boolean {
+  if (entry.unconnected === true) return true;
+  const text = entry.result.trim();
+  if (!text.startsWith("{")) return false;
+  try {
+    return (JSON.parse(text) as { unconnected?: unknown }).unconnected === true;
+  } catch {
+    return false;
+  }
+}
+
+export function deniesHeldEvidence(
+  content: string,
+  toolResults: Array<{ tool: string; result: string; unconnected?: boolean }>,
+  /**
+   * The account's own state, when the caller has it.
+   *
+   * A sentence that says the account is not connected reports a state; it denies the evidence only
+   * when the state says the opposite. Measured 21 Dec: «الحساب لسه مش مربوط» was withheld as
+   * `evidence_denial` on a turn where the account genuinely was not connected, and the person got a
+   * refusal instead of the connect link that would have fixed it. When the caller says nothing the old
+   * behaviour stands - silence is not a statement that the account is connected.
+   */
+  accountState?: { connected: boolean },
+): boolean {
+  const all = (toolResults ?? []).filter((entry) => entry && typeof entry.result === "string" && entry.result.trim().length > 0);
+  // A result the skill itself marked as "not connected" returned no data - it reported that there is
+  // none - so it is not coverage, and a draft that says so is telling the truth. The marker is the
+  // skill's own refusal code, not a phrase: measured 21 Dec by the reviewer, the prose filter looked
+  // for «مش مربوط» while every family actually answers «محتاج أربط ... بتاعك الأول»
+  // (skills/families/drive.ts:30, calendar.ts:43), so it could not fire on the case it existed for.
+  // Only when the caller knows the account is not connected: an entry the skill marked as "not
+  // connected" returned no data, so it is not coverage and a draft that says so is telling the truth.
+  // With no state the old behaviour stands - silence is not a statement that the account is missing.
+  const results = accountState && accountState.connected === false
+    ? all.filter((entry) => !markedUnconnected(entry))
+    : all;
   if (results.length === 0) return false;
   const text = String(content ?? "").replace(/\u200f|\u200e/g, "");
   // What the returned data actually covers: the tool's own family, and anything its text names.
@@ -342,7 +400,7 @@ export function deniesHeldEvidence(content: string, toolResults: Array<{ tool: s
   }
   // A connected account the same turn already read: the reply may not say the opposite, and a connect
   // offer on it is the most expensive kind of wrong because it sends him to fix what is not broken.
-  if (ACCOUNT_STATE_DENIAL.test(text)) {
+  if (ACCOUNT_STATE_DENIAL.test(text) && (accountState ? accountState.connected === true : true)) {
     for (const object of DENIED_OBJECTS) {
       if (!object.pattern.test(text)) continue;
       if (covers(object)) return true;
