@@ -82,6 +82,13 @@ async function pageText(url) {
  * Shape: `pages=host:figure:opened=true:found=true:status=200:at=<iso>;host:figure:...` - the reader is the
  * one writer, and this reads it. A timestamp carries colons, so the fields are taken by name, not by split.
  */
+/**
+ * A limit of this file, stated where it bites: every judgement here is read out of a reply's words and the
+ * rows a turn wrote. A new code path that writes neither - a new door, a new stage that returns early -
+ * is invisible to it, because nothing here enumerates the paths, only the output. Owner's note, 21 Dec:
+ * record it, do not fix it now. What keeps it from being empty is that the criteria are sentences a person
+ * would recognise, so a path that answers a person badly still shows up in them.
+ */
 const parsePageChecks = (reason) => {
   const at = String(reason ?? "").indexOf("pages=");
   if (at < 0) return [];
