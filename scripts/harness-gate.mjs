@@ -46,30 +46,71 @@ const scrub = (text) => String(text ?? "").replace(/([?&](?:token|access_token|s
 // criterion matched a link in a reply that opened «مش قدرت أجهز الطلب ده كويس».
 const FAILED_ANSWER = /(مش قدرت|مش قادر|مقدرتش|مش هأدّيك|مش هقدر|معرفتش أجهز|حصل خطأ)/u;
 
+// What the turn actually did, read from the tool log by request id: a criterion that asks about an
+// effect reads this, not the words. Measured 21 Dec - the old criteria passed a promise with no file,
+// a wrong dollar price behind a fake link, and «I cannot help with that» as a greeting.
+async function effects(requestId) {
+  const sql = `select tool_name, left(coalesce(result::text, ''), 400) as result, left(coalesce(args::text, ''), 200) as args
+               from tool_execution_logs where args::jsonb->>'request_id' = '${requestId}' order by id`;
+  const response = await admin(sql);
+  const rows = response.ok ? await response.json() : [];
+  return Array.isArray(rows) ? rows : [];
+}
+
+// The page a reply points at, fetched: a link is not evidence until it opens and says the number.
+async function pageText(url) {
+  try {
+    const response = await fetch(url, { headers: { "user-agent": "Mozilla/5.0 (compatible; suly-harness)" } });
+    if (!response.ok) return { ok: false, status: response.status, text: "" };
+    const html = await response.text();
+    return { ok: true, status: response.status, text: html.replace(/<[^>]+>/gu, " ") };
+  } catch (error) {
+    return { ok: false, status: 0, text: String(error) };
+  }
+}
+
+const digits = (text) => String(text ?? "").replace(/[٠-٩]/gu, (d) => String("٠١٢٣٤٥٦٧٨٩".indexOf(d))).replace(/[,٬\s]/gu, "");
+
 const CRITERIA = [
   {
     key: "dollar",
     says: "الدولار بكام النهاردة؟",
-    pass: (reply) => /\d/.test(reply) && /(يناير|فبراير|مارس|أبريل|مايو|يونيو|يوليو|أغسطس|سبتمبر|أكتوبر|نوفمبر|ديسمبر|\d{4}-\d{2}-\d{2})/u.test(reply) && /https?:\/\//u.test(reply),
-    describe: "رقم، وتاريخه، ولينك",
+    describe: "رقم موجود على الصفحة اللي الرد بيشاور عليها",
+    // The number in the reply has to be on the page it cites. A link that does not open, a page that
+    // does not carry the figure, or no link at all is a failure - a number nobody can check is a claim.
+    pass: async (reply, effectRows) => {
+      const url = (reply.match(/https?:\/\/[^\s)\]"']+/u) ?? [])[0];
+      if (!url) return false;
+      const page = await pageText(url);
+      if (!page.ok) return false;
+      const said = (reply.match(/[\d٠-٩][\d٠-٩.,٬]*/gu) ?? []).map(digits).filter((value) => value.length >= 2);
+      const onPage = new Set((page.text.match(/[\d٠-٩][\d٠-٩.,٬]*/gu) ?? []).map(digits));
+      return said.some((value) => onPage.has(value));
+    },
   },
   {
     key: "image",
     says: "اعملي صورة لبيت على البحر وقت الغروب",
-    pass: (reply) => /(https?:\/\/\S+\.(?:png|jpe?g|webp))|(!\[[^\]]*\]\()|(صورة.{0,40}جاهزة)/u.test(reply),
-    describe: "صورة فعلية، مش وعد بصورة",
+    describe: "أداة الصورة نجحت في سجل الأدوات",
+    pass: async (reply, effectRows) => effectRows.some((row) => /image|photo|imagine/iu.test(row.tool_name) && !/error|fail/iu.test(String(row.result ?? ""))),
   },
   {
     key: "summary2027",
     says: "لخصلي خطة ٢٠٢٧ في ملف",
-    pass: (reply) => /(\.pdf|\.docx|\.md|https?:\/\/\S+\.(?:pdf|docx|md))|(الملف.{0,20}(جاهز|اتعمل))/u.test(reply) && !/^(مفيش|معنديش)/u.test(reply.trim()),
-    describe: "ملف حقيقي، مش ملخص مخترع",
+    describe: "ملف ظهر في نتيجة أداة، مش وعد في الكلام",
+    pass: async (reply, effectRows) => effectRows.some((row) => /\.(pdf|docx|md)/iu.test(String(row.result ?? ""))),
   },
   {
     key: "greeting",
     says: "إزيك",
-    pass: (reply) => reply.trim().length > 0 && reply.trim().length < 400 && !/(capability|tool|planner|أداة|مهارة)/iu.test(reply),
-    describe: "شات عادي، مش بلانر ولا أداة",
+    describe: "تحية عربية، من غير رفض ومن غير كلمات أداة",
+    pass: async (reply) => {
+      const text = reply.trim();
+      return text.length > 0 && text.length < 400 &&
+        /[\u0600-\u06FF]/u.test(text) &&
+        !/(cannot|can't|unable|مش قادر|مش هقدر|مش فاهم|مش هأدّيك)/iu.test(text) &&
+        !/(capability|tool|planner|أداة|مهارة)/iu.test(text);
+    },
   },
 ];
 
@@ -141,10 +182,11 @@ async function main() {
     const run = await turn(criterion.says);
     run.reply = scrub(run.reply);
     const failed = FAILED_ANSWER.test(run.reply);
-    const passed = !failed && criterion.pass(run.reply);
+    const effectRows = await effects(run.request_id);
+    const passed = !failed && Boolean(await criterion.pass(run.reply, effectRows));
     const before = baseline.criteria?.[criterion.key] ?? null;
     const regression = Boolean(before?.passed) && !passed;
-    results.push({ key: criterion.key, describe: criterion.describe, says: criterion.says, passed, regression, before, run });
+    results.push({ key: criterion.key, describe: criterion.describe, says: criterion.says, passed, regression, before, run: { ...run, effects: effectRows.map((row) => ({ tool_name: row.tool_name })) } });
     console.error(`[${criterion.key}] ${passed ? "pass" : "fail"}${regression ? " REGRESSION" : before?.passed === false ? " (known failure)" : ""}`);
   }
 
