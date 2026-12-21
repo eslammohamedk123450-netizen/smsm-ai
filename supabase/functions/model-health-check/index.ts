@@ -267,7 +267,7 @@ async function probeModel(
 // NULL for every provider that moved to rotation. On 17 Dec that made the probe record
 // credential_unavailable against healthy models, and three of those restricted 13 of them at
 // 09:00, emptying the planner pool. Same question, same way, one source of truth.
-async function getModelKey(
+export async function getModelKey(
   serviceClient: SupabaseClient,
   providerId: number,
   modelIdentifier: string,
