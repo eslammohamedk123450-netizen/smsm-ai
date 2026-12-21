@@ -231,6 +231,35 @@ export function resolveRoute(input: { text: string; doorCalls?: readonly string[
 }
 
 /**
+ * The family a decision opens by naming a skill the surface does not carry yet.
+ *
+ * The door's menu names every skill this build can run, so a model that reads an id there and calls it
+ * has already made the decision the door exists to collect. Refusing it makes it spend a step saying
+ * the same thing twice, and that is what shipped: measured on v682, eight turns, every turn that called
+ * `capability.open` first passed and every turn that named the skill directly failed -
+ * `calendar.list_events` on «شوف مواعيدي بكرة» and `task.create` on «فكرني بعد عشر دقايق».
+ *
+ * So naming a skill is a door call. It opens the same family, through the same function, and the loop
+ * re-reads its surface after the decision (orchestrator.ts: `offeredTools = toolsNow()`), so the skill
+ * is there on the next look. Nothing is granted that the door would not grant: a metered skill still
+ * meets the cost gate at execution, and a write still stops at its card.
+ *
+ * Null when the name is already on the surface (nothing to open), when it is not a skill this build
+ * runs, or when its family is already open.
+ */
+export function autoOpenFor(
+  decision: RouteDecision,
+  toolName: string,
+  onSurface: (name: string) => boolean,
+): string | null {
+  const named = String(toolName ?? "").trim();
+  if (!named || onSurface(named)) return null;
+  const family = familyFromDoorInput({ skill: named });
+  if (!family || decision.door.includes(family)) return null;
+  return family;
+}
+
+/**
  * The families whose skills must be on the surface, in one list, for the loop and for the log.
  *
  * A refused call is answered with this list: the planner asked for a family that does not exist, and

@@ -152,7 +152,7 @@ import { buildAgentRoleGuidance, prioritizeAgentProfileCandidates, selectAgentPr
 import { getAgentToolsFromDatabase, getRegisteredTool, validateToolInput, type RegisteredTool } from "./agent/tool_registry.ts";
 import { blockedCapabilityNotes, describeRoutingConflicts, gateCapability, gateToolSurface, keepConnectorToolsAvailable, mayServeStage, orderLoadDecision, refusedOnlyAskedCapability, schemaToolsFor, type GatedTool } from "./agent/routing_policy.ts";
 import { SKILL_STEP_LABELS, chatSkillsIndex, familySkillTools, opensFamilyDoor, turnFeatureFor } from "./agent/skill_tools.ts";
-import { CAPABILITY_DOOR_TOOL, capabilityDoorTool, doorOpenedNote, doorRefusalNote, doorToolsFor, familyFromDoorInput, resolveRoute, routeDecisionRecord, type RouteDecision } from "./agent/capability_door.ts";
+import { CAPABILITY_DOOR_TOOL, autoOpenFor, capabilityDoorTool, doorOpenedNote, doorRefusalNote, doorToolsFor, familyFromDoorInput, resolveRoute, routeDecisionRecord, type RouteDecision } from "./agent/capability_door.ts";
 import { stagedStreamResponse } from "./agent/staged_stream.ts";
 import { sseTextResponse } from "./sse_answer.ts";
 import { asksForHeadline, classifyPreRoute, guardPageClaims, lastUrlInContext, pageHeadlineReply, pageMissingReply, pageNoHeadlineReply, pageReadFailedReply, pageReadOutcome, refersToPage, wantsLinkRead } from "./agent/pre_route.ts";
@@ -5797,6 +5797,21 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
       wallClockMs: TURN_WALL_CLOCK_MS,
       ...(resumeSteps ? { resumeSteps } : {}),
       async onDecision(decision, index) {
+        // A skill named by id is a door call (capability_door.ts: autoOpenFor). The loop re-reads the
+        // surface after this callback, so the family is on it before the decision is checked.
+        if (decision.action === "tool") {
+          const family = autoOpenFor(
+            routeDecision,
+            decision.tool,
+            (name) => policyTools.some((tool) => tool.name === name && tool.available !== false),
+          );
+          if (family) {
+            doorCalls.push(family);
+            routeDecision = resolveRoute({ text: stripVoiceMarker(latestUserMessage), doorCalls });
+            policyTools = gatedSurfaceFor(gateForStep.model);
+            console.log(JSON.stringify(routeDecisionRecord(routeDecision, { door_auto: decision.tool, door_call: family })));
+          }
+        }
         agentLoopDecisions.set(index + agentLoopStepBase, decision);
         // The step row is the only place a finished turn can be explained after the fact, and a
         // planner that answers instead of calling a tool is only diagnosable if we know which

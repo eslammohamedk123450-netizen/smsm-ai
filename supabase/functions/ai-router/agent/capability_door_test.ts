@@ -12,6 +12,7 @@ import { assert, assertEquals } from "https://deno.land/std@0.224.0/assert/mod.t
 import {
   CAPABILITY_DOOR_TOOL,
   MAX_DOOR_FAMILIES,
+  autoOpenFor,
   capabilityDoorTool,
   doorFamilyNames,
   doorOpenedNote,
@@ -22,6 +23,7 @@ import {
   routeDecisionRecord,
 } from "./capability_door.ts";
 import { FAMILY_OFFERS, familySkillIds, familySkillTools, offeredSkillIds } from "./skill_tools.ts";
+import { getSkill } from "../skills/registry.ts";
 import { runAgentLoop, type AgentTool } from "./orchestrator.ts";
 
 const doorNames = doorFamilyNames();
@@ -241,4 +243,72 @@ Deno.test("a family already open is not opened twice, and the gate still subtrac
   // A skill the capability gate refused stays off the surface even when its family is opened.
   const blocked: AgentTool[] = doorToolsFor(twice, new Set(["gmail.list_threads"]));
   assertEquals(blocked.map((tool) => tool.name).includes("gmail.list_threads"), false);
+});
+
+Deno.test("naming a skill the surface does not carry opens its family", () => {
+  // v682, eight turns: every turn that called capability.open first passed, and the two that named the
+  // skill directly failed - calendar.list_events on «شوف مواعيدي بكرة», task.create on «فكرني بعد عشر
+  // دقايق». The menu had just shown the model those ids, so the name is the door call.
+  const nothingOpen = resolveRoute({ text: "شوف مواعيدي بكرة" });
+  const offSurface = () => false;
+  assertEquals(autoOpenFor(nothingOpen, "calendar.list_events", offSurface), "calendar");
+  assertEquals(autoOpenFor(nothingOpen, "task.create", offSurface), "tasks");
+  // Already on the surface: nothing to open, and no second door call in the record.
+  assertEquals(autoOpenFor(nothingOpen, "calendar.list_events", () => true), null);
+  // Not a skill this build runs: not the door's business, and the loop's own refusal stands.
+  assertEquals(autoOpenFor(nothingOpen, "web.search", offSurface), null);
+  assertEquals(autoOpenFor(nothingOpen, "nothing.here", offSurface), null);
+  // A family already open adds nothing.
+  const open = resolveRoute({ text: "", doorCalls: ["calendar"] });
+  assertEquals(autoOpenFor(open, "calendar.list_events", offSurface), null);
+});
+
+/** The fields a skill's own schema marks required, filled with a value the schema accepts. */
+function filledInput(skillId: string): Record<string, unknown> {
+  const spec = getSkill(skillId);
+  const out: Record<string, unknown> = {};
+  for (const field of spec?.required ?? []) {
+    const prop = (spec?.props ?? {})[field] as { enum?: unknown[]; type?: string } | undefined;
+    out[field] = prop?.enum?.[0] ?? (prop?.type === "number" ? 1 : "x");
+  }
+  return out;
+}
+
+Deno.test("the two turns v682 failed run without the door, once a named skill opens its family", async () => {
+  for (const [sentence, skill, family] of [
+    ["شوف مواعيدي بكرة", "calendar.list_events", "calendar"],
+    ["فكرني بعد عشر دقايق أشرب مياه", "task.create", "tasks"],
+  ] as const) {
+    let route = resolveRoute({ text: sentence });
+    // The surface index.ts builds: the door, plus whatever the route has opened. It is a function
+    // because the loop re-reads it after every decision.
+    const surface = () => [capabilityDoorTool(), ...doorToolsFor(route)];
+    const decisions = [
+      { action: "tool" as const, tool: skill, input: filledInput(skill) },
+      { action: "respond" as const, answer: "تمام" },
+    ];
+    const executed: string[] = [];
+    const result = await runAgentLoop({
+      messages: [{ role: "user", content: sentence }],
+      tools: surface(),
+      toolsFor: surface,
+      maxSteps: 3,
+      plan: async () => decisions.shift() ?? { action: "respond", answer: "تمام" },
+      // index.ts's own wiring, one line of it: a named skill opens its family before the decision is
+      // checked, and the loop reads the surface again after this callback.
+      onDecision: async (decision) => {
+        if (decision.action !== "tool") return;
+        const opened = autoOpenFor(route, decision.tool, (name) => surface().some((tool) => tool.name === name));
+        if (opened) route = resolveRoute({ text: sentence, doorCalls: [opened] });
+      },
+      execute: async (tool: string) => {
+        executed.push(tool);
+        return { ok: true, result: "done" };
+      },
+      toolWorkRequired: () => true,
+    });
+    assertEquals(result.status, "completed", `${sentence} did not complete`);
+    assertEquals(executed, [skill], `${sentence} did not run ${skill}`);
+    assert(route.door.includes(family), `${family} was not opened for ${sentence}`);
+  }
 });
