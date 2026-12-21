@@ -969,6 +969,42 @@ function lastResortClient(): any | null {
   return createClient(url, key, { auth: { persistSession: false, autoRefreshToken: false } });
 }
 
+/**
+ * Rows that are the same for every turn, held for a short window inside this isolate.
+ *
+ * Measured 21 Dec on 261 agent turns: the workspace phase is 4,377 ms at the median, and the
+ * database executes the router's own queries in 5 ms each (`pg_stat_statements`: 30,005 calls, 149 s
+ * total). So the phase is the round trips, not the work - and the routing catalog, the health rows,
+ * the capability evidence and the order rows are read again on every turn to return the same rows.
+ *
+ * The window is short and it is a variable, not a constant: an admin who disables a model waits at
+ * most AI_ROUTER_SHARED_ROWS_MS for it to stop being offered, and setting that to 0 turns the cache
+ * off without a deploy. Nothing keyed to a person is ever put in here - no user id, no conversation,
+ * no memory row, no key: the four tables below are the routing configuration, the same for everyone.
+ */
+const SHARED_ROWS_TTL_MS = (() => {
+  const raw = Number(Deno.env.get("AI_ROUTER_SHARED_ROWS_MS") ?? "30000");
+  return Number.isFinite(raw) && raw > 0 ? raw : 0;
+})();
+const sharedRowsCache = new Map<string, { at: number; value: unknown }>();
+
+/**
+ * One row set, from the cache when it is fresh, from the database otherwise.
+ *
+ * Only a result with no error is kept: a failed read must reach the caller that decides what to do
+ * about it, and must not become the answer for the next thirty seconds.
+ */
+async function sharedRowsQuery<T>(key: string, load: () => T): Promise<Awaited<T>> {
+  if (SHARED_ROWS_TTL_MS <= 0) return await load();
+  const hit = sharedRowsCache.get(key);
+  if (hit && Date.now() - hit.at < SHARED_ROWS_TTL_MS) return hit.value as Awaited<T>;
+  const value = await load() as Awaited<T>;
+  // A result that carries an error is returned and not kept: the caller decides what a failed read
+  // means, and it must not become the answer for the next window.
+  if (!(value as { error?: unknown } | null)?.error) sharedRowsCache.set(key, { at: Date.now(), value });
+  return value;
+}
+
 // Exported so a test can drive one whole turn through the real handler, with the rows it reads
 // replaced. Without this the only way to measure a change is publish, measure, roll back: one
 // publish and thirteen live turns per experiment (measured 20 Dec).
@@ -2706,11 +2742,15 @@ export async function handleRequest(req: Request, turnClock: TurnClock = createT
   // call per job, in the same batch as the catalog. ai_route_model_assignments is no
   // longer read: two tables that both claim to say what comes first is how a lane ends
   // up serving a model nobody put there.
+  // Three round trips that carry the same rows every turn, read through the short window above. The
+  // providers row set is the catalog's, not the pre-flight guard's: `ai_providers.enabled` is read
+  // again per candidate at the moment a model starts, and that check stays uncached on purpose - a
+  // guard that reads a cached answer stops being a guard.
   const [{ data: settingsRow }, { data: allModels, error: modelsError }, { data: providers, error: providersError }, ...orderResults] = await Promise.all([
-    supabase.from("ai_router_settings").select("free_race_timeout_ms,chat_first_model_budget_ms,paid_fallback_enabled,paid_fallback_timeout_ms,max_parallel_free_models,health_auto_restrict_enabled,preflight_probe_enabled,preflight_probe_timeout_ms,preflight_probe_max_models,task_split_enabled,task_split_max_parts,gmail_task_model_id,agent_planner_model_id,agent_summarizer_model_id").eq("id", 1).maybeSingle(),
-    supabase.from("ai_models").select("id,name,provider_id,model_identifier,enabled,priority,routing_group,allowed_tiers,capabilities_json,allowed_modes,task_roles,context_window,response_timeout_ms,restriction_failure_threshold,restriction_window_minutes").eq("enabled", true).order("priority", { ascending: false }).limit(500),
-    supabase.from("ai_providers").select("id,name,provider_type,base_url,enabled,timeout_seconds,api_key_vault_id").limit(100),
-    ...ROUTE_ROLES.map((role) => supabase.rpc("suly_service_model_order", { p_job: role })),
+    sharedRowsQuery("ai_router_settings:1", () => supabase.from("ai_router_settings").select("free_race_timeout_ms,chat_first_model_budget_ms,paid_fallback_enabled,paid_fallback_timeout_ms,max_parallel_free_models,health_auto_restrict_enabled,preflight_probe_enabled,preflight_probe_timeout_ms,preflight_probe_max_models,task_split_enabled,task_split_max_parts,gmail_task_model_id,agent_planner_model_id,agent_summarizer_model_id").eq("id", 1).maybeSingle()),
+    sharedRowsQuery("ai_models:enabled", () => supabase.from("ai_models").select("id,name,provider_id,model_identifier,enabled,priority,routing_group,allowed_tiers,capabilities_json,allowed_modes,task_roles,context_window,response_timeout_ms,restriction_failure_threshold,restriction_window_minutes").eq("enabled", true).order("priority", { ascending: false }).limit(500)),
+    sharedRowsQuery("ai_providers:catalog", () => supabase.from("ai_providers").select("id,name,provider_type,base_url,enabled,timeout_seconds,api_key_vault_id").limit(100)),
+    ...ROUTE_ROLES.map((role) => sharedRowsQuery(`suly_service_model_order:${role}`, () => supabase.rpc("suly_service_model_order", { p_job: role }))),
   ]);
   // The order is a preference, not a gate. One job whose order call failed used to take the
   // whole turn down with it - a 500 to the person asking a plain question - and the resolver
@@ -2728,10 +2768,11 @@ export async function handleRequest(req: Request, turnClock: TurnClock = createT
     console.error("Could not load routing catalog:", catalogError?.message ?? "");
     return await failedResponse(jsonResponse({ error: "Could not load the model routing catalog." }, 500, req), "model_catalog_unavailable");
   }
-  const { data: healthRows, error: healthError } = await supabase
-    .from("ai_model_health")
-    .select("model_id,auto_restricted,restriction_reason")
-    .limit(500);
+  const { data: healthRows, error: healthError } = await sharedRowsQuery("ai_model_health", () =>
+    supabase
+      .from("ai_model_health")
+      .select("model_id,auto_restricted,restriction_reason")
+      .limit(500));
   if (healthError) {
     console.error("Could not load model health:", healthError.message);
     return await failedResponse(jsonResponse({ error: "Could not load model health status." }, 500, req), "model_health_unavailable");
@@ -2745,11 +2786,15 @@ export async function handleRequest(req: Request, turnClock: TurnClock = createT
   const enabledModelIds = (allModels ?? []).map((model: ModelRow) => model.id);
   let capabilityEvidenceRows: ModelCapabilityEvidence[] = [];
   if (enabledModelIds.length > 0) {
-    const { data: evidenceRows, error: evidenceError } = await supabase
-      .from("ai_model_capability_evidence")
-      .select("model_id,capability_key,vendor_claim_status,provider_test_status,suly_test_status")
-      .in("model_id", enabledModelIds)
-      .limit(5000);
+    // Cached beside the catalog it belongs to, so the two refresh together. A model enabled inside
+    // the window is read against evidence one window old, which can only leave a capability out -
+    // the conservative direction this table is already built to fail in.
+    const { data: evidenceRows, error: evidenceError } = await sharedRowsQuery("ai_model_capability_evidence", () =>
+      supabase
+        .from("ai_model_capability_evidence")
+        .select("model_id,capability_key,vendor_claim_status,provider_test_status,suly_test_status")
+        .in("model_id", enabledModelIds)
+        .limit(5000));
     if (evidenceError) {
       console.warn("Capability evidence unavailable; retaining legacy model capability routing:", evidenceError.message);
     } else {
@@ -3461,9 +3506,22 @@ export async function handleRequest(req: Request, turnClock: TurnClock = createT
       messageId: userMessageId,
       stampId: turnStamp.stampId,
     });
-  const accountMemories = internalBrainCall
-    ? EMPTY_MEMORY_CONTEXT
-    : await readMemoryContext(supabase, user.id, latestUserMessage, { limit: 12, feature: turnFeature });
+  // Six reads that never read each other: the account's memories, the newest threads, the corner,
+  // the learned skills, the feature rows and the invite row. Each is one round trip and none needs
+  // another's result, so they run together and the block costs the slowest of them instead of the
+  // sum. Measured 21 Dec: six sequential round trips inside a workspace phase of 4,377 ms at roughly
+  // 275 ms a round trip. The write above stays where it is - `stampTurnMemory` is the only write in
+  // this block, and the judgement that reads its row is already a promise that nobody awaits.
+  const recentUserMessages = messages.filter((message) => message.role === "user").slice(-3).map((message) => message.content);
+  const needsFeatureResources = isFeatureResourceRequest(latestUserMessage, recentUserMessages);
+  const [accountMemories, threadRows, cornerBlock, learnedSkills, featureContext, inviteSystemContext] = await Promise.all([
+    internalBrainCall ? Promise.resolve(EMPTY_MEMORY_CONTEXT) : readMemoryContext(supabase, user.id, latestUserMessage, { limit: 12, feature: turnFeature }),
+    internalBrainCall ? Promise.resolve(null) : readRecentThreads(supabase, { userId: user.id, conversationId }),
+    internalBrainCall ? Promise.resolve(null) : readCornerContext(supabase, user.id),
+    internalBrainCall || basicChatOnly ? Promise.resolve([] as Awaited<ReturnType<typeof searchLearnedSkills>>) : searchLearnedSkills(supabase, user.id, latestUserMessage),
+    needsFeatureResources ? getFeatureContext(supabase, user.id) : Promise.resolve({ features: {} }),
+    internalBrainCall ? Promise.resolve(null) : inviteContextFor(supabase, user.id, latestUserMessage),
+  ]);
   const memorySelection = internalBrainCall
     ? { block: null as string | null }
     : buildMemoryBlock(accountMemories, {
@@ -3491,26 +3549,15 @@ export async function handleRequest(req: Request, turnClock: TurnClock = createT
   // The thread that moved to another surface: the last thing he said in his newest conversations,
   // the current one first. Facts, not a summary, and no decision about whether this turn continues a
   // topic or starts one - the order is the account's own recency.
-  const threadBlock = internalBrainCall ? null : buildThreadBlock(
-    await readRecentThreads(supabase, { userId: user.id, conversationId }),
-    conversationId,
-  );
+  const threadBlock = internalBrainCall ? null : buildThreadBlock(threadRows as Awaited<ReturnType<typeof readRecentThreads>>, conversationId);
 
   // الركن الهادي: the last games he played with her, as one sentence, so she can bring it up the way
   // a friend would instead of waiting to be asked. Null when he has never played, and null when the
   // read fails — a database hiccup must not become her forgetting him out loud.
-  const cornerBlock = internalBrainCall ? null : await readCornerContext(supabase, user.id);
-  const learnedSkills = internalBrainCall || basicChatOnly ? [] : await searchLearnedSkills(supabase, user.id, latestUserMessage);
   const learnedSkillsContext = buildLearnedSkillsContext(learnedSkills);
-  const recentUserMessages = messages.filter((message) => message.role === "user").slice(-3).map((message) => message.content);
-  const needsFeatureResources = isFeatureResourceRequest(latestUserMessage, recentUserMessages);
-  const featureContext = needsFeatureResources
-    ? await getFeatureContext(supabase, user.id)
-    : { features: {} };
   const featureSystemContext = needsFeatureResources ? buildFeatureSystemContext(featureContext) : null;
   // Invite and earn: the person's own link, what is left of their allowance and who came in through
   // it, read from the same row their page reads. Only a message about inviting pays for the read.
-  const inviteSystemContext = internalBrainCall ? null : await inviteContextFor(supabase, user.id, latestUserMessage);
   // Per-user identity and what he works on were loaded above the staged block, so the staged path
   // and this one ask the same question from the same list (see `productLabels`).
   // A request for a file or about a link carries the exact tool to use, so the planner cannot answer
