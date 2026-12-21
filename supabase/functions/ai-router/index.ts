@@ -5802,7 +5802,26 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
               "",
               `subject=${askedSubject} path=planner kept=${policy.kept.length} dropped=${policy.dropped.length} why=${policy.dropped.map((v) => v.why).join("; ").slice(0, 300)}`,
             );
-            if (keptRows.length > 0) rows.splice(0, rows.length, ...keptRows);
+            // Every row refused is the case this guard exists for, not the case it may skip: the model
+            // would otherwise read the rows the policy just refused. Measured 21 Dec on v639 - the
+            // filter protected the turn that had an Egyptian row and let through the one that had none,
+            // which is the shape that produced the 2,082,176 EGP phone. Nothing is served from a set the
+            // policy refused: the rows go, and the row says the search found nothing it trusts.
+            rows.splice(0, rows.length, ...keptRows);
+            if (keptRows.length === 0) {
+              await recordAnswerGate(
+                "search_source_policy_empty",
+                "",
+                "",
+                `subject=${askedSubject} path=planner every row refused: ${policy.dropped.map((v) => v.why).join("; ").slice(0, 300)}`,
+              );
+              await recordTurnFailure({
+                requestId: billingTaskId,
+                step: "act",
+                reason: "search_no_trusted_source",
+                detail: `subject=${askedSubject} dropped=${policy.dropped.length}`,
+              });
+            }
             searchRowsFromEvidence.splice(0, searchRowsFromEvidence.length, ...rows.slice(0, 3));
           }
         }

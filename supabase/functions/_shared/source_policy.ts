@@ -1,3 +1,4 @@
+import { questionTopic } from "./question_topic.ts";
 // supabase/functions/_shared/source_policy.ts
 //
 // Which rows an answer about Egypt may stand on, decided on the rows and not on the query.
@@ -143,16 +144,20 @@ function preferredFor(host: string, subject: Subject): string | null {
  * The row that is refused is the unreliable one, never the foreign one on its own.
  */
 /**
- * Which subject a question is about. One classifier, read by both search paths.
+ * Which subject a question is about, built on the one topic judgement.
  *
- * Measured 21 Dec: the three tiers governed only the settleSearch path, and the planner's own search
- * - the path a price question actually takes - read none of it. A policy that governs one of two paths
- * protects half the cases, and the price case is the one that produced a 2,082,176 EGP phone.
+ * Measured 21 Dec: this file carried its own copy of the price word list, with `\b` beside Arabic
+ * letters - boundaries that never fire there, so «كام» as a whole word was missed while the copy in
+ * `question_topic.ts` caught it. Two copies of one judgement gave the same question two answers. There
+ * is one list now, in `question_topic.ts`, and a question about a time or a place is not a price
+ * question whatever word it asks with - «الاجتماع بكرة الساعة كام؟» is a time, not a number to spend.
  */
 export function subjectOf(message: string): Subject {
-  const text = String(message ?? "");
-  if (/(بكام|بكم|\bكام\b|سعر|أسعار|اسعار|price|rate|cost)/iu.test(text)) return "price";
-  if (/(أخبار|اخبار|news|آخر الأخبار)/iu.test(text)) return "news";
+  const said = String(message ?? "");
+  const topic = questionTopic(said);
+  if (topic === "time_or_place") return "local";
+  if (topic === "price") return "price";
+  if (/(أخبار|اخبار|news|آخر الأخبار)/iu.test(said)) return "news";
   return "local";
 }
 
