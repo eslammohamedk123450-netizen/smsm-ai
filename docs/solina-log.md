@@ -1,6 +1,6 @@
 # سجل سولينا
 
-**snapshot — اتولّد 2026-12-21 23:32 EET، وآخر صف في الدفتر 2026-12-21 23:32.** 899 صف، 137 دالة، من v0 لـ v682.
+**snapshot — اتولّد 2026-12-21 23:50 EET، وآخر صف في الدفتر 2026-12-21 23:50.** 900 صف، 137 دالة، من v0 لـ v683.
 
 > **السجل مولّد** — السجل ده بيتولّد من الدفتر بأمر واحد. أي تعديل بإيد جوه الصفحة هيتمسح في التوليد اللي بعده - اللي عايز يتكتب بإيد مكانه هنا في الملف ده، مش جوه السكربت.
 
@@ -146,7 +146,7 @@ apps/mobile اتشال خالص، وتنضيف المحرك اتمسح واتد�
 - أول مرة الصوت ينزل، نتأكد من لوج الدالة إن تيليجرام استلمه voice مش audio.
 - المهارات: ١٢٧ شغالة من ١٧٣، وده قياس الساعة ٥:٤٧ يوم ١٣ ديسمبر، محتاج يتقاس تاني.
 
-## ai-router — v275 → v682 (399)
+## ai-router — v275 → v683 (400)
 
 | النسخة | الـsha | التاريخ | المسار | الملاحظة |
 |---|---|---|---|---|
@@ -546,8 +546,9 @@ apps/mobile اتشال خالص، وتنضيف المحرك اتمسح واتد�
 | v678 | ef916594230737411bba7d770aa4d725800978e2 | 2026-12-21 21:35 | ai-router | published by deploy-functions.sh from ef916594 (يصحّح v677) |
 | v679 | ade24badc1938736c07de88c1d7bc2380dfb30cc | 2026-12-21 22:00 | ai-router | published by deploy-functions.sh from ade24bad (يصحّح v678) |
 | v680 | 40f39b691d57056f6632f53b4416ba7692aee6af | 2026-12-21 22:55 | ai-router | published by deploy-functions.sh from 40f39b69; served bytes measured (ezbr c2e3074f40818173); harness NOT MEASURED - the probe account was not admitted and all four harness replies were empty, so the four criteria ran on nothing. Not a product failure and not a pass. Corrected 21 Dec 22:58. (يصحّح v679) |
-| v681 | ade24badc1938736c07de88c1d7bc2380dfb30cc | 2026-12-21 23:16 | deploy | ROLLBACK to v679 because 28d4d261 removed 103 verified skills from the offered surface (verified 195, offered 92, unreachable 103). The documented rollback path was refused twice: scripts/rollback_points.sh returns 403 from the Management API with the edge-functions token, and the personal token lacks edge_functions_write for the deploy. Owner authorised a direct supabase functions deploy from a clean checkout of ade24bad; served bytes verified to match the v679 row 898 ezbr 99df3dafca1844cd. (يصحّح v680) |
+| v681 | ade24badc1938736c07de88c1d7bc2380dfb30cc | 2026-12-21 23:16 | deploy | MANUAL ROLLBACK - not the documented path. ROLLBACK to v679 because 28d4d261 removed 103 verified skills from the offered surface (verified 195, offered 92, unreachable 103). The documented rollback path was refused twice: scripts/rollback_points.sh returns 403 from the Management API with the edge-functions token, and the personal token lacks edge_functions_write for the deploy. Owner authorised a direct supabase functions deploy from a clean checkout of ade24bad; served bytes verified to match the v679 row 898 ezbr 99df3dafca1844cd. (يصحّح v680) |
 | v682 | e286790354dc38dbf7996090b2f0b85b0e86fdc2 | 2026-12-21 23:32 | ai-router | published by deploy-functions.sh from e2867903 (يصحّح v681) |
+| v683 | d6802ece62f88d3be1f2dbc6b241c965f65e1861 | 2026-12-21 23:50 | ai-router | published by deploy-functions.sh from d6802ece (يصحّح v682) |
 | — | f21102a9 | 2026-12-16 00:30 | deploy-lane | same source as telegram-webhook v140 (ai-router imports egypt_grounding.ts); see the correction on that row. (يصحّح v435) |
 
 ## telegram-webhook — v43 → v204 (144)
