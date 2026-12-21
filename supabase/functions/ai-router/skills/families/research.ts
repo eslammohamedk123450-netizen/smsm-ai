@@ -95,7 +95,11 @@ export const RESEARCH_SKILLS: SkillSpec[] = [
         hits = await withDistributedKey({
           chain,
           distributor: isolateDistributor,
-          run: (resolved) => searchWeb({ query, maxResults: 6, key: resolved.key, service: resolved.service }),
+          // Eight, not six. Owner's ruling, 21 Dec: the price path sees only the rows the policy keeps, and on
+          // «الدولار بكام النهاردة؟» one row survived out of six - a single JS shell - while the same question
+          // two versions earlier kept two readable pages and answered. The fix is more candidates, not a list
+          // of accepted sources: what decides a source is whether its page opens and carries the number.
+          run: (resolved) => searchWeb({ query, maxResults: 8, key: resolved.key, service: resolved.service }),
         });
       } catch (error) {
         const failure = describeSearchFailure(error);

@@ -1,6 +1,6 @@
 # سجل سولينا
 
-**snapshot — اتولّد 2026-12-21 15:06 EET، وآخر صف في الدفتر 2026-12-21 15:04.** 889 صف، 137 دالة، من v0 لـ v673.
+**snapshot — اتولّد 2026-12-21 15:30 EET، وآخر صف في الدفتر 2026-12-21 15:29.** 890 صف، 137 دالة، من v0 لـ v674.
 
 > **السجل مولّد** — السجل ده بيتولّد من الدفتر بأمر واحد. أي تعديل بإيد جوه الصفحة هيتمسح في التوليد اللي بعده - اللي عايز يتكتب بإيد مكانه هنا في الملف ده، مش جوه السكربت.
 
@@ -146,7 +146,7 @@ apps/mobile اتشال خالص، وتنضيف المحرك اتمسح واتد�
 - أول مرة الصوت ينزل، نتأكد من لوج الدالة إن تيليجرام استلمه voice مش audio.
 - المهارات: ١٢٧ شغالة من ١٧٣، وده قياس الساعة ٥:٤٧ يوم ١٣ ديسمبر، محتاج يتقاس تاني.
 
-## ai-router — v275 → v673 (390)
+## ai-router — v275 → v674 (391)
 
 | النسخة | الـsha | التاريخ | المسار | الملاحظة |
 |---|---|---|---|---|
@@ -539,6 +539,7 @@ apps/mobile اتشال خالص، وتنضيف المحرك اتمسح واتد�
 | v671 | 1945a7d64956f09cdf67e1a6c520525b67b56c36 | 2026-12-21 14:29 | ai-router | published by deploy-functions.sh from 1945a7d6 (يصحّح v670) |
 | v672 | fc09e5393699cdd74d663ddaeb73d51dc7510e50 | 2026-12-21 14:45 | ai-router | published by deploy-functions.sh from fc09e539 (يصحّح v671) |
 | v673 | fab0e1a493d4453556a5a1af160f85835440dd87 | 2026-12-21 15:04 | ai-router | published by deploy-functions.sh from fab0e1a4 (يصحّح v672) |
+| v674 | afb10df607dc19129ce6e380970cd1d1133d7e30 | 2026-12-21 15:29 | ai-router | published by deploy-functions.sh from afb10df6 (يصحّح v673) |
 | — | f21102a9 | 2026-12-16 00:30 | deploy-lane | same source as telegram-webhook v140 (ai-router imports egypt_grounding.ts); see the correction on that row. (يصحّح v435) |
 
 ## telegram-webhook — v43 → v203 (143)
