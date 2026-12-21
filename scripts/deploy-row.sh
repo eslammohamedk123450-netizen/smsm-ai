@@ -79,7 +79,13 @@ fi
 # same next id and one of them lost its row. The sequence is set to max(id) first, because rows written by
 # hand carried explicit ids and left it behind.
 query "select setval('deploy_log_id_seq', greatest((select coalesce(max(id),0) from deploy_log), 1)) as v" > /dev/null
-result=$(query "insert into deploy_log (slug, sha, version, lane, note, deployed_at, corrects_version, ezbr_sha256) values ('$(esc "$slug")', '$(esc "$sha")', $version, '$(esc "$lane")', '$(esc "$note")', now(), $corrects_sql, '$ezbr') returning id")
+# The row is `measured` because the writer measured: this line is only reached after the served function
+# itself was read above, and the script exits without writing when that read fails. The column's default
+# stays `backfilled` for rows written before this capability existed (883-888) and for any row written by
+# hand - owner's ruling, 21 Dec: the writer that measures is the one that knows, and nobody labels a row
+# with their own hand.
+provenance='measured'
+result=$(query "insert into deploy_log (slug, sha, version, lane, note, deployed_at, corrects_version, ezbr_sha256, provenance) values ('$(esc "$slug")', '$(esc "$sha")', $version, '$(esc "$lane")', '$(esc "$note")', now(), $corrects_sql, '$ezbr', '$provenance') returning id")
 case "$result" in
   *'"id"'*) echo "deploy-row: row written for $slug v$version ($sha), bytes $ezbr"; exit 0 ;;
   *) echo "deploy-row: the row was NOT written: $result" >&2; exit 1 ;;
