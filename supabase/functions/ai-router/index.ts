@@ -5779,52 +5779,23 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
           const rows = (result as { data?: { results?: unknown } } | null)?.data?.results;
           if (Array.isArray(rows) && rows.length > 0) {
             // The same policy the settleSearch path applies, on the path the planner actually takes.
-            // Measured 21 Dec: a price question answered through this path never reached the policy,
-            // so the tiers governed one of two paths and the other one served whatever the engine
-            // returned. The rows are filtered in place, in the policy's order, so the model reads the
-            // same rows the answer may stand on.
-            const askedSubject = subjectOf(latestUserMessage);
-            const policy = applySourcePolicy(
-              rows.map((row) => {
-                const entry = row as { url?: unknown; title?: unknown; content?: unknown; snippet?: unknown; published_date?: unknown };
-                return {
-                  url: String(entry.url ?? ""),
-                  title: entry.title ? String(entry.title) : null,
-                  published: entry.published_date ? String(entry.published_date) : null,
-                  text: String(entry.content ?? entry.snippet ?? ""),
-                };
-              }),
-              { subject: askedSubject },
-            );
-            const byUrl = new Map(rows.map((row) => [String((row as { url?: unknown }).url ?? ""), row]));
-            const keptRows = policy.kept
-              .map((verdict) => byUrl.get(verdict.row.url))
-              .filter((row): row is unknown => row !== undefined);
-            await recordAnswerGate(
-              "search_source_policy",
-              "",
-              "",
-              `subject=${askedSubject} path=planner kept=${policy.kept.length} dropped=${policy.dropped.length} why=${policy.dropped.map((v) => v.why).join("; ").slice(0, 300)}`,
-            );
+            // The step is a function in agent/search_policy_step.ts so its behaviour is measured; a
+            // call site read as text is what let this path serve unread rows for a day.
+            const policyStep = applyPolicyToSearchRows(rows as SearchRow[], subjectOf(latestUserMessage));
+            await recordAnswerGate("search_source_policy", "", "", policyStep.reason);
             // Every row refused is the case this guard exists for, not the case it may skip: the model
             // would otherwise read the rows the policy just refused. Measured 21 Dec on v639 - the
             // filter protected the turn that had an Egyptian row and let through the one that had none,
-            // which is the shape that produced the 2,082,176 EGP phone. Nothing is served from a set the
-            // policy refused: the rows go, and the row says the search found nothing it trusts.
-            rows.splice(0, rows.length, ...keptRows);
-            searchRefusedEveryRow = keptRows.length === 0;
-            if (keptRows.length === 0) {
-              await recordAnswerGate(
-                "search_source_policy_empty",
-                "",
-                "",
-                `subject=${askedSubject} path=planner every row refused: ${policy.dropped.map((v) => v.why).join("; ").slice(0, 300)}`,
-              );
+            // which is the shape that produced the 2,082,176 EGP phone.
+            searchRefusedEveryRow = policyStep.refusedEveryRow;
+            rows.splice(0, rows.length, ...policyStep.kept);
+            if (policyStep.refusedEveryRow) {
+              await recordAnswerGate("search_source_policy_empty", "", "", policyStep.reason);
               await recordTurnFailure({
                 requestId: billingTaskId,
                 step: "act",
                 reason: "search_no_trusted_source",
-                detail: `subject=${askedSubject} dropped=${policy.dropped.length}`,
+                detail: policyStep.reason.slice(0, 300),
               });
             }
             searchRowsFromEvidence.splice(0, searchRowsFromEvidence.length, ...rows.slice(0, 3));
@@ -8957,6 +8928,7 @@ import { stripInstructionEchoes } from "../_shared/instruction_echo.ts";
 import { documentRefSentences, newestDocumentForConversation, readDocumentParts, recentStoredDocuments, storedFileTextForTurn, turnDocumentBlock } from "../_shared/document_store.ts";
 import { dropSecondClock, ensureNotTodaysClause } from "./agent/single_date.ts";
 import { toolTiming, ToolStartQueue } from "./agent/tool_timing.ts";
+import { applyPolicyToSearchRows, type SearchRow } from "./agent/search_policy_step.ts";
 import { ensureFiguresCarryTheirLink, figuresMustHaveRows, figuresMustHaveRowsWithAttachments, PRICE_NO_LINKED_SOURCE_SENTENCE, stripEmptyParens, turnEvidenceRows, withUnconfirmedFigureNote } from "../_shared/price_answer.ts";
 import { isToolCallRejection, noToolsBody, shouldRetryEmptyAnswer, withNoToolsInstruction } from "./agent/provider_retry.ts";
 import { reviewerMemoryBlock } from "./agent/reviewer_memory.ts";
