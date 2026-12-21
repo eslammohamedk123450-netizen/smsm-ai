@@ -363,7 +363,7 @@ type AttemptRecorder = (candidate: Candidate, status: AttemptStatus, durationMs:
  * there. A vendor's sign-in URL is plumbing, and on 13 Dec one landed in his chat as
  * connect.composio.dev.
  */
-export function withoutForeignLinks(body: unknown, hisMessage = "", hisWords = ""): unknown {
+export function withoutForeignLinks(body: unknown, hisMessage = "", hisWords = "", extraHosts: string[] = []): unknown {
   const record = body as Record<string, unknown> | null;
   const response = record?.response as Record<string, unknown> | undefined;
   const choices = response?.choices as Array<Record<string, unknown>> | undefined;
@@ -404,7 +404,7 @@ export function withoutForeignLinks(body: unknown, hisMessage = "", hisWords = "
     hisMessage,
     hisWords,
     readWorked: readCompleted,
-    storageHosts: storageHost,
+    storageHosts: [...storageHost, ...extraHosts],
     refusal: refusalFacts,
   });
   // The link guard takes a link out of «(https://...)» and leaves the brackets behind: measured 19 Dec,
@@ -450,8 +450,8 @@ export function surfaceForCaller(input: {
   return input.internal ? "worker" : "app";
 }
 
-function jsonResponse(body: unknown, status = 200, req?: Request, hisMessage = "", hisWords = ""): Response {
-  return new Response(JSON.stringify(withoutForeignLinks(body, hisMessage, hisWords)), {
+function jsonResponse(body: unknown, status = 200, req?: Request, hisMessage = "", hisWords = "", extraHosts: string[] = []): Response {
+  return new Response(JSON.stringify(withoutForeignLinks(body, hisMessage, hisWords, extraHosts)), {
     status,
     headers: { ...corsHeadersFor(req ?? new Request("https://localhost")), "Content-Type": "application/json; charset=utf-8" },
   });
@@ -7125,6 +7125,9 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
     // that says so instead of nothing.
     // A price question is a price question whether the grounding block ran or the loop searched for it.
     const priceIntentThisTurn = egyptGrounding?.kind === "price" || egyptIntent?.kind === "price";
+    // The hosts this turn verified by opening the page. Read by the serving step below, so a price
+    // sentence keeps its link without touching the leak guard.
+    const priceSourceHosts = new Set<string>();
     if (
       loopResult.status === "completed" && priceIntentThisTurn &&
       !agentCancellationObserved && !(await checkAgentCancellation())
@@ -7164,6 +7167,17 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
       // (PRICE_PAGE_BUDGET_MS). The phase names are a closed set and this one has no phase of its own, so
       // the time lands in the wall clock between the marks rather than under a name of its own - stated
       // here rather than papered over with a mark that would call it something it is not.
+      // The hosts whose pages were opened and carried the figure. They travel to the serving step as the
+      // context already carries `storageHosts`: stripForeignLinks stays exactly as it is, and the sentence
+      // it would otherwise empty keeps the link that makes its number checkable. Owner's ruling, 21 Dec:
+      // the exemption comes from the evidence, not from a list of source names.
+      for (const verified of onTheirPage) {
+        try {
+          priceSourceHosts.add(new URL(String(verified.url)).hostname.toLowerCase());
+        } catch {
+          // Not an address; the sentence never carried a link for it.
+        }
+      }
       const composed = withheldBy !== null
         ? buildPriceSentence({ figures: [], rows: [] })
         : buildPriceSentence({ figures: onTheirPage, rows });
@@ -7892,7 +7906,7 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
     };
     await finishAiRequest(agentWorkspaceStatus === "cancelled" ? "cancelled" : "completed", messageId, messageId ? null : content, info, agentWorkspaceStatus === "cancelled" ? "client_cancelled" : null);
     if (streamRequested) return sseTextResponse(content, info, req, taskUpdates, { hisMessage: latestUserMessage, hisWords: hisWordsForGuards, refusal: (info as { refusal_facts?: { refused: string[]; toolErrors: number; toolCompleted: number } }).refusal_facts ?? null });
-    return jsonResponse({ ...info, response: { choices: [{ message: { role: "assistant", content } }] } }, 200, req, latestUserMessage, hisWordsForGuards);
+    return jsonResponse({ ...info, response: { choices: [{ message: { role: "assistant", content } }] } }, 200, req, latestUserMessage, hisWordsForGuards, [...priceSourceHosts]);
   }
 
   // Send immediately to the administrator-selected primary model, then try
