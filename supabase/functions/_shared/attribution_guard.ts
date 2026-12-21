@@ -63,6 +63,18 @@ function carriesHisWords(sentenceWords: string[], hisWords: string[]): boolean {
   return false;
 }
 
+/** The attribution phrases he used himself in this conversation. */
+function phrasesHeUsed(hisWords: string): string[] {
+  return ATTRIBUTION_PHRASES.filter((phrase) => hisWords.includes(phrase));
+}
+
+/** Whether the sentence and his words share enough substance to be about the same thing. */
+function sharesSubstance(sentenceWords: string[], hisWords: string[]): boolean {
+  let shared = 0;
+  for (const word of sentenceWords) if (hisWords.includes(word)) shared += 1;
+  return shared >= 2;
+}
+
 /** Split into sentences, keeping the separators so the reply's own formatting survives. */
 function sentences(text: string): string[] {
   return text.split(/(?<=[.!؟?\n])\s+/u).filter((part) => part.length > 0);
@@ -89,7 +101,20 @@ export function stripUnsupportedAttribution(text: string, hisWords: string): str
       kept.push(sentence);
       continue;
     }
-    if (carriesHisWords(contentWords(sentence), said)) kept.push(sentence);
+    if (carriesHisWords(contentWords(sentence), said)) {
+      kept.push(sentence);
+      continue;
+    }
+    // He raised it himself. «إنت قلت لي «البحث اترفض في اللفة دي»، وده مش صح.» is a person correcting
+    // her, and her answer repeats the sentence he wrote to say what actually happened. The guard used
+    // to remove that sentence - the only one in the reply - because it carried an attribution phrase
+    // and not four of his words in a row, and the person who caught the invention got an empty reply
+    // and then an apology for a turn where nothing had been attempted. An echo of his own sentence is
+    // not an invention, so it stays; a new claim wearing the same shape does not, which is why the
+    // words have to overlap as well as the phrase.
+    if (phrasesHeUsed(hisWords).some((phrase) => sentence.includes(phrase)) && sharesSubstance(contentWords(sentence), said)) {
+      kept.push(sentence);
+    }
   }
   // An empty result is a real outcome: the caller sends its own neutral sentence rather than a claim
   // about him. Returning the original text here would put the invented claim straight back.
