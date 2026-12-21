@@ -159,7 +159,11 @@ Deno.test("wiring: a dropped figure keeps the reply with one warning line, and d
   // sentence onto its link is gone from this file. The guarantee this test holds is unchanged: the turn
   // is served with a sentence and is not closed as an operational outcome. What changed is where the
   // sentence comes from, so the assertion moves to that call and to the row it writes.
-  check(text.includes("const composed = buildPriceSentence({ figures, rows });"), "the price answer is no longer composed from the kept rows");
+  check(text.includes("buildPriceSentence({ figures, rows })"), "the price answer is no longer composed from the kept rows");
+  // Owner's ruling, 21 Dec: a row the reviewer withheld states no figure and no date, so the sentence is
+  // built from nothing in that case. The wiring is two branches, and both have to be here.
+  check(text.includes("withheldBy !== null") && text.includes("buildPriceSentence({ figures: [], rows: [] })"),
+    "a withheld row still feeds the price sentence");
   check(text.includes("content = composed.text;"), "the composed price sentence is not what is served");
   check(text.includes('"price_sentence_by_code"'), "the price sentence is served without a row naming what it was built from");
   check(text.includes("ensureFiguresCarryTheirLink(content, offeredFigures)") === false, "the composed sentence is still rewritten by the link guard");
