@@ -72,6 +72,24 @@ Deno.test("every shape a search writes a date in reaches the sentence as a reada
   }
 });
 
+Deno.test("a numeric date is stated with its doubt, and the two readings are two different sentences", () => {
+  // Owner's ruling, 21 Dec: «١٢/٠٥» read as «١٢ مايو» in full confidence is a wrong number wearing a date,
+  // because it may be 5 December. Either the sentence carries the doubt or it takes the no-date branch;
+  // what may not happen is the confident reading.
+  const first = buildPriceSentence({
+    figures: [{ value: "54.02", url: ROW.url }],
+    rows: [{ ...ROW, published: "12/05/2026" }],
+  });
+  const second = buildPriceSentence({
+    figures: [{ value: "54.02", url: ROW.url }],
+    rows: [{ ...ROW, published: "05/12/2026" }],
+  });
+  assertEquals(first.text === second.text, false, "two different numeric readings produced one sentence");
+  for (const sentence of [first, second]) {
+    assertStringIncludes(sentence.text, "تاريخ رقمي قد يكون شهر/يوم");
+  }
+});
+
 Deno.test("a date the reader cannot read is the no-date branch, never the raw string", () => {
   const sentence = buildPriceSentence({
     figures: [{ value: "270", url: "https://example.com/iron" }],

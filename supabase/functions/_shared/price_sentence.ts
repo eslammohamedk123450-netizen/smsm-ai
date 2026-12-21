@@ -16,7 +16,7 @@
 // المصدر، تاريخ المصدر}، واللي مالوش مصدر ميتقالش.»
 
 import { readableDate } from "./freshness.ts";
-import { extractSourceDate } from "./source_dates.ts";
+import { collectSourceDates } from "./source_dates.ts";
 
 /** One offered price and the page it came from. The shape the block and the search list both produce. */
 export type PriceSentenceFigure = { value: string; url: string };
@@ -90,14 +90,24 @@ const sourceNameOf = (row: PriceSentenceRow): string => {
  * growing a second parser. Owner's ruling, 21 Dec: no raw timestamp inside an Arabic sentence, and no
  * «بتاريخ غير معروف» - a date nobody can read is the no-date branch.
  */
-const isoDateOf = (row: PriceSentenceRow): string => extractSourceDate(String(row.published ?? ""));
+const dateOf = (row: PriceSentenceRow): { date: string; clear: boolean } => {
+  const found = collectSourceDates(String(row.published ?? ""))[0];
+  return found ? { date: found.date, clear: found.clear } : { date: "", clear: true };
+};
+const isoDateOf = (row: PriceSentenceRow): string => dateOf(row).date;
 
 const sentenceFor = (figure: string, row: PriceSentenceRow): string => {
   const source = sourceNameOf(row);
   const url = String(row.url ?? "").trim();
-  const date = isoDateOf(row);
+  const found = dateOf(row);
+  const date = found.date;
+  // A numeric-only date is stated with its doubt, not as a fact. Owner's ruling, 21 Dec: «١٢/٠٥» read as
+  // «١٢ مايو» in full confidence is a wrong number wearing a date, because it may be 5 December. The flag
+  // comes from the one date reader, not from a second guess here.
   const dateClause = date.length > 0
-    ? ` بتاريخ ${readableDate(date)}`
+    ? found.clear
+      ? ` بتاريخ ${readableDate(date)}`
+      : ` بتاريخ ${readableDate(date)} (تاريخ رقمي قد يكون شهر/يوم)`
     : "، ومن غير تاريخ ظاهر على الصفحة";
   const link = url.length > 0 ? ` (${url})` : "";
   const from = source.length > 0 ? ` من ${source}` : "";

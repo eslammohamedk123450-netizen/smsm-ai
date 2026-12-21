@@ -7145,7 +7145,15 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
           }))
           .filter((row) => row.url.length > 0)
         : (egyptGrounding?.rows ?? []);
-      const composed = buildPriceSentence({ figures, rows });
+      // A row the reviewer withheld is not a row this sentence may be built from. Measured 21 Dec: the
+      // reviewer refused the draft and the figure reached the person anyway, because this path ignored
+      // the verdict - a reviewer whose ruling has no effect is decoration, and a row that says
+      // `reviewer_withheld` while the reply carries the number is a row that contradicts itself. Owner's
+      // ruling: a withheld row states no figure and no date; the person gets the sentence for no accepted
+      // source, and the gate row keeps saying a draft was withheld.
+      const composed = withheldBy !== null
+        ? buildPriceSentence({ figures: [], rows: [] })
+        : buildPriceSentence({ figures, rows });
       await recordAnswerGate(
         "price_sentence_by_code",
         content,
