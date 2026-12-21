@@ -2933,6 +2933,16 @@ export async function handleRequest(req: Request, turnClock: TurnClock = createT
     // A medium the pool cannot read is not a temporary fault: say which one, rather than asking
     // someone to try again in a moment for something that will not change by trying.
     const attachmentSentence = attachmentSentenceForMissingCapabilities(uniqueRequiredCapabilities);
+    // The door closes and leaves a row. Measured 21 Dec: an image in agent mode answered «مش قادر أقرأ
+    // الصور دلوقتي» for two and a half days and `suly_turn_failures` held nothing for it - the request row
+    // said "failed" and nothing said why. A guard that closes a door without a row is a guard nobody can
+    // find: the required capabilities and the labels go in the row with the reason.
+    await recordTurnFailure({
+      requestId: billingTaskId,
+      step: "serve",
+      reason: "no_eligible_model",
+      detail: `labels=${labels ?? "none"} capabilities=${uniqueRequiredCapabilities.join(",") || "none"}`,
+    }).catch(() => undefined);
     return await failedResponse(jsonResponse({ error: attachmentSentence ?? OWNED_SENTENCES.no_eligible_model }, 422, req), "no_eligible_model", { step: "serve", detail: labels ? `no_eligible_model: ${labels}` : "no_eligible_model" });
   }
   const manuallyRequested = routingMode === "manual" ? (allModels ?? []).find((m: ModelRow) => m.id === modelId) : null;
