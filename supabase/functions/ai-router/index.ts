@@ -7548,6 +7548,23 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
     // it (sse_answer.ts -> finalizeReply -> serveAnswer); this door stores `content` itself, so the
     // same removal runs here, on the text that is stored and returned.
     content = stripModelMarkers(content);
+    // The reply is {body, sources} until here. The body walked every guard above with no block inside
+    // it; the sources are built once, from the rows the source policy accepted and the answer used; and
+    // they are joined in this step, after which nothing edits the text. Three attempts to place a block
+    // at a point in the guard chain each came out broken a different way (v648, v651, v655), because a
+    // guard that runs after the block rewrites it.
+    if (loopResult.status === "completed" && withheldBy === null && !agentCancellationObserved) {
+      const usedRows = searchResultsThisTurn();
+      if (usedRows.length > 0) {
+        const composed = composeReply(content, usedRows);
+        if (composed.changed) {
+          await recordAnswerStage("sources_block", content, composed.text);
+          content = composed.text;
+        }
+      }
+    }
+
+    const storedSourceRows = searchResultsThisTurn();
     const messageId = await persistAssistantText(supabase, conversationId, user.id, billingTaskId, selected?.model.id ?? null, content, {
       // The store has its own last gate, and it runs on the same evidence the answer was built from.
       // Without it this gate cut every line that named a provider his vault holds and stored the
@@ -7557,7 +7574,12 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
           evidence: agentEvidence.map((entry) => entry.result).join("\n"),
         }).text;
         if (cleaned !== text) void recordAnswerGate("store_sanitize", text, cleaned, "identity filter changed the stored answer");
-        return cleaned;
+        // The store's gate is the last one that edits the text, so the sources are composed again on
+        // what it produced: the join is the final step, and a block that a filter cut is rebuilt rather
+        // than stored cut.
+        if (storedSourceRows.length === 0) return cleaned;
+        const withSources = composeReply(cleaned, storedSourceRows);
+        return withSources.changed ? withSources.text : cleaned;
       },
     });
     // The agent turn reaches the answer cache only when it completed and changed
@@ -8958,6 +8980,7 @@ import { documentRefSentences, newestDocumentForConversation, readDocumentParts,
 import { dropSecondClock, ensureNotTodaysClause } from "./agent/single_date.ts";
 import { toolTiming, ToolStartQueue } from "./agent/tool_timing.ts";
 import { applyPolicyToSearchRows, nextSearchRefused, type SearchRow } from "./agent/search_policy_step.ts";
+import { composeReply } from "../_shared/answer_sources.ts";
 import { ensureFiguresCarryTheirLink, figuresMustHaveRows, figuresMustHaveRowsWithAttachments, PRICE_NO_LINKED_SOURCE_SENTENCE, stripEmptyParens, turnEvidenceRows, withUnconfirmedFigureNote } from "../_shared/price_answer.ts";
 import { isToolCallRejection, noToolsBody, shouldRetryEmptyAnswer, withNoToolsInstruction } from "./agent/provider_retry.ts";
 import { reviewerMemoryBlock } from "./agent/reviewer_memory.ts";
