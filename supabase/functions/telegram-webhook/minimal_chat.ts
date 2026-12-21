@@ -51,7 +51,7 @@ import {
 } from "../_shared/direct_loop.ts";
 import { directLoopTools, searchKeyResolver, workOpenTool } from "../_shared/direct_loop_tools.ts";
 import { directSurfaceGaps } from "../_shared/direct_surface.ts";
-import { writeMemoryThenPersist } from "../_shared/memory_write_order.ts";
+import { type MemoryOutcome, writeMemoryThenPersist } from "../_shared/memory_write_order.ts";
 import { documentsDeliveryTool } from "../_shared/documents_delivery.ts";
 import {
   clearDirectResume,
@@ -1183,7 +1183,17 @@ async function askMinimalChatTurn(
       });
       const model = lane[0];
       const key = await resolveKey(deps, fetchImpl, model.providerId, model.model);
-      if (!key) return null;
+      if (!key) {
+        // The branch that returns null has to say so. Without this line the only trace of a turn that
+        // kept nothing was the reply it sent.
+        console.warn(JSON.stringify({
+          fn: "minimal_chat",
+          event: "judgement_key_missing",
+          provider_id: model.providerId,
+          model: model.model,
+        }));
+        return null;
+      }
       return {
         model: model.model,
         endpoint: key.endpoint,
@@ -1357,9 +1367,35 @@ async function askMinimalChatTurn(
   const writeMemoryForTurn = async (
     spoken: string,
     judge: { model: string; endpoint: string; key: string; step: { providerId: number; model: string; modelId: number } } | null,
-  ): Promise<void> => {
-    // No judgement lane, no judgement: the turn still answers and nothing is written.
-    if (!judge) return;
+  ): Promise<MemoryOutcome> => {
+    // No judgement lane: the turn still answers, and the memory is not dropped on the floor.
+    //
+    // This used to be `if (!judge) return;` - a clean return that `writeMemoryThenPersist` counted as
+    // a write. Measured 22 Dec on v683: the Telegram door stamped every turn, wrote no fact, and left
+    // no row saying anything was missing. Now the turn says it had no judgement, and the write goes to
+    // the queue, which is a promise kept later instead of a fact lost quietly.
+    if (!judge) {
+      keepAlive(
+        recordAttempt(rest, input, "error", 0, "judgement_unavailable", "no judgement model resolved for this turn")
+          .catch((error) => {
+            console.warn(JSON.stringify({
+              fn: "minimal_chat",
+              event: "judgement_attempt_unrecorded",
+              reason: error instanceof Error ? error.message : String(error),
+            }));
+          }),
+      );
+      const queued = await enqueueMemoryJudgement(store, {
+        userId: input.userId,
+        message: input.message,
+        answer: spoken,
+        conversationId: input.conversationId,
+        surface: options.surface ?? null,
+        knownText: memoryBlockForReply,
+        messageId: input.userMessageId ?? null,
+      }).catch(() => false);
+      return queued ? "queued" : "lost";
+    }
     const judged = rememberWhatMatters(store, {
       userId: input.userId,
       message: input.message,
@@ -1371,7 +1407,15 @@ async function askMinimalChatTurn(
       key: judge.key,
       fetchImpl,
       onJudged: (usage) => {
-        keepAlive(recordJudgement(rest, input, judge.step, usage).catch(() => {}));
+        // An empty catch is `if (!judge) return` in different clothes: a judgement that cost tokens
+        // and left no row is a bill nobody can read. It says so instead.
+        keepAlive(recordJudgement(rest, input, judge.step, usage).catch((error) => {
+          console.warn(JSON.stringify({
+            fn: "minimal_chat",
+            event: "judgement_usage_unrecorded",
+            reason: error instanceof Error ? error.message : String(error),
+          }));
+        }));
       },
       knownText: memoryBlockForReply,
       // The message this turn stored, so the fact can cite it. A reference, not a copy.
@@ -1381,13 +1425,19 @@ async function askMinimalChatTurn(
       onJudgementFailed: (info: { status: number | null; reason: string; durationMs: number }) => {
         keepAlive(
           recordAttempt(rest, input, "error", info.durationMs, info.reason.slice(0, 60), info.reason, judge.step)
-            .catch(() => {}),
+            .catch((error) => {
+              console.warn(JSON.stringify({
+                fn: "minimal_chat",
+                event: "judgement_failure_unrecorded",
+                reason: error instanceof Error ? error.message : String(error),
+              }));
+            }),
         );
       },
     });
     // Past the budget the runtime holds the write, and the queue keeps a copy of the work, so a
     // runtime that drops the promise costs a retry instead of the memory.
-    await finishMemoryWrite(judged, input.conversationId, () =>
+    const settled = await finishMemoryWrite(judged, input.conversationId, () =>
       enqueueMemoryJudgement(store, {
         userId: input.userId,
         message: input.message,
@@ -1397,6 +1447,9 @@ async function askMinimalChatTurn(
         knownText: memoryBlockForReply,
         messageId: input.userMessageId ?? null,
       }));
+    // Settled inside the budget means written. Past it, `finishMemoryWrite` handed the same work to
+    // the queue, and that is the promise this returns.
+    return settled === "settled" ? "written" : "queued";
   };
 
   // The loop. A turn with work in it runs here: she asks for a tool, the server runs it, the result
@@ -1715,8 +1768,11 @@ async function askMinimalChatTurn(
         }),
       delivered,
     );
-    if (!kept.memoryWritten) {
+    if (kept.memory === "lost") {
       await recordAttempt(rest, input, "error", loop.turnMs, "memory_write_failed", "the turn answered and its memory write failed")
+        .catch(() => {});
+    } else if (kept.memory === "queued") {
+      await recordAttempt(rest, input, "success", loop.turnMs, "memory_write_queued", "the turn answered and its memory write went to the queue")
         .catch(() => {});
     }
     // The reply row is the only record of the turn. When it does not land, the turn still happened and
@@ -1795,8 +1851,11 @@ async function askMinimalChatTurn(
           }),
         spoken,
       );
-      if (!kept.memoryWritten) {
+      if (kept.memory === "lost") {
         await recordAttempt(rest, input, "error", result.durationMs, "memory_write_failed", "the turn answered and its memory write failed", step)
+          .catch(() => {});
+      } else if (kept.memory === "queued") {
+        await recordAttempt(rest, input, "success", result.durationMs, "memory_write_queued", "the turn answered and its memory write went to the queue", step)
           .catch(() => {});
       }
       // And the work opens after the reply is written: a queue that is down costs him nothing he has

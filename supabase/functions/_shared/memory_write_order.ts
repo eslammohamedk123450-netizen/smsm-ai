@@ -21,16 +21,35 @@
  */
 export const MEMORY_FAILED_SENTENCE = "معلش، اللي قلتهولي دلوقتي مش متسجل عندي.";
 
+/**
+ * Three outcomes, not two.
+ *
+ * A write that never ran is not a write that failed, and a write handed to the queue is neither: it is
+ * a promise. Collapsing them to a boolean is what let the Telegram door return without a judgement
+ * model on 22 Dec and report the turn as kept - the reply went out, nothing was written, and no row
+ * said so.
+ */
+export type MemoryOutcome = "written" | "queued" | "lost";
+
 export async function writeMemoryThenPersist(
-  write: () => Promise<void>,
+  write: () => Promise<MemoryOutcome>,
   persist: (delivered: string) => Promise<void>,
   text: string,
-): Promise<{ memoryWritten: boolean; text: string; persistFailed: boolean }> {
-  let memoryWritten = true;
-  await write().catch(() => {
-    memoryWritten = false;
-  });
-  const delivered = memoryWritten ? text : `${text}\n\n${MEMORY_FAILED_SENTENCE}`;
+): Promise<{ memory: MemoryOutcome; text: string; persistFailed: boolean }> {
+  // Held in an object so the outcome written inside the promise is the one read below: a plain
+  // `let` is narrowed to its initializer by the type checker and the comparison below stops compiling.
+  const state: { memory: MemoryOutcome } = { memory: "written" };
+  await write()
+    .then((outcome) => {
+      state.memory = outcome;
+    })
+    .catch(() => {
+      state.memory = "lost";
+    });
+  const memory = state.memory;
+  // Only a loss changes what he reads. A queued write is a promise kept later, and telling him the
+  // fact was not saved would be false in the other direction.
+  const delivered = memory === "lost" ? `${text}\n\n${MEMORY_FAILED_SENTENCE}` : text;
   // A reply row that does not land is reported, not swallowed. Measured 16 Dec: the failure sentence
   // for an empty answer appeared once in a day of suly_messages, because this catch ate the error and
   // the turn left no trace. The caller records it; the sentence is still delivered, because a missing
@@ -39,5 +58,5 @@ export async function writeMemoryThenPersist(
   await persist(delivered).catch(() => {
     persistFailed = true;
   });
-  return { memoryWritten, text: delivered, persistFailed };
+  return { memory, text: delivered, persistFailed };
 }

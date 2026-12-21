@@ -258,7 +258,7 @@ export async function finishMemoryWrite(
   work: Promise<unknown>,
   conversationId?: string | null,
   onSlow?: () => Promise<unknown>,
-): Promise<void> {
+): Promise<"settled" | "queued"> {
   let settled = false;
   const guarded = work.then(
     () => {
@@ -272,7 +272,7 @@ export async function finishMemoryWrite(
     guarded,
     new Promise<void>((resolve) => setTimeout(resolve, MEMORY_WRITE_BUDGET_MS)),
   ]);
-  if (settled) return;
+  if (settled) return "settled";
   console.warn(JSON.stringify({
     fn: "memory_write_slow",
     conversation_id: conversationId ?? null,
@@ -283,6 +283,9 @@ export async function finishMemoryWrite(
   // not wait for the model, only for the row that says to ask it.
   if (onSlow) await onSlow().catch(() => undefined);
   keepAlive(guarded);
+  // The write did not finish in the turn. It is a promise now, not a fact, and the caller says so
+  // instead of reporting a write that has not happened yet.
+  return "queued";
 }
 
 /**
