@@ -28,7 +28,10 @@ for arg in "$@"; do
 done
 
 if [ "$from_json" = "0" ]; then
-  tok="${SUPABASE_ACCESS_TOKEN:-}"
+  # Two tokens, two permissions: the CLI needs edge_functions_write and the database needs its own.
+  # Measured 21 Dec - a personal access token that reads the database answers 403 on deploy, and the
+  # functions token answers 403 on the query. The deploy path takes both.
+  tok="${SUPABASE_DB_TOKEN:-${SUPABASE_ACCESS_TOKEN:-}}"
   if [ -z "$tok" ] && [ -n "${SUPABASE_ACCESS_TOKEN_FILE:-}" ] && [ -f "${SUPABASE_ACCESS_TOKEN_FILE:-}" ]; then
     tok="$(cat "$SUPABASE_ACCESS_TOKEN_FILE")"
   fi

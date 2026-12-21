@@ -15,7 +15,7 @@ lane=${3:-$slug}
 note=${4:-}
 corrects=${5:-}
 project=${SUPABASE_PROJECT_REF:-razvryvazmqvvqkzetuo}
-token=${SUPABASE_MANAGEMENT_TOKEN:-}
+token=${SUPABASE_DB_TOKEN:-${SUPABASE_MANAGEMENT_TOKEN:-}}
 api=${SUPABASE_URL:-https://razvryvazmqvvqkzetuo.supabase.co}
 
 if [ -z "$slug" ] || [ -z "$sha" ]; then
