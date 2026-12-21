@@ -7,10 +7,16 @@
 //
 // So the refusal lives at the writer, and the reader keeps its filter as the second lock rather than
 // the only one.
+//
+// The rule is `is_test` and nothing else. A title was here for an hour on 21 Dec and the reviewer
+// killed it: a conversation's title is its first message (`telegram-webhook/handler.ts:472`), so
+// «إيه رأيك في الharness الجديد؟» - an ordinary sentence from a real person - made every memory of
+// that conversation refused. `is_test` is set by the harness itself; a title is a guess about a
+// person's words, and a guard that loses a real memory is worse than the pollution it prevents.
 
 const UUID_SHAPED = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-/** The same rule the reader applies: a test conversation, or one the harness opened. */
+/** A conversation the harness itself marked as a test. The flag, and only the flag. */
 export async function isProbeConversation(
   store: unknown,
   sourceRef: string | null | undefined,
@@ -23,14 +29,12 @@ export async function isProbeConversation(
   if (typeof client?.from !== "function") return false;
   try {
     const query = (client as { from: (table: string) => any }).from("suly_conversations")
-      .select("is_test,title")
+      .select("is_test")
       .eq("id", id)
       .maybeSingle();
     const { data, error } = await query;
     if (error) throw new Error(error.message);
-    if (!data) return false;
-    if (data.is_test === true) return true;
-    return String(data.title ?? "").toLowerCase().includes("harness");
+    return data?.is_test === true;
   } catch (error) {
     // Failing open is the right direction: losing a real person's memory because one lookup broke is
     // worse than keeping a probe's row, which the reader still drops. It must not be silent, or the

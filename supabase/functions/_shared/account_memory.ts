@@ -98,21 +98,22 @@ async function writeMemory(
   supabase: any,
   input: RememberAccountMemoryInput,
   options: { savedOnPurpose?: boolean } = {},
-): Promise<string | null> {
+): Promise<{ id: string | null; refused: boolean }> {
+  const nothing = (refused = false) => ({ id: null as string | null, refused });
   const userId = String(input.userId ?? "").trim();
   // One place, whatever the caller: a stored memory never opens with our own voice marker.
   const content = clean(stripVoiceMarker(input.content), MAX_CONTENT);
-  if (!userId || content.length < MIN_CONTENT) return null;
+  if (!userId || content.length < MIN_CONTENT) return nothing();
   // Every row about him names the turn it came from, so the reader can check that turn, or it is a
   // note he asked the agent to keep. On 15 Dec three rows with no source at all were written under
   // his account and nothing could tell them apart from what he said.
-  if (!String(input.sourceRef ?? "").trim() && options.savedOnPurpose !== true) return null;
+  if (!String(input.sourceRef ?? "").trim() && options.savedOnPurpose !== true) return nothing();
   // A password or a key pasted into the chat is not a memory.
-  if (containsSensitiveText(content)) return null;
+  if (containsSensitiveText(content)) return nothing();
   // A conversation a probe opened is not where a person is remembered from. The reader drops these
   // rows too; this is the lock that stops them being written. Measured 21 Dec: 417 of 474 rows came
   // from test conversations and were dropped on every read.
-  if (await isProbeConversation(supabase, input.sourceRef)) return null;
+  if (await isProbeConversation(supabase, input.sourceRef)) return nothing(true);
 
   const kind: MemoryKind = MEMORY_KINDS.includes(input.kind as MemoryKind)
     ? (input.kind as MemoryKind)
@@ -145,10 +146,10 @@ async function writeMemory(
       p_source_excerpt: input.sourceExcerpt ?? null,
     });
     if (error) throw new Error(error.message);
-    return typeof data === "string" ? data : null;
+    return { id: typeof data === "string" ? data : null, refused: false };
   } catch (error) {
     console.warn("Could not remember for this account:", error instanceof Error ? error.message : String(error));
-    return null;
+    return nothing();
   }
 }
 
@@ -161,6 +162,20 @@ export async function rememberAccountMemory(
   supabase: any,
   input: RememberAccountMemoryInput,
 ): Promise<string | null> {
+  return (await writeMemory(supabase, input)).id;
+}
+
+/**
+ * The same write, saying why it wrote nothing.
+ *
+ * A caller that only gets `null` cannot tell a store that failed from a rule that refused, and on
+ * 21 Dec the direct loop told the person «الحفظ ماردّش» for a memory its own rule had refused -
+ * a failure claimed where nothing was attempted. `refused` is that distinction.
+ */
+export async function rememberAccountMemoryResult(
+  supabase: any,
+  input: RememberAccountMemoryInput,
+): Promise<{ id: string | null; refused: boolean }> {
   return await writeMemory(supabase, input);
 }
 
@@ -177,11 +192,11 @@ export async function rememberSavedNote(
   // It names its own door rather than passing nothing: the store refuses a row with no source, and
   // "a note the agent kept" is a source a person can read. A label is not a conversation id, so the
   // reader does not try to check it against suly_conversations and does not drop the row.
-  return await writeMemory(
+  return (await writeMemory(
     supabase,
     { ...input, sourceRef: SAVED_NOTE_SOURCE },
     { savedOnPurpose: true },
-  );
+  )).id;
 }
 
 /**

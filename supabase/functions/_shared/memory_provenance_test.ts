@@ -33,8 +33,14 @@ Deno.test("a test conversation is not a place to remember a person from", async 
   check(await isProbeConversation(store({ is_test: true, title: "الأولى" }), CONV) === true, "is_test was not refused");
 });
 
-Deno.test("a harness conversation is refused by its title", async () => {
-  check(await isProbeConversation(store({ is_test: false, title: "Harness run 4" }), CONV) === true, "harness title was not refused");
+Deno.test("a real conversation that merely says harness still writes", async () => {
+  // The reviewer's measurement on 21 Dec: a conversation's title is its first message, so
+  // «إيه رأيك في الharness الجديد؟» from a real person carried the word and lost every memory of that
+  // conversation. `is_test` is the harness's own flag; a title is a guess about his words.
+  check(
+    await isProbeConversation(store({ is_test: false, title: "إيه رأيك في الharness الجديد؟" }), CONV) === false,
+    "a real conversation was refused because of its title",
+  );
 });
 
 Deno.test("an ordinary conversation writes", async () => {

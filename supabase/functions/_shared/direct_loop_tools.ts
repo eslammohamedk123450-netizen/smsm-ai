@@ -12,7 +12,7 @@
 // the database is a failed step she reads, not the end of his turn.
 
 import { readDocumentParts, newestDocumentForConversation } from "./document_store.ts";
-import { rememberAccountMemory } from "./account_memory.ts";
+import { rememberAccountMemoryResult } from "./account_memory.ts";
 import { readTavilyApiKey, runWebSearch, windowDaysForRange } from "./tavily.ts";
 import { labelledSearchBlock } from "./source_quality.ts";
 import { assertNoCommittingTool, type LoopTool, type LoopToolContext, type LoopToolResult } from "./direct_loop.ts";
@@ -294,7 +294,7 @@ export function directLoopTools(deps: ToolSurfaceDeps): LoopTool[] {
         return { ok: false, code: "tool_content", sentence: "ده كلام من أداة، مش كلام منه، فمش هحفظه" };
       }
       try {
-        const id = await rememberAccountMemory(deps.client, {
+        const written = await rememberAccountMemoryResult(deps.client, {
           userId: ctx.userId,
           content: fact,
           kind: "note",
@@ -304,7 +304,12 @@ export function directLoopTools(deps: ToolSurfaceDeps): LoopTool[] {
         });
         // A row before returning: the writer's own catch can swallow the cause, so the step row
         // carries what this side knows rather than an empty failure.
-        if (!id) {
+        // A refusal is not a failure: nothing was attempted, so nothing failed. «الحفظ ماردّش» for a
+        // memory the rule refused is a failure claimed where there was none.
+        if (written.refused) {
+          return { ok: false, code: "not_saved_by_rule", sentence: "مفيش حاجة اتسجّلت" };
+        }
+        if (!written.id) {
           return { ok: false, code: "not_saved", detail: "suly_memory_write returned no row", sentence: "الحفظ ماردّش" };
         }
         return { ok: true, data: { saved: true, fact } };
