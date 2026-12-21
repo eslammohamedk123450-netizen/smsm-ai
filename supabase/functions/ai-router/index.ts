@@ -2070,7 +2070,7 @@ export async function handleRequest(req: Request, turnClock: TurnClock = createT
   // the first two were wrong. It answers the three questions in the order that decides the fix: is the
   // file envelope in the message that reached this function at all (if not, the surface drops it and
   // nothing here can help); was a document parsed; and which branch built the prompt.
-  await recordAnswerGate(
+  if (pendingDocument || documentBlock.length > 0) await recordAnswerGate(
     "document_prompt",
     "",
     "",
