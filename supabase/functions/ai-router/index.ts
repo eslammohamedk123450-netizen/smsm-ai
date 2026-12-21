@@ -7034,7 +7034,9 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
     }
     if (loopResult.status === "completed" && withheldBy === null && !agentCancellationObserved) {
       const newest = answerFreshnessDate(content, evidenceRows(), freshnessNewest());
-      if (newest && daysBetween(newest.date, todayInCairo()) > 0) {
+      // The date rule runs whether or not the figure is stale: it has one writer, and a fresh source
+      // is not a reason to let the model's own date stand in the reply.
+      if (newest && (daysBetween(newest.date, todayInCairo()) > 0 || claimsFreshWording(content))) {
         if (claimsFreshWording(content)) {
           // Owner's ruling, 21 Dec: a price figure a day or two old is served with its date, not cut.
           // Measured on v645 (`51df709b`): the reviewer approved a draft carrying the price, the figure
