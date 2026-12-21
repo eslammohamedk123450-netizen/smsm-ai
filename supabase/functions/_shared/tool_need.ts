@@ -110,7 +110,13 @@ export const FAMILY_TERMS: Record<string, RegExp> = {
   // research.*
   research: /(ابحث|بحث\s*لي|دوّر\s*لي|دور\s*لي|ابحثلي|research|قدّلي\s*مصادر)/iu,
   // study.* and courses.*
-  study: /(مذاكرة|امتحان|فلاش\s*كارد|فلاشكارد|كويز|quiz|كورس|كورسات|درس|دروس|منهج)/iu,
+  // «لخص لي» and «اشرحلي» are the two ways this work is actually asked for, and neither was here: they
+  // lived only in the family list the door used to seed, so when that list went the sentence stopped
+  // opening the loop and a summary request was answered in prose. Measured on the restored
+  // execution_mode_cases_test: «لخص لي الفصل التاني» and «اشرحلي الحتة دي» both went to chat.
+  // The bare verb is deliberately not matched: «اشرح الفرق بين TCP وUDP» and «لخص الفاتورة دي» are
+  // questions with no work in them, and tool_need.test.ts holds both as direct.
+  study: /(مذاكرة|امتحان|فلاش\s*كارد|فلاشكارد|كويز|quiz|كورس|كورسات|درس|دروس|منهج|لخص\s*لي|لخّص\s*لي|تلخيص|اشرحلي|اشرح\s*لي|فسّر\s*لي|بطاقات)/iu,
   courses: /(كورس|كورسات|course|منهج|دورة)/iu,
   // design.*
   design: /(لوجو|logo|إنفوجرافيك|انفوجرافيك|infographic|هوية\s*بصرية|بانر|banner)/iu,
