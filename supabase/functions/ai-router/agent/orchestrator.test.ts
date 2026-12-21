@@ -98,8 +98,9 @@ Deno.test("read tool results are added as untrusted evidence before the next pla
 });
 
 Deno.test("the second identical read is the dead end", async () => {
-  // Changed 13 Dec: one nudge used to come first, and the train question spent 35 seconds reaching a
-  // dead end the second call had already shown. The second identical call now ends the turn.
+  // 13 Dec: the train question spent 35 seconds reaching a dead end the second call had already shown.
+  // 21 Dec: that turn still gets one nudge first - a turn holding a finished result may not end with
+  // nothing - and the call after it is the dead end, which is the bound that keeps 13 Dec's shape.
   const tool: AgentTool = {
     name: "vault.list",
     description: "List the vault",
@@ -122,7 +123,39 @@ Deno.test("the second identical read is the dead end", async () => {
   assertEqual(result.status, "failed", "a second identical call still fails closed");
   assert(result.status === "failed" && result.reason === "repeated_tool", "failure reason should identify repeated tool call");
   assertEqual(executions, 1, "the repeated tool call must not execute twice");
-  assertEqual(plans, 2, "the loop plans the repeat, and that repeat is the end");
+  assertEqual(plans, 3, "one nudge to answer from the result it holds, then the repeat is the end");
+});
+
+Deno.test("a repeated read in a turn that already holds results answers from them instead of ending with nothing", async () => {
+  // 21 Dec, live v679 (request e54cb5e3, 20:44): «اقرا آخر إيميل جالي، وقوللي المهام اللي عندي، وقوللي
+  // الدولار بكام النهاردة» ran gmail.unread and task.list, asked for task.list a second time, and the
+  // repeat guard ended the turn with «لقيت نفسي بعيد نفس الخطوة» - two finished results in hand and
+  // none of the three answers delivered. The nudge hands the result back and asks for every part; the
+  // turn ends in words, and a third identical call would still be the dead end.
+  const tools: AgentTool[] = [
+    { name: "gmail.unread", description: "Read the newest mail", effect: "read", available: true },
+    { name: "task.list", description: "List the tasks", effect: "read", available: true },
+  ];
+  let plans = 0;
+  let sawMultiPart = false;
+  const result = await runAgentLoop({
+    messages: [{ role: "user", content: "اقرا آخر إيميل جالي، وقوللي المهام اللي عندي، وقوللي الدولار بكام النهاردة" }],
+    tools,
+    maxSteps: 5,
+    plan: async (history) => {
+      plans += 1;
+      if (plans === 1) return { action: "tool", tool: "gmail.unread", input: {} };
+      if (plans === 2) return { action: "tool", tool: "task.list", input: {} };
+      if (plans === 3) return { action: "tool", tool: "task.list", input: {} };
+      sawMultiPart = history.some((message) => message.content.includes("Answer every part of the request"));
+      return { action: "respond", answer: "آخر إيميل من صاحب الشقة، وعندك مهمة واحدة، والدولار محتاج بحث." };
+    },
+    execute: async (name) => (name === "gmail.unread" ? { messages: [{ subject: "الصيانة" }] } : { rows: [{ title: "ادفع النت" }] }),
+  });
+
+  assertEqual(result.status, "completed", "the repeat does not end a turn that already holds results");
+  assertEqual(plans, 4, "one nudge, then the answer");
+  assert(sawMultiPart, "the nudge asks for every part of the request, not only the repeated one");
 });
 
 Deno.test("an empty required field is re-planned once with the field named, then ends as itself", async () => {

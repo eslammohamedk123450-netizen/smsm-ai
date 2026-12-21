@@ -200,8 +200,11 @@ Deno.test("stops with the validated payload, not the raw input", async () => {
 
 Deno.test("the second identical call is the dead end", async () => {
   // Measured 13 Dec: the train question made three identical searches and spent 35 seconds to reach a
-  // dead end the second call had already shown. One nudge is now none.
+  // dead end the second call had already shown. Measured 21 Dec (request e54cb5e3): with the threshold
+  // at 0 the same guard ended a three-ask turn that already held two finished results, and delivered
+  // none of the three answers. The threshold is 1: one nudge to answer from the result in hand, then
+  // the dead end, which is the bound 13 Dec asked for.
   const source = await Deno.readTextFile(new URL("./orchestrator.ts", import.meta.url));
   const value = /const MAX_READ_REPEAT_NUDGES = (\d+);/.exec(source)?.[1];
-  if (value !== "0") throw new Error(`the repeat threshold is ${value}, not 0`);
+  if (value !== "1") throw new Error(`the repeat threshold is ${value}, not 1`);
 });
