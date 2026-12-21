@@ -173,7 +173,12 @@ Deno.test("wiring: a dropped figure keeps the reply with one warning line, and d
   check(text.includes("figureGateServedHonestSentence = true;"), "the gate does not record that it served the honest sentence");
   check(text.includes("if (noToolCompletion && !figureGateServedHonestSentence) content = NO_TOOL_WORDS;") === false, "the no-tool guard replaces the answer again with its own sentence");
   check(text.includes("agentFailureReason = agentFailureReason ?? \"no_tool_ran\""), "the turn no longer records that it needed work and no tool ran");
-  check(text.includes("const servedRefusal = Boolean(operationalReply && !figureGateServedHonestSentence) || noToolCompletion;"), "the door still closes the honest turn as an operational outcome");
+  // The condition this line names changed on 21 Dec: a turn the reviewer approved and that served its
+  // answer is not a no-tool refusal, whatever the loop counted. The guarantee is the same one - an
+  // honest turn is not closed as an operational outcome - and it now has two clauses to hold, so both
+  // are asserted instead of the literal that used to carry the first one alone.
+  check(text.includes("const servedRefusal = Boolean(operationalReply && !figureGateServedHonestSentence) || noToolRefusal;"), "the door still closes the honest turn as an operational outcome");
+  check(text.includes('const noToolRefusal = noToolCompletion && !(reviewVerdict === "approved" && withheldBy === null);'), "an approved, served answer can still be recorded as a no-tool refusal");
 });
 
 Deno.test("wiring: an identifier in a draft is refused before the reviewer sees it, and again before serve", async () => {
