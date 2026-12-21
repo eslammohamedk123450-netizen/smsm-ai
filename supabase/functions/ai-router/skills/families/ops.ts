@@ -26,7 +26,11 @@ export const OPS_SKILLS: SkillSpec[] = [
     // Ported from analyze-feature-requests (phuryn/pm-skills, 9af7bfd0)
     id: "product.feature_requests",
     title: "تحليل طلبات الميزات",
-    family: "ops",
+    // product, not ops: the id says product, the other fifteen product skills are product, and this one
+    // is feature-request triage - product work. It sat in ops because of the file it was ported into,
+    // and that made one skill answer to two families: a count by id said 16, a count by family said 15,
+    // and both were "certain". The file it lives in is not the family it belongs to.
+    family: "product",
     description:
       "يحلل طلبات ميزات العملاء ويصنفها موضوعات ويرتب أول ٣ بالأثر والجهد والخطر والتوافق الاستراتيجي. استخدمها عند فرز باك لوج طلبات.",
     runner: "model",
