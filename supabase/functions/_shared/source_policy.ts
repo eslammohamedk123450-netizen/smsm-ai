@@ -71,6 +71,9 @@ const CLASSIFIEDS = new Set([
 const SOCIAL = new Set([
   "instagram.com", "facebook.com", "m.facebook.com", "tiktok.com", "x.com", "twitter.com",
   "threads.net", "snapchat.com", "pinterest.com",
+  // Added 21 Dec: a t.co row is an X post behind a shortener, and it was being refused as a foreign
+  // domain, which named the wrong reason for a row that is a social page.
+  "t.co",
 ]);
 
 /** Hosts known to be Egyptian without a .eg suffix. Verified ones only, from the source map. */
@@ -86,6 +89,12 @@ const EGYPTIAN_HOSTS = new Set([
   // which is the one thing that rule could not see: it decided foreignness by absence from this list.
   "shorouknews.com", "elbalad.news", "alborsanews.com", "amwalalghad.com", "masr360.com",
   "mobtada.com", "dostor.org", "alwafd.news", "aitnews.com", "enterprise.press",
+  // Added 21 Dec on the owner's word, each with the evidence that it is Egyptian: the same defect as
+  // the 20 Dec diff, found by replaying ten real price queries and reading the policy's own verdicts.
+  // Vetogate's own strapline is «بوابة فيتو - أخبار مصر والعالم»; El Watan is «الوطن», an Egyptian
+  // daily; Egypt Telegraph's about page names Cairo; Arab Finance is an Egyptian financial wire that
+  // covers the Egyptian Financial Regulatory Authority; Nile FM is a Cairo radio station.
+  "vetogate.com", "elwatannews.com", "egypttelegraph.com", "arabfinance.com", "nilefm.com",
 ]);
 
 /**
@@ -126,6 +135,29 @@ function preferredFor(host: string, subject: Subject): string | null {
     if (entry.subject !== subject) continue;
     if (host === entry.host || host.endsWith(`.${entry.host}`)) return entry.why;
   }
+  return null;
+}
+
+/**
+ * What makes a page evidence of a market other than Egypt's, or nothing.
+ *
+ * Read off the row and never off the absence of a name from a list: the owner's ruling of 21 Dec is
+ * that a short list cannot decide foreignness, because it decides it by omission and every omission
+ * costs an Egyptian question its answer. Four signals, each one a fact in the row itself.
+ */
+const FOREIGN_CITY = /(دبي|أبوظبي|ابوظبي|الرياض|جدة|الدوحة|الكويت|المنامة|عمّان|بغداد|بيروت|الخرطوم|تونس|الجزائر|الرباط|الدار البيضاء|طرابلس|إسطنبول|اسطنبول|Dubai|Abu Dhabi|Riyadh|Jeddah|Doha|Kuwait City|Amman|Beirut|Baghdad|Istanbul)/iu;
+const FOREIGN_CURRENCY = /(درهم|ريال|دينار|ليرة|روبية|روبل|كرونة|راند|AED|SAR|KWD|QAR|BHD|OMR|JOD|IQD)/iu;
+const HAS_ARABIC = /[\u0600-\u06FF]/u;
+
+export function foreignMarketEvidence(host: string, row: PolicyRow): string | null {
+  const tld = String(host ?? "").toLowerCase().split(".").pop() ?? "";
+  if (tld.length === 2 && tld !== "eg") return `نطاق بلد تانية: .${tld}`;
+  const said = `${row.title ?? ""} ${row.text ?? ""}`.trim();
+  if (said.length > 0 && !HAS_ARABIC.test(said)) return "النص مش عربي";
+  const city = said.match(FOREIGN_CITY);
+  if (city) return `بيتكلم عن ${city[0]}`;
+  const money = said.match(FOREIGN_CURRENCY);
+  if (money) return `الرقم بعملة تانية: ${money[0]}`;
   return null;
 }
 
@@ -201,7 +233,21 @@ export function applySourcePolicy(
     }
     const egyptian = isEgyptianHost(host);
     if (strict && !egyptian) {
-      verdict(false, 99, "نطاق مش مصري في سؤال عن حاجة مصرية");
+      // Owner's ruling, 21 Dec: "not on the list" is not evidence that a page is foreign. The list of
+      // thirty-one names will always be short, and every name missing from it turned an Egyptian price
+      // question into no answer at all - measured on ten real queries, twenty-four of thirty-five
+      // dropped rows were refused as foreign, and at least five of them were Egyptian outlets.
+      //
+      // So the refusal now needs evidence of another market: another country's TLD, a page that is not
+      // in Arabic, a foreign city, or a figure in another currency. Without that evidence the row is
+      // still withheld on a price question - a wrong number costs more than no number, the owner's
+      // rule - but it is withheld as uncertain, not called foreign.
+      const foreign = foreignMarketEvidence(host, row);
+      if (foreign) {
+        verdict(false, 99, `دليل إن الصفحة من سوق تاني: ${foreign}`);
+        continue;
+      }
+      verdict(false, 99, "مش متأكد إنه مصري: مش في الليستة ومفيش دليل أجنبي");
       continue;
     }
     // A row whose snippet carries no currency figure is not proof of anything: the snippet is not the

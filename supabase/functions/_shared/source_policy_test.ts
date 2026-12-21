@@ -22,7 +22,10 @@ Deno.test("the five rows from v594: none of them is a source for a phone price i
   const why = Object.fromEntries(dropped.map((entry) => [entry.row.url, entry.why]));
   assertEquals(why["https://eg.opensooq.com/ar/ads/iphone-17-pro"], "إعلان مبيعات: الرقم سعر بائع مش سعر سوق");
   assertEquals(why["https://www.instagram.com/p/Cxyz/"], "صفحة سوشيال: مش مصدر لرقم");
-  assertEquals(why["https://www.chotot.com/mua-ban/dien-thoai"], "نطاق مش مصري في سؤال عن حاجة مصرية");
+  // Changed 21 Dec with the owner's rule that absence from the Egyptian list is not evidence of a
+  // foreign market: this row is still refused on a price question, and it is refused as uncertain
+  // rather than called foreign, because nothing in it names another market.
+  assertEquals(why["https://www.chotot.com/mua-ban/dien-thoai"], "مش متأكد إنه مصري: مش في الليستة ومفيش دليل أجنبي");
   const figureless = kept.find((entry) => entry.row.url === "https://mobi3araby.com/article/ios-27-3");
   assertEquals(figureless !== undefined, true, "the Egyptian row with no figure in its snippet was removed, not ranked last");
   assertEquals(figureless?.rank, 9, "a figureless price row must rank behind every row that carries a figure");
@@ -66,7 +69,7 @@ Deno.test("a question about Egypt keeps a foreign page and ranks the Egyptian on
 Deno.test("a foreign page is kept for a news question and dropped for a price question", () => {
   const rows: PolicyRow[] = [{ url: "https://www.bbc.com/news/technology-1", published: "2026-12-18" }];
   assertEquals(applySourcePolicy(rows, { subject: "news" }).kept.length, 1);
-  assertEquals(applySourcePolicy(rows, { subject: "price" }).dropped[0].why, "نطاق مش مصري في سؤال عن حاجة مصرية");
+  assertEquals(applySourcePolicy(rows, { subject: "price" }).dropped[0].why, "مش متأكد إنه مصري: مش في الليستة ومفيش دليل أجنبي");
 });
 
 Deno.test("the date says where it came from, so the answer cannot call an index date the page's", () => {
@@ -132,4 +135,38 @@ Deno.test("one classifier decides the subject for both search paths", () => {
   assertEquals(subjectOf("إيه أخبار مصر النهاردة؟"), "news");
   assertEquals(subjectOf("مصاريف تجديد الرخصة في طنطا"), "local");
   assertEquals(subjectOf(""), "local");
+});
+
+// The measurement of 21 Dec: ten real price queries, replayed on the same provider, their fifty rows run
+// through this function. Fifteen kept, thirty-five dropped, and twenty-four of the drops were
+// «نطاق مش مصري» - a third of them Egyptian outlets that are not on the list and do not end in .eg.
+Deno.test("an Egyptian outlet without a .eg suffix is a source for an Egyptian price", () => {
+  const rows: PolicyRow[] = [
+    { url: "https://www.vetogate.com/story/1", title: "سعر الذهب", text: "٣٬٤٥٠ جنيه" },
+    { url: "https://www.elwatannews.com/news/2", title: "سعر الفضة", text: "٤٢ جنيه" },
+    { url: "https://www.egypttelegraph.com/article/3", title: "بنزين 92", text: "١٥.٢٥ جنيه" },
+    { url: "https://www.arabfinance.com/news/4", title: "الأسمنت", text: "٤٬١٠٠ جنيه" },
+    { url: "https://www.nilefm.com/story/5", title: "أسعار", text: "١٢ جنيه" },
+  ];
+  const { kept, dropped } = applySourcePolicy(rows, { subject: "price" });
+  assertEquals(dropped.length, 0);
+  assertEquals(kept.length, 5);
+});
+
+Deno.test("the refusal names another market only when the row carries one", () => {
+  const rows: PolicyRow[] = [
+    { url: "https://www.alkhaleej.ae/story/1", title: "سعر الذهب في الإمارات", text: "٢٢٠ درهم" },
+    { url: "https://www.bbc.com/news/technology-1", title: "Technology prices rise", text: "The price rose" },
+    { url: "https://example-news.com/story/3", title: "سعر الحديد", text: "٤٬١٠٠ جنيه" },
+  ];
+  const { dropped } = applySourcePolicy(rows, { subject: "price" });
+  const why = Object.fromEntries(dropped.map((entry) => [entry.row.url, entry.why]));
+  assertEquals(why["https://www.alkhaleej.ae/story/1"], "دليل إن الصفحة من سوق تاني: نطاق بلد تانية: .ae");
+  assertEquals(why["https://www.bbc.com/news/technology-1"], "دليل إن الصفحة من سوق تاني: النص مش عربي");
+  assertEquals(why["https://example-news.com/story/3"], "مش متأكد إنه مصري: مش في الليستة ومفيش دليل أجنبي");
+});
+
+Deno.test("a t.co row is a social page, not a foreign domain", () => {
+  const { dropped } = applySourcePolicy([{ url: "https://t.co/abc123", title: "سعر الذهب", text: "٣٬٤٥٠ جنيه" }], { subject: "price" });
+  assertEquals(dropped[0].why, "صفحة سوشيال: مش مصدر لرقم");
 });
