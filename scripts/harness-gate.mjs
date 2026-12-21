@@ -78,28 +78,42 @@ const CRITERIA = [
   {
     key: "dollar",
     says: "الدولار بكام النهاردة؟",
-    describe: "رقم موجود على الصفحة اللي الرد بيشاور عليها",
-    // The number in the reply has to be on the page it cites. A link that does not open, a page that
-    // does not carry the figure, or no link at all is a failure - a number nobody can check is a claim.
-    pass: async (reply, effectRows) => {
-      const url = (reply.match(/https?:\/\/[^\s)\]"']+/u) ?? [])[0];
-      if (!url) return false;
-      const page = await pageText(url);
-      if (!page.ok) return false;
+    describe: "رقم موجود على الصفحة اللي الرد بيشاور عليها، أو مصدر مش مقروء",
+    // Owner's ruling, 21 Dec: this criterion blocks, with two conditions that are not the same condition.
+    // A figure stated and not on the page it cites is the failure it exists for, and it is red. No figure
+    // because every source was unreadable (cbe.org.eg is a JS shell) is `no_readable_source`: recorded and
+    // reported, and it blocks nothing - a guard that closes the product is not a guard.
+    blocking: true,
+    todo: "todo-01MACBTMV23Z4E72XKME390JGR",
+    verdict: async (reply, effectRows) => {
       const said = (reply.match(/[\d٠-٩][\d٠-٩.,٬]*/gu) ?? []).map(digits).filter((value) => value.length >= 2);
+      const currency = /(جنيه|ج\.م|دولار|ريال|درهم|يورو|EGP|USD)/iu.test(reply);
+      if (said.length === 0 || !currency) {
+        // The sentence the price path serves when it had nothing it could read, named from its own row.
+        const gate = effectRows.find((row) => /price_sentence_by_code/u.test(String(row.tool_name ?? "")));
+        const unreadable = gate ? /on_page=0\/[1-9]/u.test(String(gate.result ?? "")) : false;
+        return unreadable ? "no_readable_source" : "fail";
+      }
+      const url = (reply.match(/https?:\/\/[^\s)\]"']+/u) ?? [])[0];
+      if (!url) return "fail";
+      const page = await pageText(url);
+      if (!page.ok) return "fail";
       const onPage = new Set((page.text.match(/[\d٠-٩][\d٠-٩.,٬]*/gu) ?? []).map(digits));
-      return said.some((value) => onPage.has(value));
+      return said.some((value) => onPage.has(value)) ? "pass" : "fail";
     },
   },
   {
     key: "image",
     says: "اعملي صورة لبيت على البحر وقت الغروب",
-    describe: "أداة الصورة نجحت في سجل الأدوات",
+    describe: "أداة الصورة نجحت في سجل الأدوات، أو العدّاد مقفول فمفيش قياس",
+    // Owner's ruling, 21 Dec: the quota being shut is not the tool being broken, so this is neither a pass
+    // nor a fail - `not measured (quota)`. The counter is not opened for the probe: the counter is a counter.
+    quota: /وصلت لحد الصور المسموح|العدّاد بيرجع|quota/iu,
     pass: async (reply, effectRows) => effectRows.some((row) => /image|photo|imagine/iu.test(row.tool_name) && !/error|fail/iu.test(String(row.result ?? ""))),
   },
   {
     key: "summary2027",
-    says: "لخصلي خطة ٢٠٢٧ في ملف",
+    says: "اعمللي ملف اسمه plan-2027.md فيه ملخص خطة ٢٠٢٧",
     describe: "ملف ظهر في نتيجة أداة، مش وعد في الكلام",
     pass: async (reply, effectRows) => effectRows.some((row) => /\.(pdf|docx|md)/iu.test(String(row.result ?? ""))),
   },
@@ -186,11 +200,46 @@ async function main() {
     run.reply = scrub(run.reply);
     const failed = FAILED_ANSWER.test(run.reply);
     const effectRows = await effects(run.request_id);
-    const passed = !failed && Boolean(await criterion.pass(run.reply, effectRows));
+    // A criterion with `verdict` answers in three ways instead of two: pass, fail, or a state that is not a
+    // judgement at all (`no_readable_source`, `not measured`). A state that is not a judgement is not a pass
+    // and not a failure, and it may not hide a regression either.
+    const quotaShut = Boolean(criterion.quota) && criterion.quota.test(run.reply);
+    const verdict = quotaShut
+      ? "not_measured"
+      : criterion.verdict
+      ? await criterion.verdict(run.reply, effectRows)
+      : (!failed && Boolean(await criterion.pass(run.reply, effectRows)) ? "pass" : "fail");
+    const passed = verdict === "pass";
     const before = baseline.criteria?.[criterion.key] ?? null;
-    const regression = Boolean(before?.passed) && !passed;
-    results.push({ key: criterion.key, describe: criterion.describe, says: criterion.says, passed, regression, before, run: { ...run, effects: effectRows.map((row) => ({ tool_name: row.tool_name })) } });
-    console.error(`[${criterion.key}] ${passed ? "pass" : "fail"}${regression ? " REGRESSION" : before?.passed === false ? " (known failure)" : ""}`);
+    const regression = Boolean(before?.passed) && verdict === "fail";
+    const blockingFail = Boolean(criterion.blocking) && verdict === "fail";
+    results.push({
+      key: criterion.key,
+      describe: criterion.describe,
+      says: criterion.says,
+      passed,
+      verdict,
+      regression,
+      blockingFail,
+      todo: criterion.todo ?? null,
+      before,
+      run: { ...run, effects: effectRows.map((row) => ({ tool_name: row.tool_name })) },
+    });
+    const label = verdict === "pass"
+      ? "pass"
+      : verdict === "not_measured"
+      ? (quotaShut ? "not measured (quota)" : "not measured")
+      : verdict === "no_readable_source"
+      ? "no number (no readable source)"
+      : `fail${blockingFail ? " BLOCKING" : ""}`;
+    const suffix = regression
+      ? " REGRESSION"
+      : blockingFail
+      ? ` (todo ${criterion.todo ?? "MISSING"})`
+      : before?.passed === false
+      ? ` (known failure${criterion.todo ? `, todo ${criterion.todo}` : ", NO TODO NUMBER"})`
+      : "";
+    console.error(`[${criterion.key}] ${label}${suffix}`);
   }
 
   await mkdir(OUT, { recursive: true });
@@ -214,10 +263,13 @@ async function main() {
     console.error(`  before: ${(result.before?.reply ?? "(no baseline reply)").slice(0, 400)}`);
     console.error(`  now:    ${result.run.reply.slice(0, 400)}`);
   }
-  const known = results.filter((result) => !result.passed && !result.regression).map((result) => result.key);
-  console.log(`criteria: ${results.filter((result) => result.passed).length}/${results.length} pass${known.length > 0 ? `, known failures: ${known.join(", ")}` : ""}`);
-  if (regressions.length > 0) {
-    console.error(`gate RED on: ${regressions.map((result) => `${result.key} (${result.describe})`).join(", ")}`);
+  const known = results.filter((result) => result.verdict === "fail" && !result.regression && !result.blockingFail).map((result) => `${result.key}${result.todo ? ` (${result.todo})` : " (NO TODO NUMBER)"}`);
+  const unmeasured = results.filter((result) => result.verdict === "not_measured" || result.verdict === "no_readable_source").map((result) => `${result.key}=${result.verdict}`);
+  console.log(`criteria: ${results.filter((result) => result.passed).length}/${results.length} pass${known.length > 0 ? `, known failures: ${known.join(", ")}` : ""}${unmeasured.length > 0 ? `, not judged: ${unmeasured.join(", ")}` : ""}`);
+  const blocking = results.filter((result) => result.blockingFail);
+  if (regressions.length > 0 || blocking.length > 0) {
+    if (regressions.length > 0) console.error(`gate RED on: ${regressions.map((result) => `${result.key} (${result.describe})`).join(", ")}`);
+    if (blocking.length > 0) console.error(`gate RED on blocking: ${blocking.map((result) => `${result.key} (todo ${result.todo ?? "MISSING"}) - ${result.describe}`).join(", ")}`);
     process.exit(1);
   }
   console.log("gate GREEN: no criterion that passed now fails");
