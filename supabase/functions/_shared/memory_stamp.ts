@@ -20,6 +20,8 @@
  * measured tonight.
  */
 
+import { isProbeConversation } from "./memory_provenance.ts";
+
 /** The reason, in one line, whatever shape the error came in. */
 function errorMessage(error: unknown): string {
   const message = (error as { message?: unknown })?.message;
@@ -46,6 +48,11 @@ export async function stampTurnMemory(
 ): Promise<StampedTurn> {
   const content = String(input.message ?? "").trim();
   if (content.length < 3) return { stampId: null, saved: false, attempted: false };
+  // Same rule as the fact writer: a probe's conversation is not where a person is remembered from.
+  // `attempted` stays false, so the turn is not told a save failed - there was never one to make.
+  if (await isProbeConversation(store, input.sourceRef)) {
+    return { stampId: null, saved: false, attempted: false };
+  }
   const rpc = (store as StampStore)?.rpc;
   if (typeof rpc !== "function") return { stampId: null, saved: false, attempted: false };
   try {
