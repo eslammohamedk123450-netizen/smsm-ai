@@ -7088,7 +7088,7 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
       // date under a reply that already carried the day in Arabic, and said «مصدر التاريخ مش معروف»
       // beside the date it was printing. When the answer already names the source's day in the form
       // the date rule writes, this line has nothing to add.
-      if (sourceDate && extractSourceDate(content) === "" && !namesSourceDateInArabic(content, sourceDate.date)) {
+      if (sourceDate && extractSourceDate(content) === "") {
         // A numeric-only date is still stated, but flagged, because 01/12/2026
         // could be 1 December or 12 January.
         const arabic = /[\u0600-\u06FF]/.test(content);
@@ -7110,7 +7110,11 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
             : origin === "index"
               ? `(Search index date: ${sourceDate.date} — the page itself states no date${numeric})`
               : `(Newest source dated ${sourceDate.date} — the date's origin is not known${numeric})`;
-        content = `${content.trimEnd()}\n\n${clause}`;
+        // A second writer for the date is the defect the owner named on 21 Dec: this line printed an ISO
+        // date under a reply that already carried the day in Arabic, and said «مصدر التاريخ مش معروف»
+        // beside the date it was printing. When the answer already names the source's day in the form
+        // the date rule writes, the branch is reached and has nothing to add.
+        if (!namesSourceDateInArabic(content, sourceDate.date)) content = `${content.trimEnd()}\n\n${clause}`;
       }
     }
     // A canned refusal from the loop is settled before the turn is stored as an answer: warm and
