@@ -83,7 +83,7 @@ Deno.test("a refused call with no result still ends the turn as it did", async (
   assertEquals(planner.seen.length, 1, "a turn with nothing in hand was nudged anyway");
 });
 
-Deno.test("the correction is spent once: a second refused call ends the turn", async () => {
+Deno.test("the correction is spent once: a second refused call answers from what is in hand", async () => {
   const planner = scriptedPlanner([
     { action: "tool", tool: "vault.list", input: {} },
     { action: "tool", tool: "gmail.read", input: { id: "1" } },
@@ -93,11 +93,37 @@ Deno.test("the correction is spent once: a second refused call ends the turn", a
     messages: [{ role: "user", content: "هاتلي الإيميل" }],
     tools,
     plan: planner.plan,
-    execute: async () => ({ entries: [] }),
+    execute: async () => ({ entries: ["الشقة"] }),
   });
-  assertEquals(result.status, "failed");
-  if (result.status === "failed") assertEquals(result.reason, "unknown_tool");
+  // One correction, no second one, and the result that came back is still served.
   assertEquals(planner.seen.length, 3, "the loop spent more than one correction step");
+  assertEquals(result.status, "completed");
+  if (result.status === "completed") assertEquals(result.answer.includes("الشقة"), true, "the result was dropped when the correction ran out");
+});
+
+Deno.test("a refused call on the last step answers from the results in hand", async () => {
+  // The reviewer's proof, 22 Dec: maxSteps 2, vault.list completed, gmail.read refused, and the turn
+  // ended as `failed/max_steps` with `answer: null`. The vault's own row went with it.
+  const planner = scriptedPlanner([
+    { action: "tool", tool: "vault.list", input: {} },
+    { action: "tool", tool: "gmail.read", input: { id: "1" } },
+  ]);
+  const result = await runAgentLoop({
+    messages: [{ role: "user", content: "هاتلي الإيميل اللي في الخزنة" }],
+    tools,
+    plan: planner.plan,
+    execute: async () => ({ entries: ["الشقة"] }),
+    maxSteps: 2,
+  });
+  assertEquals(result.status, "completed", "the last-step refusal ended the turn and dropped the work");
+  if (result.status !== "completed") throw new Error("the work was lost on the last step");
+  assertEquals(result.answer.includes("الشقة"), true, "the vault result is not in the answer");
+  assertEquals(result.answer.includes("vault.list"), true, "the answer does not say where the row came from");
+  assertEquals(result.answer.includes("gmail.read"), true, "the answer does not name the part that could not be done");
+  // The refused call is still a closed step of its own.
+  assertEquals(result.steps.some((step) => step.error === "rejected_unknown_tool"), true);
+  // No step was spent on a correction that had nowhere to go.
+  assertEquals(planner.seen.length, 2, "a correction step was spent with no step left to answer in");
 });
 
 Deno.test("the note asks for the answer and for the part that could not be done", () => {
