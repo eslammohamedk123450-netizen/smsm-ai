@@ -363,6 +363,27 @@ Deno.test("a memory that came out of a test conversation never reaches the block
   assertEquals(read.person.map((memory) => memory.id), ["m-tanta"]);
 });
 
+Deno.test("the same harness title in the read path: only the flag drops the memory", async () => {
+  // Both halves in one test so the title is provably constant: the row is identical, the conversation
+  // title is identical, and the only thing that differs is is_test.
+  const title = "إيه رأيك في الharness الجديد؟";
+  const memory = [{ id: "m-harness", content: "بيشتغل على الharness الجديد بتاع الفريق", kind: "fact", importance: 4 }];
+  const source = [{ id: "m-harness", source_ref: REAL_CONVERSATION, tags: null }];
+
+  const dropped = await readMemoryContext(
+    fakeProvenanceStore(memory, source, [{ id: REAL_CONVERSATION, title, is_test: true }]) as any,
+    "user-1",
+    "الharness الجديد",
+  );
+  const kept = await readMemoryContext(
+    fakeProvenanceStore(memory, source, [{ id: REAL_CONVERSATION, title, is_test: false }]) as any,
+    "user-1",
+    "الharness الجديد",
+  );
+  assertEquals(dropped.person.map((row) => row.id), [], "is_test = true was not dropped");
+  assertEquals(kept.person.map((row) => row.id), ["m-harness"], "is_test = false was dropped by its title");
+});
+
 Deno.test("a real conversation whose first message says harness still reaches the block", async () => {
   // The reviewer's measurement on 21 Dec: the writer stopped reading titles, and this lock still did,
   // so a memory was written and dropped on every read. Both locks read `is_test` and nothing else.

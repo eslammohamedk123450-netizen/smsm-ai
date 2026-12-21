@@ -33,6 +33,16 @@ Deno.test("a test conversation is not a place to remember a person from", async 
   check(await isProbeConversation(store({ is_test: true, title: "الأولى" }), CONV) === true, "is_test was not refused");
 });
 
+Deno.test("the same harness title: the flag decides, not the words", async () => {
+  // The reviewer's table. One title, held constant, and only is_test changes - otherwise the title and
+  // the flag move together and nothing separates their effects.
+  const title = "إيه رأيك في الharness الجديد؟";
+  const refused = await isProbeConversation(store({ is_test: true, title }), CONV);
+  const written = await isProbeConversation(store({ is_test: false, title }), CONV);
+  check(refused === true, "is_test = true with a harness title was not refused");
+  check(written === false, "is_test = false with the same harness title was refused");
+});
+
 Deno.test("a real conversation that merely says harness still writes", async () => {
   // The reviewer's measurement on 21 Dec: a conversation's title is its first message, so
   // «إيه رأيك في الharness الجديد؟» from a real person carried the word and lost every memory of that
