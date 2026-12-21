@@ -7021,7 +7021,12 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
             content = repaired;
             reviewVerdict = "approved";
           } else {
-          const withheld = withheldText(content, latestUserMessage);
+          // The tool's own sentence wins over our replacement. Measured 21 Dec: calendar.list_events
+          // refused with «محتاج تربط حساب جوجل كالندر بتاعك الأول… اربطه من صفحة الربط اللي هبعتهالك»
+          // and the withheld sentence served «اللي كان هيتقال هنا مش مضمون» - the tool ran, and its
+          // answer was thrown away. A guard may replace a claim it cannot back; it may not throw away
+          // what a tool said to the person.
+          const withheld = operationalReply ?? withheldText(content, latestUserMessage);
           withheldBy = "reviewer_retry";
           await recordAnswerGate(
             "reviewer_retry_withheld",
@@ -7639,6 +7644,19 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
     // it (sse_answer.ts -> finalizeReply -> serveAnswer); this door stores `content` itself, so the
     // same removal runs here, on the text that is stored and returned.
     content = stripModelMarkers(content);
+    // A tool that refused and said something to the person has already answered. Measured 21 Dec:
+    // calendar.list_events returned «محتاج تربط حساب جوجل كالندر بتاعك الأول… اربطه من صفحة الربط اللي
+    // هبعتهالك», and the reply served «اللي كان هيتقال هنا مش مضمون». The sentence is not summarised
+    // and not rephrased: it is the answer, and it is the last thing to touch the reply.
+    if (operationalReply && operationalReply.trim().length > 0 && !content.includes(operationalReply.trim())) {
+      await recordAnswerGate(
+        "tool_refusal_served",
+        content,
+        operationalReply,
+        `tool said something to the person and the reply did not carry it; the tool's own sentence is served`,
+      );
+      content = operationalReply;
+    }
     const messageId = await persistAssistantText(supabase, conversationId, user.id, billingTaskId, selected?.model.id ?? null, content, {
       // The store has its own last gate, and it runs on the same evidence the answer was built from.
       // Without it this gate cut every line that named a provider his vault holds and stored the

@@ -237,7 +237,10 @@ if $cli functions deploy "$fn" --project-ref "$project" --yes --use-api; then
   if ! bash "$(pwd)/scripts/deploy-row.sh" "$fn" "$sha" "$fn" "published by deploy-functions.sh from $(git rev-parse --short "$sha")"; then
     echo "DEPLOY WITHOUT A ROW: $fn is serving $short and the ledger has no row for it." >&2
     echo "  the version that is live has no rollback point in deploy_log. Write the row before anything else." >&2
-    exit 1
+    # 3, not 1: the publish succeeded and only its row is missing. A wrapper that reads 1 as "the deploy
+    # failed" would roll back a version that is serving correctly, and a code that says two things at once
+    # is a code nobody can act on.
+    exit 3
   fi
   exit 0
 fi
