@@ -99,6 +99,47 @@ async function resolveProvider(
   }
 }
 
+
+/**
+ * Close the attempt row the turn left as `queued`.
+ *
+ * A deferred write recorded as `queued` is a promise, and a promise with no one to keep it is worse
+ * than a failure: the row would read `queued` forever and no count of anything would notice. The job
+ * that finally asks the judgement is the one that knows the answer, so it closes the row with the
+ * real outcome. Idempotent: the row is found by its own code, and closing it clears that code.
+ */
+async function closeQueuedAttempt(
+  deps: MemoryJudgementJobDeps,
+  turnId: string | null,
+  outcome: { status: "success" | "error"; errorCode?: string | null; reason?: string | null },
+  log: (event: Record<string, unknown>) => void,
+): Promise<void> {
+  // The turn's own message id is the key, not the conversation: one conversation holds many turns and
+  // closing by conversation would close whichever queued row was written last.
+  if (!turnId) return;
+  const table = (deps.client as unknown as {
+    from?: (name: string) => {
+      update?: (values: Record<string, unknown>) => {
+        eq: (column: string, value: unknown) => { eq: (column: string, value: unknown) => Promise<{ error?: { message?: string } | null }> };
+      };
+    };
+  })?.from?.("suly_message_model_log");
+  if (!table?.update) return;
+  try {
+    const { error } = await table
+      .update({ attempt_status: outcome.status, error_code: outcome.errorCode ?? null })
+      .eq("turn_id", turnId)
+      .eq("error_code", "memory_write_queued");
+    if (error) throw new Error(error.message ?? "update failed");
+  } catch (error) {
+    log({
+      event: "queued_attempt_not_closed",
+      turn_id: turnId,
+      reason: error instanceof Error ? error.message : String(error),
+    });
+  }
+}
+
 /**
  * Run one queued judgement. Never throws: a job that cannot ask the provider is finished `failed`
  * with the reason, and the turn it belongs to is long delivered either way.
@@ -144,11 +185,13 @@ export async function runMemoryJudgementJob(
     });
     log({ event: "judged", job_id: job.id, written });
     await deps.finishJob({ status: "completed", result: { written } });
+    await closeQueuedAttempt(deps, messageId, { status: "success" }, log);
     return { status: "completed", written };
   } catch (error) {
     const reason = error instanceof Error ? error.message.slice(0, 200) : String(error).slice(0, 200);
     log({ event: "judgement_failed", job_id: job.id, reason });
     await deps.finishJob({ status: "failed", errorCode: "judgement_failed", errorMessage: reason });
+    await closeQueuedAttempt(deps, messageId, { status: "error", errorCode: "judgement_failed", reason }, log);
     return { status: "failed", written: 0, reason };
   }
 }

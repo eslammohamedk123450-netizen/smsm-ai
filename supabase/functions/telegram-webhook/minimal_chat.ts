@@ -24,7 +24,7 @@ import type { FetchLike } from "./telegram_api.ts";
 import { fingerprintAiRequest } from "../_shared/ai_request_idempotency.ts";
 import { documentFactLine, documentOpeningLine, documentRest } from "../_shared/document_store.ts";
 import { firstKeyedModel, laneModels, laneModelsWithKey } from "../_shared/model_lanes.ts";
-import { enqueueMemoryJudgement, finishMemoryWrite, keepAlive, memoryBlockForTurn, memoryStore, rememberWhatMatters } from "./minimal_memory.ts";
+import { enqueueMemoryJudgement, finishMemoryWrite, keepAlive, memoryBlockForTurn, memoryStore, rememberWhatMatters, type Judge, type TurnMemoryOutcome, writeTurnMemory } from "./minimal_memory.ts";
 import { stampTurnMemory } from "../_shared/memory_stamp.ts";
 import { buildThreadBlock, readRecentThreads } from "../_shared/thread_context.ts";
 import { readPage, safeHttpUrl } from "../ai-router/skills/lib/web.ts";
@@ -820,7 +820,7 @@ async function recordJudgement(
 async function recordAttempt(
   rest: RestContext,
   input: AgentInput,
-  status: "success" | "error" | "empty",
+  status: "success" | "error" | "empty" | "queued",
   durationMs: number,
   code: string | null,
   reason: string | null,
@@ -1367,7 +1367,17 @@ async function askMinimalChatTurn(
         lane: "judgement",
         fetchImpl,
       });
+      // An empty lane used to reach `model.providerId` and throw a TypeError, so the log said
+      // «Cannot read properties of undefined» instead of «the judgement lane has no model in it».
       const model = lane[0];
+      if (!model) {
+        console.warn(JSON.stringify({
+          fn: "minimal_chat",
+          event: "judgement_lane_unavailable",
+          reason: "the judgement lane returned no model",
+        }));
+        return null;
+      }
       const key = await resolveKey(deps, fetchImpl, model.providerId, model.model);
       if (!key) {
         // The branch that returns null has to say so. Without this line the only trace of a turn that
@@ -1579,93 +1589,21 @@ async function askMinimalChatTurn(
    * Shared by the single call and the loop: both deliver one reply, and both owe the same judgement.
    * A judgement that fails costs the memory, never the turn.
    */
-  const writeMemoryForTurn = async (
-    spoken: string,
-    judge: { model: string; endpoint: string; key: string; step: { providerId: number; model: string; modelId: number } } | null,
-  ): Promise<MemoryOutcome> => {
-    // No judgement lane: the turn still answers, and the memory is not dropped on the floor.
-    //
-    // This used to be `if (!judge) return;` - a clean return that `writeMemoryThenPersist` counted as
-    // a write. Measured 22 Dec on v683: the Telegram door stamped every turn, wrote no fact, and left
-    // no row saying anything was missing. Now the turn says it had no judgement, and the write goes to
-    // the queue, which is a promise kept later instead of a fact lost quietly.
-    if (!judge) {
-      keepAlive(
-        recordAttempt(rest, input, "error", 0, "judgement_unavailable", "no judgement model resolved for this turn")
-          .catch((error) => {
-            console.warn(JSON.stringify({
-              fn: "minimal_chat",
-              event: "judgement_attempt_unrecorded",
-              reason: error instanceof Error ? error.message : String(error),
-            }));
-          }),
-      );
-      const queued = await enqueueMemoryJudgement(store, {
-        userId: input.userId,
-        message: input.message,
-        answer: spoken,
-        conversationId: input.conversationId,
-        surface: options.surface ?? null,
-        knownText: memoryBlockForReply,
-        messageId: input.userMessageId ?? null,
-      }).catch(() => false);
-      return queued ? "queued" : "lost";
-    }
-    const judged = rememberWhatMatters(store, {
-      userId: input.userId,
-      message: input.message,
-      answer: spoken,
-      conversationId: input.conversationId,
+  const writeMemoryForTurn = (spoken: string, judge: Judge | null): Promise<TurnMemoryOutcome> =>
+    writeTurnMemory(spoken, judge, {
+      store,
+      input,
       surface: options.surface ?? null,
-      model: judge.model,
-      endpoint: judge.endpoint,
-      key: judge.key,
-      fetchImpl,
-      onJudged: (usage) => {
-        // An empty catch is `if (!judge) return` in different clothes: a judgement that cost tokens
-        // and left no row is a bill nobody can read. It says so instead.
-        keepAlive(recordJudgement(rest, input, judge.step, usage).catch((error) => {
-          console.warn(JSON.stringify({
-            fn: "minimal_chat",
-            event: "judgement_usage_unrecorded",
-            reason: error instanceof Error ? error.message : String(error),
-          }));
-        }));
-      },
-      knownText: memoryBlockForReply,
-      // The message this turn stored, so the fact can cite it. A reference, not a copy.
-      messageId: input.userMessageId ?? null,
-      // The row written before the answer settles into the fact this judgement names.
+      memoryBlockForReply,
       stampId: stamped.stampId,
-      onJudgementFailed: (info: { status: number | null; reason: string; durationMs: number }) => {
-        keepAlive(
-          recordAttempt(rest, input, "error", info.durationMs, info.reason.slice(0, 60), info.reason, judge.step)
-            .catch((error) => {
-              console.warn(JSON.stringify({
-                fn: "minimal_chat",
-                event: "judgement_failure_unrecorded",
-                reason: error instanceof Error ? error.message : String(error),
-              }));
-            }),
-        );
-      },
+      fetchImpl,
+      keepAlive,
+      recordAttempt: (status, durationMs, code, detail, step) =>
+        recordAttempt(rest, input, status, durationMs, code, detail, step ?? undefined),
+      recordJudgement: (step, usage) => recordJudgement(rest, input, step, usage),
+      enqueue: enqueueMemoryJudgement,
+      finish: finishMemoryWrite,
     });
-    // Past the budget the runtime holds the write, and the queue keeps a copy of the work, so a
-    // runtime that drops the promise costs a retry instead of the memory.
-    const settled = await finishMemoryWrite(judged, input.conversationId, () =>
-      enqueueMemoryJudgement(store, {
-        userId: input.userId,
-        message: input.message,
-        answer: spoken,
-        conversationId: input.conversationId,
-        surface: options.surface ?? null,
-        knownText: memoryBlockForReply,
-        messageId: input.userMessageId ?? null,
-      }));
-    // Settled inside the budget means written. Past it, `finishMemoryWrite` handed the same work to
-    // the queue, and that is the promise this returns.
-    return settled === "settled" ? "written" : "queued";
-  };
 
   // The loop. A turn with work in it runs here: she asks for a tool, the server runs it, the result
   // goes back to her as data, and the first reply with no block in it is the one he reads.
@@ -1995,8 +1933,19 @@ async function askMinimalChatTurn(
       await recordAttempt(rest, input, "error", loop.turnMs, "memory_write_failed", "the turn answered and its memory write failed")
         .catch(() => {});
     } else if (kept.memory === "queued") {
-      await recordAttempt(rest, input, "success", loop.turnMs, "memory_write_queued", "the turn answered and its memory write went to the queue")
-        .catch(() => {});
+      // A queued row is closed by the worker through the turn it belongs to. With no turn id there is
+      // nothing to close it by, and a row that can never be closed is worse than no row: the job row
+      // is the record then.
+      if (input.userMessageId) {
+        await recordAttempt(rest, input, "queued", loop.turnMs, "memory_write_queued", "the turn answered and its memory write went to the queue")
+          .catch((error) => {
+            console.warn(JSON.stringify({
+              fn: "minimal_chat",
+              event: "queued_attempt_unrecorded",
+              reason: error instanceof Error ? error.message : String(error),
+            }));
+          });
+      }
     }
     // The reply row is the only record of the turn. When it does not land, the turn still happened and
     // he still read an answer, so the row that says so is the difference between a missing reply and a
@@ -2078,8 +2027,17 @@ async function askMinimalChatTurn(
         await recordAttempt(rest, input, "error", result.durationMs, "memory_write_failed", "the turn answered and its memory write failed", step)
           .catch(() => {});
       } else if (kept.memory === "queued") {
-        await recordAttempt(rest, input, "success", result.durationMs, "memory_write_queued", "the turn answered and its memory write went to the queue", step)
-          .catch(() => {});
+        // Same rule as the loop: no turn id, no row to close, so no row.
+        if (input.userMessageId) {
+          await recordAttempt(rest, input, "queued", result.durationMs, "memory_write_queued", "the turn answered and its memory write went to the queue", step)
+            .catch((error) => {
+              console.warn(JSON.stringify({
+                fn: "minimal_chat",
+                event: "queued_attempt_unrecorded",
+                reason: error instanceof Error ? error.message : String(error),
+              }));
+            });
+        }
       }
       // And the work opens after the reply is written: a queue that is down costs him nothing he has
       // already read, and a handoff that throws still leaves the answer in place.
