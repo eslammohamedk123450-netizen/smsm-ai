@@ -36,7 +36,7 @@ import { loadSkillCostGate } from "../_shared/skill_cost_gate.ts";
 import { buildDeliveryDirective } from "../_shared/file_and_link_intent.ts";
 import { answerVaultChatQuestion, vaultChatInstruction } from "../_shared/vault_chat_context.ts";
 import { buildEgyptGrounding, detectEgyptIntent, figuresFromSearchResults, publishedDate, readPricePage, type EgyptGrounding } from "../_shared/egypt_grounding.ts";
-import { buildLearnedSkillsContext, extractExplicitSkillLearningRequest, makeSkillTitle, searchLearnedSkills, storeLearnedSkillCandidate } from "../_shared/learned_skills.ts";
+import { buildLearnedSkillsContext, extractExplicitSkillLearningRequest, searchLearnedSkills, storeLearnedSkillCandidate } from "../_shared/learned_skills.ts";
 import { normalizeFeatureKey } from "../_shared/prompt_keys.ts";
 import { capabilityDeclaredByAnyModel, capabilityForMime, modelCapabilitiesForAttachments, supportsModelCapabilities, type ModelCapability } from "../_shared/model_capabilities.ts";
 import { ATTACHMENT_SENTENCES, attachmentSentenceForMissingCapabilities } from "../_shared/attachment_sentences.ts";
@@ -879,6 +879,25 @@ async function collectCandidate(candidate: ReadyCandidate, maxChars: number, sig
     signal?.removeEventListener("abort", abortCandidate);
     candidate.cleanup();
   }
+}
+
+/**
+ * The one line a teaching turn owes.
+ *
+ * Measured 21 Dec: «احفظ مهارة…» wrote the row and answered as if he had described a task, so
+ * nothing in the reply said the skill had landed. The line reports the store's own result and is
+ * written by the code, not asked of the model: a model cannot confirm a write it never saw.
+ *
+ * The stored row is updated with the same text, so what he reads is what the conversation keeps.
+ */
+const LEARNED_SKILL_SAVED_ACK = "اتحفظت، هعملها كده من دلوقتي.";
+
+async function confirmLearnedSkill(supabase: any, messageId: string | null, content: string): Promise<string> {
+  const served = `${content}\n\n${LEARNED_SKILL_SAVED_ACK}`;
+  if (!messageId) return served;
+  const { error } = await supabase.from("suly_messages").update({ content: served }).eq("id", messageId);
+  if (error) console.error("Could not store the teaching acknowledgement:", error?.message ?? error);
+  return served;
 }
 
 async function persistAssistant(
@@ -8013,23 +8032,20 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
         });
       }
     }
-    const completedSkillSteps = loopResult.steps.filter((step) => step.kind === "tool" && step.status === "completed" && typeof step.tool === "string");
+    // Only words that ask for it write a skill. Measured 21 Dec on this account: four ordinary turns
+    // left four candidates at confidence 0.75, «إيه المهام اللي عندي؟» among them, and none of them
+    // was a skill. A store that fills itself with every request teaches nothing and hides the one row
+    // that was taught on purpose, so the automatic agent-task candidate is gone: it read a completed
+    // task as a method, and a completed task is a task.
+    //
+    // An explicit teaching is his own approval - there is one person here and no review screen - so
+    // the row is written active, which is the only status retrieval reads.
+    let learnedSkillSaved = false;
     if (!internalBrainCall && loopResult.status === "completed" && withheldBy === null && !agentCancellationObserved) {
       const explicitSkill = extractExplicitSkillLearningRequest(latestUserMessage, content);
-      if (explicitSkill) await storeLearnedSkillCandidate({
-        supabase, userId: user.id, ...explicitSkill, sourceKind: "conversation", sourceRef: conversationId, confidence: 0.9,
-      });
-      if (completedSkillSteps.length > 0 && reviewerCandidateUsed && reviewVerdict === "approved") await storeLearnedSkillCandidate({
-        supabase,
-        userId: user.id,
-        name: makeSkillTitle(latestUserMessage),
-        description: "طريقة عمل استُخلصت من مهمة Agent ناجحة. هذه مسودة قابلة للمراجعة، وليست إذنًا تلقائيًا لتنفيذ الأدوات أو الإجراءات الخارجية.",
-        triggerExamples: [makeSkillTitle(latestUserMessage)],
-        steps: completedSkillSteps.map((step) => ({ order: step.index + 1, tool: step.tool, label: getRegisteredTool(step.tool!)?.description ?? step.tool })),
-        sourceKind: "agent_task",
-        sourceRef: billingTaskId,
-        confidence: 0.75,
-      });
+      if (explicitSkill) learnedSkillSaved = Boolean(await storeLearnedSkillCandidate({
+        supabase, userId: user.id, ...explicitSkill, sourceKind: "conversation", sourceRef: conversationId, confidence: 0.9, status: "active",
+      }));
     }
     if (selected) {
       await logMessageModel({
@@ -8147,6 +8163,7 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
       billing,
       user_metadata: userMetadata,
     };
+    if (learnedSkillSaved) content = await confirmLearnedSkill(supabase, messageId ?? null, content);
     await finishAiRequest(agentWorkspaceStatus === "cancelled" ? "cancelled" : "completed", messageId, messageId ? null : content, info, agentWorkspaceStatus === "cancelled" ? "client_cancelled" : null);
     if (streamRequested) return sseTextResponse(content, info, req, taskUpdates, { hisMessage: latestUserMessage, hisWords: hisWordsForGuards, refusal: (info as { refusal_facts?: { refused: string[]; toolErrors: number; toolCompleted: number } }).refusal_facts ?? null });
     return jsonResponse({ ...info, response: { choices: [{ message: { role: "assistant", content } }] } }, 200, req, latestUserMessage, hisWordsForGuards, [...priceSourceHosts]);
@@ -8349,9 +8366,9 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
   // Every successful answer feeds the account's one memory and the caches. Memory is
   // written in every mode, including plain chat: that is the mode the app and the bot
   // run, and a fact said there is the whole point of the account having a memory.
-  const persistLearning = async (candidate: Candidate | null, content: string): Promise<void> => {
+  const persistLearning = async (candidate: Candidate | null, content: string): Promise<boolean> => {
     const answer = content.trim();
-    if (answer.length === 0 || internalBrainCall) return;
+    if (answer.length === 0 || internalBrainCall) return false;
     // An attachment turn still teaches nothing about the person from the attachment's
     // contents, so only the words they typed are remembered.
     if (!trustedAttachments.length) {
@@ -8371,11 +8388,12 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
         });
       }
     }
-    if (basicChatOnly) return;
+    if (basicChatOnly) return false;
     const explicitSkill = extractExplicitSkillLearningRequest(latestUserMessage, answer);
-    if (explicitSkill) await storeLearnedSkillCandidate({
-      supabase, userId: user.id, ...explicitSkill, sourceKind: "conversation", sourceRef: conversationId, confidence: 0.9,
-    });
+    if (!explicitSkill) return false;
+    return Boolean(await storeLearnedSkillCandidate({
+      supabase, userId: user.id, ...explicitSkill, sourceKind: "conversation", sourceRef: conversationId, confidence: 0.9, status: "active",
+    }));
   };
 
 
@@ -9106,7 +9124,7 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
     // The whole chain, before it becomes the reply: the model's text and the text that is stored.
     await recordAnswerStage("final_vs_model", rawModelText, content);
     const messageId = await persistAssistant(supabase, conversationId, user.id, billingTaskId, winner, content);
-    await persistLearning(winner, content);
+    if (await persistLearning(winner, content)) content = await confirmLearnedSkill(supabase, messageId ?? null, content);
     await recordAttempt(winner, "success", Date.now() - winner.startedAtMs);
     // The response half of the input log: the body that was served, after every guard ran. The row
     // already carries the input and the turn id; this attaches the answer to the same turn, so a turn

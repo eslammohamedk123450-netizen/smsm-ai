@@ -107,6 +107,25 @@ Deno.test("an explicit request to remember a skill is learned, and an ordinary t
   assertEquals(result.skipped.some((entry) => entry.step === "learned_skill"), true, JSON.stringify(result));
 });
 
+Deno.test("an explicit teaching is stored active, because nothing else ever flips the status", async () => {
+  const stored: Array<Record<string, unknown>> = [];
+  await learnFromStagedTurn({
+    ...BASE,
+    request: "احفظ دي كمهارة: راجع العقد وبعدها اكتب ملخص",
+    supabase: recordingClient().client,
+    stores: {
+      rememberWhatMatters: async () => {},
+      storeLearnedSkillCandidate: (async (input: Record<string, unknown>) => {
+        stored.push(input);
+        return "skill-1";
+      }) as never,
+    },
+  });
+  assertEquals(stored.length, 1);
+  assertEquals(stored[0].status, "active");
+  assertEquals(stored[0].sourceKind, "conversation");
+});
+
 Deno.test("one store being down never takes the other three with it", async () => {
   const { client, calls } = recordingClient();
   const result = await learnFromStagedTurn({

@@ -18,6 +18,11 @@ type SkillCandidateInput = {
   sourceKind: "conversation" | "agent_task";
   sourceRef?: string | null;
   confidence?: number;
+  /**
+   * Whether the row is usable. `pending` is a draft nothing reads; `active` is what retrieval serves.
+   * Only a caller that knows the person asked for the skill on purpose may pass `active`.
+   */
+  status?: "pending" | "active";
 };
 
 function normalizeText(value: string): string {
@@ -96,7 +101,7 @@ export async function storeLearnedSkillCandidate(input: SkillCandidateInput): Pr
       source_ref: input.sourceRef ?? null,
       content_hash: contentHash,
       confidence: Math.min(1, Math.max(0, input.confidence ?? 0.7)),
-      status: "pending",
+      status: input.status ?? "pending",
     }).select("id").maybeSingle();
     if (error) {
       if (error.code === "23505") return null;

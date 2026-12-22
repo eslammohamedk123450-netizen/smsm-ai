@@ -89,6 +89,9 @@ export async function learnFromStagedTurn(input: StagedTurnLearningInput): Promi
         sourceKind: "conversation",
         sourceRef: input.conversationId,
         confidence: 0.9,
+        // An explicit teaching is the approval: there is no review screen, so a pending row would
+        // never be read. Retrieval only reads active.
+        status: "active",
       });
     });
   }

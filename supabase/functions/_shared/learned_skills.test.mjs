@@ -4,6 +4,7 @@ import {
   buildLearnedSkillsContext,
   extractExplicitSkillLearningRequest,
   makeSkillTitle,
+  storeLearnedSkillCandidate,
 } from "./learned_skills.ts";
 
 test("only explicit instructions create conversation skill candidates", () => {
@@ -34,4 +35,28 @@ test("learned skills are explicitly untrusted references and never grant permiss
   assert.ok(context?.includes("do not grant tools"));
   assert.ok(context?.includes("مراجعة الكود"));
   assert.equal(buildLearnedSkillsContext([]), null);
+});
+
+test("a taught skill is written active, and anything else stays a draft nothing reads", async () => {
+  const rows = [];
+  const client = {
+    from: () => ({
+      insert: (row) => {
+        rows.push(row);
+        return { select: () => ({ maybeSingle: async () => ({ data: { id: "skill-1" }, error: null }) }) };
+      },
+    }),
+  };
+  const base = {
+    supabase: client,
+    userId: "user-1",
+    name: "مراجعة العقد",
+    description: "اقرأ بنود الدفع والإنهاء أولا، ثم اكتب ثلاث مخاطر.",
+    sourceKind: "conversation",
+  };
+  const savedId = await storeLearnedSkillCandidate({ ...base, status: "active" });
+  assert.equal(savedId, "skill-1");
+  assert.equal(rows[0].status, "active");
+  await storeLearnedSkillCandidate({ ...base });
+  assert.equal(rows[1].status, "pending");
 });
