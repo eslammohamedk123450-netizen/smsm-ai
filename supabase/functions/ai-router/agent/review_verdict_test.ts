@@ -2,8 +2,10 @@ import { assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
 import { parseReviewerVerdict } from "./review_verdict.ts";
 
 Deno.test("the required verdict object is read, fenced or bare", () => {
-  assertEquals(parseReviewerVerdict('{"verdict":"approved","feedback":"سليم"}'), { verdict: "approved", feedback: "سليم" });
-  assertEquals(parseReviewerVerdict('```json\n{"verdict":"retry","feedback":"ناقص رقم"}\n```'), { verdict: "retry", feedback: "ناقص رقم" });
+  // 22 Dec: `criterion` is required by the schema now, so the parsed shape carries it. The behaviour the
+  // test guards - a bare object and a fenced one are both read - is unchanged.
+  assertEquals(parseReviewerVerdict('{"verdict":"approved","feedback":"سليم"}'), { verdict: "approved", feedback: "سليم", criterion: null });
+  assertEquals(parseReviewerVerdict('```json\n{"verdict":"retry","feedback":"ناقص رقم"}\n```'), { verdict: "retry", feedback: "ناقص رقم", criterion: null });
 });
 
 Deno.test("a reviewer that answers prose gives no verdict instead of a silent approval", () => {
@@ -24,11 +26,11 @@ Deno.test("a verdict after a sentence is still a verdict", () => {
   // reply answers the contract, and rejecting it cost a review call and a key strike for a preamble.
   assertEquals(
     parseReviewerVerdict('المراجعة خلصت.\n{"verdict":"approved","feedback":"الأرقام متطابقة"}'),
-    { verdict: "approved", feedback: "الأرقام متطابقة" },
+    { verdict: "approved", feedback: "الأرقام متطابقة", criterion: null },
   );
   assertEquals(
     parseReviewerVerdict('Here is my review:\n```json\n{"verdict":"retry","feedback":"date is stale"}\n```\nThat is all.'),
-    { verdict: "retry", feedback: "date is stale" },
+    { verdict: "retry", feedback: "date is stale", criterion: null },
   );
 });
 
