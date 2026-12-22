@@ -114,7 +114,8 @@ Deno.test("an explicit teaching is stored active, because nothing else ever flip
     request: "احفظ دي كمهارة: راجع العقد وبعدها اكتب ملخص",
     supabase: recordingClient().client,
     stores: {
-      rememberWhatMatters: async () => {},
+      // The store returns how many memories it wrote; this test only cares that it ran.
+      rememberWhatMatters: async () => 0,
       storeLearnedSkillCandidate: (async (input: Record<string, unknown>) => {
         stored.push(input);
         return "skill-1";
