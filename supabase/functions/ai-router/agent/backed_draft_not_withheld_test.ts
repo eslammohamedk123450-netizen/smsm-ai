@@ -25,10 +25,14 @@ Deno.test("the retry withholds only when the draft is not backed by the rows", a
 });
 
 Deno.test("the reviewer may not ask for a figure the evidence does not attribute to the question", () => {
+  // 22 Dec: the prompt is seven numbered criteria, so the rule is asserted where it now lives - C2.
+  // The measured case (2,082,176 EGP for an iPhone, read off an open-market listing) is why the rule
+  // exists; it is no longer a string the prompt has to carry. Reword the rubric and this assertion
+  // moves with it in the same commit.
   assertEquals(
-    ROUTER.includes("a number from a listing, from a different product, or from a different market is not that figure"),
+    ROUTER.includes("A number from a listing, from a different product or from a different market is not that figure."),
     true,
     "the reviewer can still ask for a listing's number as the answer",
   );
-  assertEquals(ROUTER.includes("2,082,176"), true, "the measured number is not named in the prompt");
+  assertEquals(ROUTER.includes("C2 - Every figure in the answer is in the evidence"), true, "C2 is gone from the rubric");
 });

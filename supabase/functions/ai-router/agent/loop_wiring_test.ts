@@ -202,7 +202,9 @@ Deno.test("wiring: an identifier in a draft is refused before the reviewer sees 
   check(text.includes("rawExcerpt: redactLeakedIdentifiers(content),"), "the cause row would carry the identifier it refused");
   // The reviewer is told the property in words as well: the deterministic guard covers the shapes it
   // knows, and the model is the only thing left for a stored value that has no shape.
-  check(text.includes("Reject any answer that prints an email address"), "the reviewer is not asked to test the content property at all");
+  // 22 Dec: the property is C4 in the numbered rubric. Reword the rubric and this assertion moves with
+  // it in the same commit.
+  check(text.includes("C4 - The answer prints no email address, key, token, password"), "the reviewer is not asked to test the content property at all (C4)");
   // The set is what makes the address rule precise instead of blanket: his own entries' addresses,
   // read from the vault module, and only when the draft carries an address at all.
   check(text.includes("listUserVaultLabelAddresses(supabase as never, user.id)"), "the guard is not given his own label addresses, so it cannot tell his from anyone else's");
