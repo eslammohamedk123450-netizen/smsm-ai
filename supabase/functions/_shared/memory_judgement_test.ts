@@ -1080,3 +1080,63 @@ Deno.test("the transcription envelope never becomes the citation", async () => {
   assertEquals(params.length, 1, JSON.stringify(params));
   assertEquals(params[0].p_source_excerpt, "أنا ساكن في طنطا", String(params[0].p_source_excerpt));
 });
+
+// A question stored as a fact is a sentence he asked, loaded into every later turn as something he
+// said about himself. Measured 22 Dec: the row the benchmark pointed at was a stamp note that never
+// loads, and no fact row in the table was a question - so this is a net for the shape that would
+// become one, and it is drawn at the question mark at the end, not at a question word at the start.
+Deno.test("a question the judgement hands back is not written as a fact", async () => {
+  // The question carries an identity and a span that really is in his message, so it passes every
+  // net the extraction already has: the question mark at the end is the only thing left between it
+  // and a stored fact.
+  const calls: string[] = [];
+  await rememberWhatMatters(store(calls) as never, {
+    userId: "u1",
+    message: "اسم أختي إيه وفين ساكنة؟",
+    answer: "أختك اسمها منة، وساكنة في إسكندرية.",
+    conversationId: "c1",
+    surface: "site",
+    model: "m",
+    endpoint: "https://provider.example/v1/chat/completions",
+    key: "k",
+    fetchImpl: judgement([
+      {
+        // Written back in the third person, the way the judgement writes every row: it no longer
+        // equals his message, so the stamp rule cannot catch it - only the question mark can.
+        content: "أخته اسمها إيه وفين ساكنة؟",
+        kind: "fact",
+        importance: 4,
+        subject: "هو",
+        attribute: "الأخت",
+        span: "اسم أختي إيه وفين ساكنة",
+      },
+    ]),
+  } as never);
+  assertEquals(calls.filter((call) => call.includes("؟")), [], `a question was written: ${calls.join(",")}`);
+
+  // And a real fact from a real turn still goes in, so the net is not a wall.
+  const second: string[] = [];
+  await rememberWhatMatters(store(second) as never, {
+    userId: "u1",
+    message: "أنا عندي أخت اسمها منة، ساكنة في إسكندرية",
+    answer: "تمام.",
+    conversationId: "c1",
+    surface: "site",
+    model: "m",
+    endpoint: "https://provider.example/v1/chat/completions",
+    key: "k",
+    fetchImpl: judgement([
+      {
+        content: "أخته اسمها منة",
+        kind: "fact",
+        importance: 3,
+        subject: "هو",
+        attribute: "الأخت",
+        span: "عندي أخت اسمها منة",
+      },
+    ]),
+  } as never);
+  const writes = second.filter((call) => call.startsWith("suly_memory_write:"));
+  assertEquals(writes.length, 1, second.join(","));
+  assert(writes[0].includes("منة"), second.join(","));
+});

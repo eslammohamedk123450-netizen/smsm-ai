@@ -15,6 +15,9 @@ import {
   personalMemoryAnswers,
   readMemoryContext,
   recordWorkFix,
+  MEMORY_UNAVAILABLE_LINE,
+  memoryNoteLines,
+  namedHits,
   relevance,
   setWorkState,
   workFixFromCommit,
@@ -235,6 +238,10 @@ Deno.test("a store failure is an empty memory, never a thrown turn", async () =>
   const read = await readMemoryContext(supabase, "user-1", "أي حاجة");
   assertEquals(read.person.length, 0);
   assertEquals(read.self.length, 0);
+  // And it says that it failed. The empty context used to be the whole answer, so a read that broke
+  // and an account that had never been told anything were the same value - and the reply turned the
+  // first into the second: «معنديش أي معلومة عن أختك» on a turn whose rows were in the table.
+  assertEquals(read.readFailed, true);
 });
 
 Deno.test("recordWorkFix sends the row the store expects", async () => {
@@ -606,4 +613,140 @@ Deno.test("an account with rows keeps a null block when none of them belong in t
   } as never;
   const result = buildMemoryBlock(context, { query: "", surface: "site", conversation: [], maxChars: 1 });
   assertEquals(result.block === NOTHING_RECORDED_BLOCK, false, String(result.block));
+});
+
+// The two ways a question about a person was lost, both measured on 22 Dec on real rows.
+//
+// First: the matcher compared the raw word, and Arabic in a chat carries its question mark inside the
+// word. «مين منة؟» scored 0 against «عنده أخت اسمها منة», so every row was dropped and the block came
+// out null. Second: a read that threw returned the empty context, which every caller reads as «he
+// never told me that», so a turn whose rows were in the table answered «معنديش أي معلومة».
+Deno.test("a name with its punctuation still matches, and the row survives the importance floor", () => {
+  assertEquals(relevance("مين منة؟", "عنده أخت اسمها منة"), 1);
+  assertEquals(relevance("فين منة؟", "عنده أخت اسمها منة"), 1);
+  // The floor itself is unchanged: a row that shares nothing with the message is still dropped.
+  assertEquals(relevance("الجو عامل إيه؟", "عنده أخت اسمها منة"), 0);
+});
+
+Deno.test("asking about the sister by name alone carries her rows into the block", () => {
+  const rows = {
+    ...EMPTY_MEMORY_CONTEXT,
+    person: [
+      {
+        id: "f1",
+        content: "عنده أخت اسمها منة",
+        kind: "fact" as const,
+        title: null,
+        surface: "telegram",
+        importance: 3,
+        updated_at: "2026-12-22T02:05:57Z",
+        feature: null,
+      },
+      {
+        id: "f2",
+        content: "أخته منة ساكنة في إسكندرية",
+        kind: "fact" as const,
+        title: null,
+        surface: "telegram",
+        importance: 1,
+        updated_at: "2026-12-22T02:06:06Z",
+        feature: null,
+      },
+    ],
+  };
+  const out = buildMemoryBlock(rows as never, {
+    query: "مين منة؟",
+    surface: "telegram",
+    saveFailed: false,
+    capabilities: [],
+    conversation: [],
+  } as never);
+  assert(out.block !== null, "the block is null: the name matched nothing");
+  assertStringIncludes(out.block!, "عنده أخت اسمها منة");
+  assertStringIncludes(out.block!, "أخته منة ساكنة في إسكندرية");
+});
+
+Deno.test("a failed read is written into the prompt, and it is not the empty account's sentence", () => {
+  const failed = { ...EMPTY_MEMORY_CONTEXT, readFailed: true };
+  const out = buildMemoryBlock(failed as never, {
+    query: "اسم أختي إيه وفين ساكنة؟",
+    surface: "telegram",
+    saveFailed: false,
+    capabilities: [],
+    conversation: [],
+  } as never);
+  assert(out.block !== null, "a failed read produced no block at all, which reads as an empty account");
+  assertStringIncludes(out.block!, MEMORY_UNAVAILABLE_LINE);
+  assert(out.block !== NOTHING_RECORDED_BLOCK, "a failed read says the same thing as an empty account");
+
+  // The other half of the pair: an account with nothing stored keeps its own sentence.
+  const empty = buildMemoryBlock(EMPTY_MEMORY_CONTEXT, {
+    query: "اسم أختي إيه وفين ساكنة؟",
+    surface: "telegram",
+    saveFailed: false,
+    capabilities: [],
+    conversation: [],
+  } as never);
+  assertEquals(empty.block, NOTHING_RECORDED_BLOCK);
+});
+
+Deno.test("the planner's note carries the failure, so the step that decides never reads silence", () => {
+  assertEquals(memoryNoteLines({ ...EMPTY_MEMORY_CONTEXT, readFailed: true }), [MEMORY_UNAVAILABLE_LINE]);
+  assertEquals(memoryNoteLines(EMPTY_MEMORY_CONTEXT), []);
+  const withRows = memoryNoteLines({
+    ...EMPTY_MEMORY_CONTEXT,
+    person: [{
+      id: "f1",
+      content: "عنده أخت اسمها منة",
+      kind: "fact",
+      title: null,
+      surface: "telegram",
+      importance: 3,
+      updated_at: "2026-12-22T02:05:57Z",
+      feature: null,
+    }],
+  } as never);
+  assertEquals(withRows.length, 2);
+  assertStringIncludes(withRows[1], "منة");
+});
+
+// The two halves of the name rule, each pinned where it actually decides something.
+//
+// `namedHits` is what tells the block a question names a person, and it went through `stemWords` -
+// which strips the Arabic ending, so «منة» became «من», two letters, and was dropped as too short. A
+// question naming her then matched nobody. The word is kept when the ending is the whole word.
+Deno.test("a name whose ending is its last letter still counts as naming someone", () => {
+  assertEquals(namedHits("مين منة؟", { content: "عنده أخت اسمها منة" }), 1);
+  // And it is not a match for everything: a question about the weather names nobody.
+  assertEquals(namedHits("الجو عامل إيه؟", { content: "عنده أخت اسمها منة" }), 0);
+});
+
+// The name rule lives in `personTurn`, not on the importance gate: a row with a name match makes
+// `namesAPerson` true, which makes the turn a person turn, which skips the gate entirely. So the guard
+// has to be a row that only a name can save - importance 1, and nothing the question shares as a
+// substring («أختي» against «أخته» is a stem match, not a substring one).
+Deno.test("a name is what saves a row that would otherwise fall under the importance floor", () => {
+  const rows = {
+    ...EMPTY_MEMORY_CONTEXT,
+    person: [{
+      id: "f1",
+      content: "أخته منة ساكنة في إسكندرية",
+      kind: "fact" as const,
+      title: null,
+      surface: "telegram",
+      importance: 1,
+      updated_at: "2026-12-22T02:06:06Z",
+      feature: null,
+    }],
+  };
+  // «أختي» shares no substring with «أخته», so the lexical score is 0; only the stem matches.
+  const out = buildMemoryBlock(rows as never, {
+    query: "أختي فين؟",
+    surface: "telegram",
+    saveFailed: false,
+    capabilities: [],
+    conversation: [],
+  } as never);
+  assert(out.block !== null, "the row was dropped: score 0 and importance 1 is under the floor");
+  assertStringIncludes(out.block!, "إسكندرية");
 });
