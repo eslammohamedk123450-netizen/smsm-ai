@@ -1,6 +1,6 @@
 # سجل سولينا
 
-**snapshot — اتولّد 2026-12-21 23:50 EET، وآخر صف في الدفتر 2026-12-21 23:50.** 900 صف، 137 دالة، من v0 لـ v683.
+**snapshot — اتولّد 2026-12-22 02:20 EET، وآخر صف في الدفتر 2026-12-22 02:20.** 906 صف، 137 دالة، من v0 لـ v687.
 
 > **السجل مولّد** — السجل ده بيتولّد من الدفتر بأمر واحد. أي تعديل بإيد جوه الصفحة هيتمسح في التوليد اللي بعده - اللي عايز يتكتب بإيد مكانه هنا في الملف ده، مش جوه السكربت.
 
@@ -146,7 +146,7 @@ apps/mobile اتشال خالص، وتنضيف المحرك اتمسح واتد�
 - أول مرة الصوت ينزل، نتأكد من لوج الدالة إن تيليجرام استلمه voice مش audio.
 - المهارات: ١٢٧ شغالة من ١٧٣، وده قياس الساعة ٥:٤٧ يوم ١٣ ديسمبر، محتاج يتقاس تاني.
 
-## ai-router — v275 → v683 (400)
+## ai-router — v275 → v687 (404)
 
 | النسخة | الـsha | التاريخ | المسار | الملاحظة |
 |---|---|---|---|---|
@@ -549,9 +549,13 @@ apps/mobile اتشال خالص، وتنضيف المحرك اتمسح واتد�
 | v681 | ade24badc1938736c07de88c1d7bc2380dfb30cc | 2026-12-21 23:16 | deploy | MANUAL ROLLBACK - not the documented path. ROLLBACK to v679 because 28d4d261 removed 103 verified skills from the offered surface (verified 195, offered 92, unreachable 103). The documented rollback path was refused twice: scripts/rollback_points.sh returns 403 from the Management API with the edge-functions token, and the personal token lacks edge_functions_write for the deploy. Owner authorised a direct supabase functions deploy from a clean checkout of ade24bad; served bytes verified to match the v679 row 898 ezbr 99df3dafca1844cd. (يصحّح v680) |
 | v682 | e286790354dc38dbf7996090b2f0b85b0e86fdc2 | 2026-12-21 23:32 | ai-router | published by deploy-functions.sh from e2867903 (يصحّح v681) |
 | v683 | d6802ece62f88d3be1f2dbc6b241c965f65e1861 | 2026-12-21 23:50 | ai-router | published by deploy-functions.sh from d6802ece (يصحّح v682) |
+| v684 | f6121b8e3e99aca0acd196e22a9f8ed16295288d | 2026-12-22 01:15 | ai-router | published by deploy-functions.sh from f6121b8e (يصحّح v683) |
+| v685 | 34b7a93c3e7236ff477340f1ec764b286e8deed3 | 2026-12-22 01:29 | ai-router | published by deploy-functions.sh from 34b7a93c (يصحّح v684) |
+| v686 | d6d05c3dcea2d5f25affc640fdab0c8252b9cba7 | 2026-12-22 01:48 | ai-router | published by deploy-functions.sh from d6d05c3d (يصحّح v685) |
+| v687 | 8a8c4b9585f0a6285ada81267c20b46a7d985daf | 2026-12-22 02:20 | ai-router | published by deploy-functions.sh from 8a8c4b95 (يصحّح v686) |
 | — | f21102a9 | 2026-12-16 00:30 | deploy-lane | same source as telegram-webhook v140 (ai-router imports egypt_grounding.ts); see the correction on that row. (يصحّح v435) |
 
-## telegram-webhook — v43 → v204 (144)
+## telegram-webhook — v43 → v205 (145)
 
 | النسخة | الـsha | التاريخ | المسار | الملاحظة |
 |---|---|---|---|---|
@@ -698,6 +702,7 @@ apps/mobile اتشال خالص، وتنضيف المحرك اتمسح واتد�
 | v202 | be5279e3 | 2026-12-20 14:57 | deploy-lane | telegram-webhook v202 (from v201). Published from dev be5279e3 at 14:56 EET, gate PASSED 14/14 on the same sha. Served read after the deploy: version 202, ezbr_sha256 5644074f, source_sha256 b83ca525. First change to this function's import closure since v201: the chat door now dates an old price in the same sentence (minimal_chat priceDateSentenceFor), so the two doors say the same thing about a price whose source is older than its subject's window. Until now every deploy of this function was a no-op because nothing in its 115-file closure had changed - that is why three "Deployed" messages left the served bytes at v201. Rollback point: v201 631cbfb9. (يصحّح v201) |
 | v203 | a5cbb7e60d2c3a7604fb80c8c469521a2e846064 | 2026-12-21 13:29 | telegram-webhook | published by deploy-functions.sh from a5cbb7e6 (يصحّح v202) |
 | v204 | bf860d2e1a97c8db867d1ddcde7bdb82fe5dab55 | 2026-12-21 22:15 | telegram-webhook | published by deploy-functions.sh from bf860d2e (يصحّح v203) |
+| v205 | c48185acd7451f414f721e50fb3448692e92e07a | 2026-12-22 02:11 | telegram-webhook | published by deploy-functions.sh from c48185ac (يصحّح v204) |
 | — | f21102a9 | 2026-12-16 00:30 | deploy-lane | CORRECTION to the description of search-facts (the commit message claims more than the diff does): what it actually adds is priceIn - a price is a number with a currency word beside it, so a snippet without one is not offered as a source; readPricePage - the page behind a hit is read rather than the snippet; and priceSearchQuery - مصر and the year go into the query when they are absent. It does NOT add a date to the answer and there is NO stale-rate rule in it; the only price modules are company/price.ts with no date field and egypt_grounding.ts. The commit message stands as written because its sha is the deployed version and rewriting it would change the sha in this ledger; this row is the accurate record. (يصحّح v140) |
 
 ## site-chat — v1 → v87 (80)
@@ -825,7 +830,7 @@ apps/mobile اتشال خالص، وتنضيف المحرك اتمسح واتد�
 | v65 | 0145c9a3e60be60011c06f8ffca5ef11b6709fc3 | 2026-12-20 10:21 | deploy-lane | agent-task-scheduler v65 (from v64). Published from dev 0145c9a3 at 12:20 EET, gate 13/13 on the same sha with --function agent-task-scheduler (no token; record .git/gate/0145c9a3.txt). Served: version 65, ezbr_sha256 d0088e57017ecd8b, body 104327414 bytes, and the served bundle contains telegram_message_id (2 occurrences) - read from /functions/agent-task-scheduler/body, not inferred. What this publish carries beyond the message_id change, measured on the scheduler's import closure (96 files) and named before publishing: _shared/memory_judgement.ts (a stamp is no longer deleted when a turn taught nothing - the fix for a claim that something was saved when it was not), _shared/memory_stamp.ts (an error is now reported instead of swallowed), _shared/arabic_normalize.ts (two new exported helpers), ai-router/skills/gmail/skills.ts (Gmail tool descriptions rewritten in Arabic). The parent's decision: publish dev as it stands rather than pick from it, because choosing which parts of dev to serve is how the live tree and dev drift apart. Rollback: agent-task-scheduler v64 at 9ba34346. Deploy path: the vendor CLI directly, not scripts/deploy-functions.sh - same as every other row today (787, 809-813). |
 | v66 | 2b3192dc | 2026-12-20 14:23 | deploy-lane | agent-task-scheduler v66 (from v65). Published from dev 2b3192dc at 14:23 EET, gate PASSED 14/14 on the same sha (record .git/gate/2b3192dc.txt, tree 150742631a09). Served read after the deploy: version 66, ezbr_sha256 f9302f9d, source_sha256 55ea9baa. What changed: the mail_check job is gone, and with it the only scheduled path to his mail - the job searched a table that does not exist (suly_mail_rules) while holding a 25-message read capability, against his rule of 14 Dec that mail is opened on request only. Two commits: 89d67f96 (the job removed, 2 insertions 237 deletions) and 2b3192dc (the mail_check route test follows the job out). Carried as a cherry-pick of deploy/mailoff 9554c8e7 onto dev, not a merge of that branch. Rollback point: v65 0145c9a3. |
 
-## agent-task-worker — v19 → v57 (28)
+## agent-task-worker — v19 → v58 (29)
 
 | النسخة | الـsha | التاريخ | المسار | الملاحظة |
 |---|---|---|---|---|
@@ -857,6 +862,7 @@ apps/mobile اتشال خالص، وتنضيف المحرك اتمسح واتد�
 | v55 | e1e8df53 | 2026-12-17 15:43 | deploy-lane | agent-task-worker, rebuilt from the live tip e1e8df53 on the owner's order ("worker + scheduler من الـtip"). WHAT THE PREVIOUS VERSION WAS, established from the bundle and not from a row: the live ezbr before this deploy was 69d88c48, byte-identical to what row 663 recorded when this lane deployed v51 from 511b5678 - so the code serving between 15:03 and 15:43 was this lane's own build, and the counter's climb from 51 to 54 was retries, not three publishes. Nothing was deployed by another lane. The bundle already carried the delivery fields before this deploy (delivery_reason x12, delivery_attempts x8, retryUndeliveredAnswers x2), which is why no chat-work patch was needed: the code was in the tree at 511b5678. Version read AFTER deploy = 55. ezbr 901667ff. ROLLBACK POINT: the previous bundle 69d88c48 (sha 511b5678, recorded at v51 in row 663). |
 | v56 | 01a82e32 | 2026-12-17 16:34 | deploy-lane | agent-task-worker and agent-task-scheduler, the lane and document paths carry their fetch. Two commits published together because the second completes the first: baca28f9 makes fetchImpl required in _shared/model_lanes.ts and in the document job (source 3cb4ab80), and 01a82e32 carries it to both laneComplete calls in document_summary_runner plus the two places that build runQueuedDocumentSummary (source 88457b8e/798af08e). The first attempt at this patch failed the gate on the type check with two call sites - document_summary_runner.ts:165 and document_summary_job.ts:384 - and the corrected version names four sites, not two. Gate: scripts/gate.sh --rev 01a82e32 = 11/11 green under the 11-step gate. deno check clean on all five touched files before the gate. Pushed before deploy: 374a8d80..01a82e32. Versions read AFTER deploy: agent-task-worker v56 ezbr afadc997; agent-task-scheduler v63 ezbr c66d2ce2. Served bytes carry the guards (needs-an-injected-fetchImpl x14 and x24). The scheduler deploy failed once with the vendor's 500 and succeeded on the retry. ROLLBACK POINT: agent-task-worker v55 (ezbr 901667ff) and agent-task-scheduler v62 (ezbr dd14536d), both from e1e8df53. |
 | v57 | 9ba34346 | 2026-12-17 17:09 | deploy-lane | solina-direct-path-three, same sha, moved only because it bundles _shared/model_lanes.ts, which gained laneModelsWithKey: the worker own code did not change in this release. Gate: 11/11 green on 9ba34346. Version read AFTER deploy: v57, ezbr 77f831b1, served body carries the new read (x2). ROLLBACK POINT: agent-task-worker v56 at 01a82e32 (ezbr afadc997). |
+| v58 | c48185acd7451f414f721e50fb3448692e92e07a | 2026-12-22 02:16 | agent-task-worker | published by deploy-functions.sh from c48185ac (يصحّح v57) |
 
 ## company — v2 → v30 (22)
 
