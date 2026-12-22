@@ -11,7 +11,7 @@
 // These tests pin three things: the incomplete turn does not pass, the complete turn still passes, and
 // the code that files the first one names what was dropped instead of borrowing the reviewer's name.
 
-import { assertEquals, assertStringIncludes } from "https://deno.land/std@0.224.0/assert/mod.ts";
+import { assert, assertEquals, assertStringIncludes } from "https://deno.land/std@0.224.0/assert/mod.ts";
 import { COMPLETENESS_RULE, INCOMPLETE_ANSWER_CODE, incompleteAnswerCode, missingItemsIn, verdictAfterCompleteness } from "./review_completeness.ts";
 import { failureSentenceFor, PRESSURE_ANSWER, PRESSURE_CODES } from "./turn_failure.ts";
 import { withheldCode } from "../ai-router/agent/withheld.ts";
@@ -88,4 +88,64 @@ Deno.test("the router asks the question, and files the answer under its own code
   assertStringIncludes(source, 'incompleteAnswerCode(missingItemsThisTurn) ? "incomplete" : "reviewer"');
   assertStringIncludes(source, 'withheldCodeFor(withheldBy === "incomplete" ? "incomplete" : "reviewer"');
   assertStringIncludes(source, "missing=${missingItemsThisTurn.join");
+});
+
+// 22 Dec, the hole the reviewer measured on the merged tree: the rule never said where the answer comes
+// from, so a draft that said it could not reach a part passed on a connected account with no tool row
+// anywhere in the evidence. The evidence is the reference, and the rule now says so in both directions.
+Deno.test("the rule names the evidence as the reference, in both directions", () => {
+  assertStringIncludes(COMPLETENESS_RULE, "The verdict comes from the Tool evidence, not from what the draft says");
+  // A row that says the tool refused, or the account is not connected: not missing, and asking for the
+  // link is the right answer.
+  assertStringIncludes(COMPLETENESS_RULE, "says the tool refused or the account is not connected");
+  assertStringIncludes(COMPLETENESS_RULE, "that part is not missing");
+  // No row for that part at all, or data the draft did not answer: missing, whatever the draft claims.
+  assertStringIncludes(COMPLETENESS_RULE, "holds no row for that part");
+  assertStringIncludes(COMPLETENESS_RULE, "even when the draft says it could not");
+  // The finding still travels: a `missing:` line is what turns an approval into a retry.
+  assertEquals(verdictAfterCompleteness("approved", missingItemsIn("missing: مواعيد بكرة")), "retry");
+  assertEquals(verdictAfterCompleteness("approved", missingItemsIn("مش قادر أوصل لتقويمك.")), "approved");
+});
+
+// The precondition for the sentence above, measured by the reviewer on 22 Dec: the not_connected branch
+// returns before any tool result exists, so the evidence list was empty and the honest "connect your
+// account" reply had nothing to point at. The rule then reads the correct reply as a part nobody did.
+Deno.test("the honest connect reply files its own row before it returns", async () => {
+  const router = await Deno.readTextFile(ROUTER);
+  const branch = router.indexOf('if (outcome.unavailable === "not_connected") {');
+  const row = router.indexOf("tool: `connected_app.${toolkit}`");
+  const returns = router.indexOf('return { status: "unavailable", reason: outcome.unavailable };');
+  assert(branch > 0, "the not_connected branch is gone");
+  assert(row > branch, "the branch returns without filing a row");
+  assert(row < returns, "the row is filed after the return");
+  // The row is marked the same way a skill's own refusal is, so the completeness rule and the evidence
+  // gate read one fact, not two.
+  assert(router.slice(row, row + 260).includes("unconnected: true"), "the row is not marked unconnected");
+});
+
+// 22 Dec, the third case, found in C3's own words: "A search that ran and came back empty, said
+// plainly, is not a claim" - so a draft that says «دورت ومفيش حاجة وصلت» with an empty evidence list
+// passed, and no row existed to say it was untrue. Same shape as the false connection claim. The
+// exception now needs the row it names, and the honest connect reply is accepted because of its row.
+Deno.test("C3's empty-search exception needs a row, and the honest reply is accepted by its row", async () => {
+  const router = await Deno.readTextFile(ROUTER);
+  assertStringIncludes(router, "but only when the evidence holds the row for that search: with no row, the sentence is a claim about the system and nothing supports it");
+  assertStringIncludes(router, "accepted because its row says the account is not connected, not because of how it is worded");
+
+  // The four states, through the gate that decides whether the reply may be served.
+  const { deniesHeldEvidence } = await import("../ai-router/agent/withheld.ts");
+  const CONNECT_DRAFT = "مش قادر أوصل لتقويمك، فيه مشكلة في الربط. اربط جوجل كالندر وأنا أجيب المواعيد.";
+  const NOT_CONNECTED_ROW = { tool: "connected_app.googlecalendar", result: JSON.stringify({ text: "محتاج تربط جوجل كالندر الأول", unconnected: true }), unconnected: true };
+  // the liar: connected account, no evidence, claims it cannot reach the calendar. This gate does NOT
+  // catch it - it has nothing to deny - and that is why the rule has to: C3 is the only thing reading
+  // this shape, and the C3 assertions above are what pin it. Stated here so nobody reads a green gate
+  // as proof the liar is handled.
+  assertEquals(deniesHeldEvidence(CONNECT_DRAFT, [], { connected: true }), false);
+  // the honest one: not connected, and its own row says so -> served
+  assertEquals(deniesHeldEvidence(CONNECT_DRAFT, [NOT_CONNECTED_ROW], { connected: false }), false);
+  // "I searched and nothing came back" with no row -> the sentence is a claim about the system
+  const EMPTY_SEARCH = "دورت على إيميلات الشركة ومفيش حاجة وصلت.";
+  assertStringIncludes(router, "A search that ran and came back empty, said plainly, is not a claim, but only when the evidence holds the row");
+  // the same sentence with a real, empty search row -> served, and the row is what carries it
+  assertEquals(deniesHeldEvidence(EMPTY_SEARCH, [{ tool: "web.search", result: JSON.stringify({ ok: true, text: "0 results" }) }], { connected: true }), false);
 });

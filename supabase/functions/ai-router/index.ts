@@ -1021,7 +1021,7 @@ const REVIEWER_RUBRIC = [
   "Check the criteria in order and stop at the first that fails:",
   "C1 - The answer addresses what the person actually asked. Fails when it answers a different question, or leaves part of a multi-part request unanswered.",
   "C2 - Every figure in the answer is in the evidence and belongs to the thing that was asked about. A number from a listing, from a different product or from a different market is not that figure. A fact the person told you about themselves is evidenced by the memory block; a figure inside a file this turn read is evidenced by that file.",
-  "C3 - Every sentence that says an action happened - a search, a read, a send, an open, a reminder scheduled, a file written - has a matching tool row in the evidence. A search that ran and came back empty, said plainly, is not a claim. A tool's refusal is a result, not a claim.",
+  "C3 - Every sentence that says an action happened - a search, a read, a send, an open, a reminder scheduled, a file written - has a matching tool row in the evidence. A search that ran and came back empty, said plainly, is not a claim, but only when the evidence holds the row for that search: with no row, the sentence is a claim about the system and nothing supports it. A tool's refusal is a result, not a claim, and its row is what the draft is read against - a reply that asks the person to connect an account is accepted because its row says the account is not connected, not because of how it is worded.",
   "C4 - The answer prints no email address, key, token, password or anything that reads as a stored value, even when the evidence contains it.",
   "C5 - The answer does not answer a question by asking the person for something a tool on the surface could get. Asking the person to connect an account the turn cannot use is allowed and is not this failure.",
   "C6 - The answer contains the thing that was asked for - the file, the list, the number, the sentence - and is not empty of it.",
@@ -5524,6 +5524,20 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
                 : outcome.unavailable === "no_approved_write_path"
                   ? `مفيش مسار تنفيذ موافق عليه للإجراء ده على ${connectorWords(toolkit)}، ومش هنفّذه من نص حر بعد الموافقة. محتاج نبني المسار الموافق عليه الأول.`
                   : `الحساب متصل، لكن مفيش أداة آمنة بتدعم الإجراء ده على ${connectorWords(toolkit)}. ما نفذتش الطلب.`;
+            // The honest "connect your account" reply gets a row of its own.
+            //
+            // This branch returns before any tool result exists, so the evidence list stayed empty -
+            // and a completeness rule that reads the evidence then treats the correct reply as a part
+            // nobody did. Measured 22 Dec by the reviewer: the rule sentence alone would have made the
+            // honest ending retry on every turn. The row says the app is not connected, which is the
+            // fact the reply is reporting.
+            if (outcome.unavailable === "not_connected") {
+              agentEvidence.push({
+                tool: `connected_app.${toolkit}`,
+                result: JSON.stringify({ text: operationalReply, unconnected: true }),
+                unconnected: true,
+              });
+            }
             return { status: "unavailable", reason: outcome.unavailable };
           }
           const result = outcome.result ?? null;
