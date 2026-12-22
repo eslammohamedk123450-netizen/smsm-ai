@@ -20,15 +20,21 @@ stopped a client from editing privilege, balance and subscription fields.
 
 The protection moved with the table. The file guards a table that is gone.
 
-### `026_conversation_share_status` (version `026`)
+### `026_conversation_share_status` (version `026`) - NOT retired
 
 Created `suly_get_conversation_share_status(uuid)`.
 
-- The function is absent.
-- `conversations` has no share column.
+The first reading said "the feature does not exist, so the file is a leftover". That was
+wrong, and what showed it was the security test, not the schema:
+`supabase/tests/agent_security_boundary_regression.sql` asserts on both
+`suly_set_conversation_sharing` and `suly_get_conversation_share_status`.
 
-Conversation sharing is not a feature that exists, so this was never a protection that
-was lost. The file was a leftover, not a guard.
+- `suly_set_conversation_sharing(uuid, boolean)` exists in the live database.
+- `suly_get_conversation_share_status(uuid)` does not.
+
+Sharing exists with its setter and without its getter, and this file is the only place
+the getter is defined. Deleting it would delete the definition and leave the test
+pointing at nothing. It stays until the getter is applied.
 
 ## Deferred, and still in the tree
 
