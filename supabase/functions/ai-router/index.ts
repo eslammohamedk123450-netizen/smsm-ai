@@ -169,13 +169,13 @@ import { imageStateUnknownReply, mediaReadiness, type MediaReadiness } from "./a
  * model decides whether to call it. A read that fails or comes back empty says so, and the caller
  * must never let a summary stand in for it.
  */
-async function runLinkRead(url: string, supabase: any, userId: string): Promise<{ ok: boolean; text: string; pageText: string }> {
+async function runLinkRead(url: string, supabase: any, userId: string, question = ""): Promise<{ ok: boolean; text: string; pageText: string }> {
   try {
     const [runner, llm] = await Promise.all([
       import("./skills/runner.ts"),
       import("./skills/lib/llm.ts"),
     ]);
-    const result = await runner.runSkill("reading.link_summary", { url }, {
+    const result = await runner.runSkill("reading.link_summary", { url, question }, {
       supabase,
       userId,
       llm: (options: any) => llm.providerCompletion(supabase, options),
@@ -2429,7 +2429,7 @@ export async function handleRequest(req: Request, turnClock: TurnClock = createT
         steps,
       );
     }
-    const read = await runLinkRead(preRoute.url, supabase, user.id);
+    const read = await runLinkRead(preRoute.url, supabase, user.id, latestUserMessage);
     const source = arabic ? `المصدر: ${preRoute.url}` : `Source: ${preRoute.url}`;
     // The page's own text goes into the guard, so a quoted headline the page does not contain
     // replaces the answer instead of standing in it.
@@ -6946,7 +6946,7 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
               const claimUrl = wantsLinkRead(latestUserMessage) ?? lastUrlInContext(preRouteContext);
               if (claimUrl) {
                 claimRetryUsed += 1;
-                const claimRead = await runLinkRead(claimUrl, supabase, user.id);
+                const claimRead = await runLinkRead(claimUrl, supabase, user.id, latestUserMessage);
                 await recordAnswerGate(
                   claimRead.ok ? "claim_retried" : "claim_retry_failed",
                   content,

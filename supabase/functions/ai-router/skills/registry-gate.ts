@@ -238,29 +238,44 @@ export const SKILL_GATE: GateFile = {
     },
     {
       "id": "reading.link_summary",
-      "fingerprint": "3357f24988c9de4f73965872c33d1dc593c4813c174d7f1117da500107ff5868",
+      "fingerprint": "85988f4fbbb410e75e847ae193a32963d7f257057a346a06b8a1267dca543d0b",
       "tests": [
-        "reading.link_summary: a private address is refused before any fetch"
+        "reading.link_summary: a private address is refused before any fetch",
+        "reading.link_summary: the question travels into the prompt, with the rule that keeps its numbers",
+        "reading.link_summary: with no question the prompt is the one it always was"
       ],
       "files": [
         "tests/reading.test.ts"
       ],
-      "at": "2026-12-21T23:39:06.451Z"
+      "at": "2026-12-22T03:52:18.476Z"
+    },
+    {
+      "id": "reading.full_page",
+      "fingerprint": "4b4821dafbe975c6127aa4a10e24ba1703f2c6551ae1ca6cf07927cd2e4dff92",
+      "tests": [
+        "reading.full_page: the page's own text comes back, and no model is called",
+        "reading.full_page: a private address is refused before any fetch",
+        "reading.full_page: a page with no usable text is refused in words, never read from memory"
+      ],
+      "files": [
+        "tests/reading.test.ts"
+      ],
+      "at": "2026-12-22T03:52:18.476Z"
     },
     {
       "id": "reading.pdf_text",
-      "fingerprint": "31b7655822b4ff436d9a1306152d9e7dadafcf221a9a32f66c6b67dd3f0bf5ec",
+      "fingerprint": "f6587e1756fae973c1eb241b949dba8cc684fcec5af10f97e4eb626959de817a",
       "tests": [
         "reading.pdf_text: a private address is refused before any fetch"
       ],
       "files": [
         "tests/reading.test.ts"
       ],
-      "at": "2026-12-21T23:39:06.451Z"
+      "at": "2026-12-22T03:52:18.476Z"
     },
     {
       "id": "reading.ocr",
-      "fingerprint": "abac2a206b918462cbb602951ac59771ec36d4dd26b3b3d039c95d932ca03a2c",
+      "fingerprint": "523fcc1e516685a983e2d1d765c309b95fad68d2e71094742277413660435330",
       "tests": [
         "reading.ocr: the picture goes to a model that can see it, as an image part",
         "reading.ocr: a pool with no vision model says so instead of guessing"
@@ -268,11 +283,11 @@ export const SKILL_GATE: GateFile = {
       "files": [
         "tests/reading.test.ts"
       ],
-      "at": "2026-12-21T23:39:06.451Z"
+      "at": "2026-12-22T03:52:18.476Z"
     },
     {
       "id": "reading.invoice_extract",
-      "fingerprint": "7bcc7feca5eda4a2f14fd63cfb3a57a8afdbf29ead632a24b97f651a09721ee8",
+      "fingerprint": "f38d8419833223a018c051ad8004bddce28dff6906ecbfbbfcf09e34fb74c059",
       "tests": [
         "reading.invoice_extract: the vault key is used, and the five fields come back for an image and for a PDF",
         "reading.invoice_extract: without a key it refuses rather than reading figures off an image",
@@ -283,7 +298,7 @@ export const SKILL_GATE: GateFile = {
       "files": [
         "tests/reading.test.ts"
       ],
-      "at": "2026-12-21T23:39:06.451Z"
+      "at": "2026-12-22T03:52:18.476Z"
     },
     {
       "id": "cv.write",

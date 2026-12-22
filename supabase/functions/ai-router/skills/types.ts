@@ -5,6 +5,9 @@
 //   model   - the text is an instruction the planner follows; the answer is written in the turn.
 //   docgen  - pure code builds a real file (Word, Excel, PowerPoint, PDF) and returns a link.
 //   llm     - a short server-side completion, then the answer or a file.
+//   code    - pure code returns what it read or computed, with no completion anywhere in it. The
+//             distinction is the point: reading.full_page is a page read with no model in it, and a
+//             label saying "llm" would promise a call that does not happen.
 //   job     - a long render handed to a queue; the caller polls, the request never stays open.
 //
 // Source of the port: eslammohamedk123450-netizen/Suly_Studio, read-only (see PROVENANCE.md).
@@ -12,7 +15,7 @@
 import type { CompanyAssistantDeps } from "../../_shared/company/assistant.ts";
 import { stripRetryAdvice } from "../../_shared/retry_advice.ts";
 
-export type SkillRunner = "model" | "docgen" | "llm" | "job";
+export type SkillRunner = "model" | "docgen" | "llm" | "code" | "job";
 
 /** `read` changes nothing outside this app and runs alone. `write` changes something in a system
  *  the person owns (their calendar, their files, their repository): the agent loop stops at the

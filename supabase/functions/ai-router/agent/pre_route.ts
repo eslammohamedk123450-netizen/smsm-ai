@@ -218,7 +218,7 @@ export function ungroundedSpans(answer: string, pageText: string): string[] {
  * empty: replaced whole, because any part of a summary would have come from memory.
  */
 /** The tools whose whole job is reading a page the person pointed at. */
-export const PAGE_READ_TOOLS: ReadonlySet<string> = new Set(["reading.link_summary", "reading.pdf_text"]);
+export const PAGE_READ_TOOLS: ReadonlySet<string> = new Set(["reading.link_summary", "reading.pdf_text", "reading.full_page"]);
 
 /**
  * Whether this turn actually tried to read a page, and whether the read worked.

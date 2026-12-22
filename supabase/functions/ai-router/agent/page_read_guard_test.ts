@@ -28,6 +28,22 @@ Deno.test("only a page reader counts as a read attempt", () => {
   assert(PAGE_READ_TOOLS.has("reading.pdf_text"), "the PDF reader reads a page too");
 });
 
+Deno.test("every reader that hands back a page counts as a page read, full_page included", () => {
+  // A reader missing from this set is a read the guard cannot see: the turn opens the page and the
+  // answer is then treated as one that never read anything. Take reading.full_page out of
+  // PAGE_READ_TOOLS and this test is what turns red.
+  assert(PAGE_READ_TOOLS.has("reading.full_page"), "the skill that returns the page's own text is not counted as a page read");
+  assertEquals(pageReadOutcome([{ kind: "tool", tool: "reading.full_page", status: "completed" }]), { attempted: true, ok: true });
+  assertEquals(pageReadOutcome([{ kind: "tool", tool: "reading.full_page", status: "failed" }]), { attempted: true, ok: false });
+  assertEquals(
+    pageReadOutcome([
+      { kind: "tool", tool: "reading.full_page", status: "failed" },
+      { kind: "tool", tool: "reading.full_page", status: "completed" },
+    ]),
+    { attempted: true, ok: true },
+  );
+});
+
 Deno.test("a turn that read nothing keeps its answer, even when the message carries a link", () => {
   const card = "ساهم بلينك: https://github.com/example/repo\n\nمتأكد إنك عايزني أكمّل؟";
   const read = pageReadOutcome([{ kind: "tool", tool: "contributions.add", status: "requires_confirmation" }]);

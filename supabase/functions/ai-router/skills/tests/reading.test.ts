@@ -55,6 +55,95 @@ Deno.test("reading.link_summary: a private address is refused before any fetch",
   assertEquals(capture.calls, 0, "the model was called for a refused link");
 });
 
+const TANTA_HTML = `<html><head><title>طنطا</title></head><body>${
+  "<p>طنطا مدينة مصرية وعاصمة محافظة الغربية وإقليم الدلتا، وهي تاسع أكبر المدن في مصر حسب السكان.</p>".repeat(4)
+}<p>إجمالي السكان 604,653 نسمة، الذكور 305,616 والإناث 278,422.</p><p>الارتفاع 12 متر، والرمز البريدي 31511.</p></body></html>`;
+
+/** One page served to the skill through its own injected fetch, and the calls it made. */
+function pageFetch(html: string, calls: string[] = []) {
+  return (async (input: any) => {
+    calls.push(String(typeof input === "string" ? input : input?.url ?? input));
+    return new Response(html, { status: 200, headers: { "content-type": "text/html; charset=utf-8" } });
+  }) as typeof fetch;
+}
+
+Deno.test("reading.link_summary: the question travels into the prompt, with the rule that keeps its numbers", async () => {
+  const { ctx, capture } = stubCtx("ملخص الصفحة");
+  const result = await runSkill("reading.link_summary", { url: "https://example.com/tanta", question: "قولي عدد سكان طنطا" }, {
+    ...ctx,
+    httpFetch: pageFetch(TANTA_HTML),
+  });
+  assertEquals(result.ok, true, result.text);
+  assertEquals(capture.calls, 1);
+  // The question decides what travels; it does not turn the summary into an answer.
+  assert(capture.users[0].startsWith("السؤال: قولي عدد سكان طنطا"), `the question is not in the prompt: ${capture.users[0].slice(0, 120)}`);
+  assert(capture.systems[0].includes("بيخص السؤال"), "the rule about the question's numbers is missing");
+  assert(capture.systems[0].includes("الملخص يفضل ملخص"), "the summary is allowed to turn into an answer");
+  // The shape is unchanged: still 5 to 8 bullets, still 200 words, still no invention.
+  assert(capture.systems[0].includes("5 إلى 8 نقاط"), "the summary shape was changed");
+  assert(capture.systems[0].includes("ولا تزد على 200 كلمة"), "the word limit was changed");
+  assert(capture.systems[0].includes("لا تذكر أي حقيقة أو رقم"), "the no-invention rule was dropped");
+});
+
+Deno.test("reading.link_summary: with no question the prompt is the one it always was", async () => {
+  const { ctx, capture } = stubCtx("ملخص الصفحة");
+  const result = await runSkill("reading.link_summary", { url: "https://example.com/tanta" }, {
+    ...ctx,
+    httpFetch: pageFetch(TANTA_HTML),
+  });
+  assertEquals(result.ok, true, result.text);
+  assertEquals(capture.users[0].startsWith("العنوان:"), true, `a question line appeared with no question: ${capture.users[0].slice(0, 80)}`);
+  assertEquals(capture.systems[0].includes("بيخص السؤال"), false, "the question rule is in a prompt that has no question");
+});
+
+Deno.test("reading.full_page: the page's own text comes back, and no model is called", async () => {
+  const { ctx, capture } = stubCtx();
+  const calls: string[] = [];
+  const result = await runSkill("reading.full_page", { url: "https://example.com/tanta", question: "عدد سكان طنطا كام؟" }, {
+    ...ctx,
+    httpFetch: pageFetch(TANTA_HTML, calls),
+  });
+  assertEquals(result.ok, true, result.text);
+  assertEquals(capture.calls, 0, "a model was called for a page read that must have none");
+  assertEquals(calls.length, 1);
+  // The figure the question asks for is in the text because nothing rewrote the page.
+  assert(result.text.includes("604,653"), `the figure is not in the page text: ${result.text.slice(0, 200)}`);
+  assert(result.text.includes("305,616"), "the page's other numbers were dropped");
+  const data = result.data as { url: string; title: string; chars: number; pageText: string };
+  assertEquals(data.url, "https://example.com/tanta");
+  assertEquals(data.title, "طنطا");
+  assertEquals(data.pageText.includes("604,653"), true);
+});
+
+Deno.test("reading.full_page: a private address is refused before any fetch", async () => {
+  const { ctx } = stubCtx();
+  let fetched = 0;
+  for (const url of ["http://localhost:8080/admin", "http://192.168.1.1/status", "ftp://example.com/file.txt"]) {
+    const result = await runSkill("reading.full_page", { url }, {
+      ...ctx,
+      httpFetch: (async () => {
+        fetched += 1;
+        return new Response("no", { status: 200 });
+      }) as typeof fetch,
+    });
+    assertEquals(result.ok, false, url);
+    assertEquals(result.refused, "bad_url", url);
+  }
+  assertEquals(fetched, 0, "a private address was fetched");
+});
+
+Deno.test("reading.full_page: a page with no usable text is refused in words, never read from memory", async () => {
+  const { ctx, capture } = stubCtx();
+  const result = await runSkill("reading.full_page", { url: "https://example.com/blank" }, {
+    ...ctx,
+    httpFetch: pageFetch("<html><head><title>Request Rejected</title></head><body>no</body></html>"),
+  });
+  assertEquals(result.ok, false);
+  assertEquals(result.refused, "empty_page");
+  assertEquals(capture.calls, 0);
+  assert(result.text.includes("مش هأخمّن"), result.text);
+});
+
 Deno.test("reading.pdf_text: a private address is refused before any fetch", async () => {
   const { ctx } = stubCtx();
   const result = await runSkill("reading.pdf_text", { url: "http://127.0.0.1:5432/x.pdf" }, ctx);

@@ -58,6 +58,21 @@ export async function pageHeadline(
 const NO_INVENTED =
   "لا تذكر أي حقيقة أو رقم أو اسم لم يكن في المصدر، ولا تخمّن. إن غاب شيء فقل إنه غير موجود في الصفحة.";
 
+/**
+ * The summary's one rule about the question, added only when the caller has the person's question.
+ *
+ * Measured 22 Dec on v693, one question and one page across five turns: the figure the question
+ * asked for reached the answer in 2 of 5. In the three that failed the number appears in none of
+ * the turn's prompts, so it was the summary that dropped it - the prompt listed the page's title,
+ * link and text and never the question, and 5 to 8 bullets in 200 words then had to guess which
+ * facts mattered. So the question goes in, and it decides what travels, not what is written: the
+ * summary still summarises, and a summary that turns into the answer is a different failure.
+ */
+const QUESTION_RULE =
+  "سؤال المستخدم بيحدد إيه اللي لازم ينقل من الصفحة، مش إيه اللي تكتبه: الملخص يفضل ملخص، ومتجوبش على السؤال، ومتحوّلوش لإجابة. " +
+  "أي رقم في الصفحة بيخص السؤال (عدد، نسبة، تاريخ، سعر، إحصائية) انقله داخل نقاطك بنفس أرقام الصفحة حرفياً زي ما هي مكتوبة، من غير تقريب ومن غير حذف. " +
+  "ولو الصفحة كتبت الرقم بصيغة معينة (فاصلة، تقريب، هجاء) اكتبها بنفس الصيغة.";
+
 async function fetchBytes(url: URL, maxBytes = 12 * 1024 * 1024): Promise<Uint8Array> {
   const response = await fetch(url.toString(), { redirect: "follow" });
   if (!response.ok) throw new Error(`fetch_http_${response.status}`);
@@ -314,18 +329,22 @@ export const READING_SKILLS: SkillSpec[] = [
       "يقرأ مقالاً أو صفحة من رابط يرسله المستخدم ويلخّصه بالعربية في نقاط. استخدمها عندما يرسل المستخدم رابطاً ويطلب تلخيصه أو أهم ما فيه.",
     runner: "llm",
     effect: "read",
-    props: { url: str("الرابط الكامل الذي أرسله المستخدم") },
+    props: {
+      url: str("الرابط الكامل الذي أرسله المستخدم"),
+      question: str("سؤال المستخدم عن الصفحة بنصه. مرّره دايماً لو الرسالة فيها سؤال عن الصفحة، عشان الملخص ينقل اللي السؤال محتاجه."),
+    },
     required: ["url"],
     priceKey: "link_summary",
     source: "supabase/functions/link-summary/index.ts",
     status: "ported",
-    notes: "Reader is plain fetch + Firecrawl fallback when FIRECRAWL_API_KEY is set; summary prompt adapted from the Studio function.",
+    notes: "Reader is plain fetch + Firecrawl fallback when FIRECRAWL_API_KEY is set; summary prompt adapted from the Studio function. The question is optional: with it the summary knows what has to travel, without it the prompt is the Studio one.",
     run: async (input, ctx) => {
       const url = safeHttpUrl(input.url);
       if (!url) return fail("الرابط غير صالح أو ليس رابطاً عاماً.", "bad_url");
       if (!ctx.llm) throw new Error("llm_unavailable");
       const page = await readPage(url, undefined, ctx.httpFetch ?? fetch);
       if (page.text.length < 200) return fail("الصفحة لم تُعطِ نصاً كافياً للتلخيص. اطلب من المستخدم رابطاً آخر أو نص الصفحة.", "empty_page");
+      const question = String(input.question ?? "").trim();
       const answer = await ctx.llm({
         messages: [
           {
@@ -333,9 +352,13 @@ export const READING_SKILLS: SkillSpec[] = [
             content:
               "أنت تلخّص صفحات عربية وأجنبية بدقة. أعد: جملة واحدة تقول موضوع الصفحة، ثم 5 إلى 8 نقاط بأهم ما فيها، ثم سطر «لماذا يهم» إن كان واضحاً. " +
               "اكتب بالعربية الفصحى المبسطة، ولا تزد على 200 كلمة، ولا تضف رأياً من عندك. " +
-              NO_INVENTED,
+              NO_INVENTED +
+              (question ? `\n${QUESTION_RULE}` : ""),
           },
-          { role: "user", content: `العنوان: ${page.title || "(بدون عنوان)"}\nالرابط: ${url.toString()}\n\nالنص:\n${page.text}` },
+          {
+            role: "user",
+            content: `${question ? `السؤال: ${question}\n` : ""}العنوان: ${page.title || "(بدون عنوان)"}\nالرابط: ${url.toString()}\n\nالنص:\n${page.text}`,
+          },
         ],
         maxTokens: 900,
         temperature: 0.1,
@@ -345,7 +368,40 @@ export const READING_SKILLS: SkillSpec[] = [
         text: answer,
         // The page's own text travels with the answer so the caller can check what the summary
         // quotes against the page itself. It stays inside this turn and is never shown.
-        data: { url: url.toString(), title: page.title, chars: page.text.length, reader: page.source, pageText: page.text.slice(0, 8000) },
+        data: { url: url.toString(), title: page.title, chars: page.text.length, reader: page.source, question, pageText: page.text.slice(0, 8000) },
+      };
+    },
+  },
+  {
+    id: "reading.full_page",
+    title: "قراءة الصفحة كما هي",
+    family: "reading",
+    description:
+      "يرجّع نص الصفحة نفسه من الرابط، من غير تلخيص ومن غير موديل، فالأرقام والتواريخ والاقتباسات بتوصل زي ما الصفحة كتبتها بالحرف. استخدمها لما السؤال محتاج رقم أو اقتباس بالحرف من الصفحة.",
+    runner: "code",
+    effect: "read",
+    props: {
+      url: str("الرابط الكامل الذي أرسله المستخدم"),
+      question: str("سؤال المستخدم عن الصفحة، عشان الصفحة الطويلة تتقرا على اللي السؤال محتاجه. اختياري."),
+    },
+    required: ["url"],
+    source: "native",
+    status: "native",
+    notes:
+      "The figure path: no model call at all, so a number the question asks for cannot be dropped by a summary. The summary in reading.link_summary stays the default for \"what does the page say\"; this is for \"what is the number on the page\". The page text is capped by the reader itself (12,000 characters), and it travels with data.pageText like the summary's, so a claim can be checked against the page.",
+    run: async (input, ctx) => {
+      const url = safeHttpUrl(input.url);
+      if (!url) return fail("الرابط غير صالح أو ليس رابطاً عاماً.", "bad_url");
+      const page = await readPage(url, undefined, ctx.httpFetch ?? fetch);
+      if (page.text.trim().length < 200) {
+        return fail("الصفحة لم تُعطِ نصاً كافياً للقراءة. اطلب من المستخدم رابطاً آخر أو نص الصفحة، ومش هأخمّن اللي فيها.", "empty_page");
+      }
+      return {
+        ok: true,
+        // The page's own words, unedited. Nothing here can lose a figure: there is no model between
+        // the page and the answer, which is the whole point of this skill.
+        text: page.text,
+        data: { url: url.toString(), title: page.title, chars: page.text.length, reader: page.source, question: String(input.question ?? "").trim(), pageText: page.text },
       };
     },
   },

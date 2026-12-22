@@ -70,6 +70,8 @@ export function buildDeliveryDirective(text: string): string {
     lines.push(
       `The message contains this link: ${url}. When the person asks what it says, summarise it, or asks about its content, ` +
         "call reading.link_summary with that URL and answer from what it returns. " +
+        "If the question needs a specific figure, date or quote from the page, call reading.full_page instead: " +
+        "it returns the page's own text with no summary in between, so the number cannot be lost. " +
         "Never reply that you cannot open or read external links: the skill can.",
     );
   }
