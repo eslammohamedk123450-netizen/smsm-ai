@@ -44,6 +44,41 @@ Deno.test("checks a decision against the surface its own step was offered, not t
   if (refused.status !== "failed" || refused.reason !== "unknown_tool") throw new Error("A tool outside the step's own surface must fail closed");
 });
 
+Deno.test("a tool that refuses without throwing is a failed step, not a completed one", async () => {
+  // Measured 22 Dec, request 2c80abe5: document.word answered {ok:false, refused:"skill_failed"} and
+  // tool_execution_logs filed it as error, while agent_steps filed the same call as completed. The
+  // reviewer reads the steps, so a step that says a tool ran when it refused makes every criterion
+  // built on it blind. The status comes from the tool's own verdict now.
+  const steps: { status?: string; error?: string }[] = [];
+  let plans = 0;
+  const result = await runAgentLoop({
+    messages: [{ role: "user", content: "اعمللي ملف plan-2027" }],
+    tools: [{ name: "writing.official_request", description: "Write a letter", effect: "read" }],
+    async plan(): Promise<AgentDecision> {
+      plans += 1;
+      if (plans === 1) return { action: "tool", tool: "writing.official_request", input: { text: "خطة" } };
+      return { action: "respond", answer: "مش قدرت أجهز الطلب ده كويس." };
+    },
+    async execute() { return { ok: false, refused: "skill_failed", files: 0 }; },
+    onStep(step) { steps.push({ status: step.status, error: (step as { error?: string }).error }); },
+  });
+  const toolStep = steps.find((step) => step.status === "failed");
+  if (!toolStep) throw new Error(`the refusing tool was not recorded as failed: ${JSON.stringify(steps)}`);
+  if (toolStep.error !== "skill_failed") throw new Error(`the step lost the tool's own reason: ${String(toolStep.error)}`);
+  if (plans !== 2) throw new Error("the refusal still has to reach the planner as a result, so the turn can answer");
+
+  // The other direction: a payload without an ok field is still a completion, or every ordinary read
+  // would be filed as a failure.
+  const okSteps: { status?: string }[] = [];
+  await runAgentLoop({
+    messages: [{ role: "user", content: "شوف مواعيدي" }],
+    tools: [{ name: "calendar.list_events", description: "List events", effect: "read" }],
+    async plan(): Promise<AgentDecision> { return { action: "respond", answer: "تمام." }; },
+    async execute() { return { events: [] }; },
+    onStep(step) { okSteps.push({ status: step.status }); },
+  });
+});
+
 Deno.test("loops from a tool result back to the planner before responding", async () => {
   const seen: string[] = [];
   const observedResults: unknown[] = [];

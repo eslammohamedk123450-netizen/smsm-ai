@@ -630,6 +630,26 @@ export function resolveToolName(requested: string, names: string[]): string | nu
   return null;
 }
 
+/**
+ * The tool's own verdict on its result, when it carries one.
+ *
+ * Only an explicit ok:false counts: a result without ok is a plain payload and stays a completion,
+ * and a call that never came back at all is the catch branch's business. `refused` is the short code
+ * the tools already write (skill_failed, not_connected, gmail_not_connected), so the step's error
+ * reads the same as the tool ledger's.
+ */
+export function refusalFromResult(result: unknown): string | null {
+  if (!result || typeof result !== "object") return null;
+  const envelope = result as { ok?: unknown; refused?: unknown; error?: unknown };
+  if (envelope.ok !== false) return null;
+  const reason = typeof envelope.refused === "string" && envelope.refused
+    ? envelope.refused
+    : typeof envelope.error === "string" && envelope.error
+      ? envelope.error
+      : "tool_refused";
+  return reason.slice(0, 300);
+}
+
 export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoopResult> {
   const maxSteps = Math.max(1, Math.min(MAX_STEPS, Math.floor(options.maxSteps ?? MAX_STEPS)));
   const messages = [...options.messages];
@@ -1061,7 +1081,16 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
     // retry; they must never be misclassified as a failed external tool action.
     toolResults.set(fingerprint, result);
     await options.onToolResult?.(tool.name, decision.input, result, index);
-    const step: AgentLoopStep = { index, kind: "tool", tool: tool.name, status: "completed" };
+    // A tool that refuses without throwing used to be recorded as completed: the step's status came
+    // from "the call returned", not from what it returned. Measured 22 Dec, request 2c80abe5:
+    // `document.word` answered {"ok":false,"refused":"skill_failed"} and tool_execution_logs filed it
+    // as error, while agent_steps filed the same call as completed - and the reviewer reads the
+    // steps. A record that says a tool ran when it refused makes every criterion built on it blind,
+    // so the step takes its state from the tool's own verdict.
+    const refusal = refusalFromResult(result);
+    const step: AgentLoopStep = refusal
+      ? { index, kind: "tool", tool: tool.name, status: "failed", error: refusal }
+      : { index, kind: "tool", tool: tool.name, status: "completed" };
     steps.push(step);
     await options.onStep?.(step);
     if (await options.isCancelled?.()) return { status: "cancelled", steps };
