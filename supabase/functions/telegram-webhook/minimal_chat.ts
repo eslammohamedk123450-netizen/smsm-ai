@@ -1026,6 +1026,41 @@ export function declineRowFields(branch: DeclineBranch, model: string | null, du
   };
 }
 
+export type LaneFailure =
+  | "not_eligible"
+  | "lane_unavailable"
+  | "lane_empty"
+  | "no_key_in_lane"
+  | "key_missing"
+  | "classifier_tool"
+  | "loop_failed"
+  | "provider_failed";
+
+export interface DeclineDecision {
+  branch: DeclineBranch;
+  model: string | null;
+}
+
+/**
+ * What a lane failure writes.
+ *
+ * The branch and the model are decided here, once, and the call sites pass the whole decision
+ * through. Measured 22 Dec: the branch was written at each of eight call sites by hand, and the model
+ * was passed at exactly one of them - so a call site could name the wrong branch, or drop the model,
+ * and nothing held it. The reviewer proved it by planting both: every test stayed green, because the
+ * tests drove noteDecline and the choice lived at the call sites.
+ *
+ * Only `key_missing` names a model, because it is the only failure that happens after one was chosen.
+ * A lane that could not be read, a lane with no key at all, a lane with no models: none of them asked
+ * a model anything, and a row naming one would be a fact that is not true.
+ */
+export function declineForLaneFailure(failure: LaneFailure, chosenModel: string | null = null): DeclineDecision {
+  return {
+    branch: failure,
+    model: failure === "key_missing" ? chosenModel : null,
+  };
+}
+
 export async function noteDecline(
   deps: AgentDeps,
   fetchImpl: FetchLike,
@@ -1034,10 +1069,11 @@ export async function noteDecline(
   // said the first model in the order had none and closed the path there. Measured 21 Dec.
   // `lane_unavailable` is neither: the lane could not be read at all. `key_missing` is the chosen
   // model's own key failing to resolve. Measured 22 Dec, when both still said `no_key`.
-  branch: DeclineBranch,
+  decision: DeclineDecision,
   startedAt: number,
-  model: string | null = null,
 ): Promise<void> {
+  const branch = decision.branch;
+  const model = decision.model;
   const asUuid = (value: unknown): string | null =>
     typeof value === "string" && UUID_SHAPE.test(value) ? value : null;
   try {
@@ -1355,7 +1391,7 @@ async function askMinimalChatTurn(
   }
   const fetchImpl = deps.fetchImpl;
   if (!isDirectPathEligible(input)) {
-    await noteDecline(deps, fetchImpl, input, "not_eligible", startedAt);
+    await noteDecline(deps, fetchImpl, input, declineForLaneFailure("not_eligible"), startedAt);
     return { kind: "not_applicable" };
   }
   // The chat lane comes from the one table, not from a list in this file. If the table cannot be
@@ -1371,7 +1407,7 @@ async function askMinimalChatTurn(
     });
   } catch (error) {
     console.warn(JSON.stringify({ fn: "minimal_chat", event: "chat_lane_unavailable", reason: error instanceof Error ? error.message : String(error) }));
-    await noteDecline(deps, fetchImpl, input, "lane_unavailable", startedAt);
+    await noteDecline(deps, fetchImpl, input, declineForLaneFailure("lane_unavailable"), startedAt);
     return { kind: "failed", reason: "chat_lane_unavailable", status: "error" };
   }
   // An empty list is not a lane whose key is gone, and it is not something to read `.apiKey` off:
@@ -1379,7 +1415,7 @@ async function askMinimalChatTurn(
   // Say which of the two happened.
   if (chatLane.length === 0) {
     console.warn(JSON.stringify({ fn: "minimal_chat", event: "chat_lane_empty" }));
-    await noteDecline(deps, fetchImpl, input, "lane_empty", startedAt);
+    await noteDecline(deps, fetchImpl, input, declineForLaneFailure("lane_empty"), startedAt);
     return { kind: "failed", reason: "chat_lane_empty", status: "error" };
   }
   // The first model in the order that has a key, not the first model in the order.
@@ -1396,7 +1432,7 @@ async function askMinimalChatTurn(
   // the order.
   if (!first) {
     console.warn(JSON.stringify({ fn: "minimal_chat", event: "chat_lane_unkeyed", models: chatLane.map((model) => model.model) }));
-    await noteDecline(deps, fetchImpl, input, "no_key_in_lane", startedAt);
+    await noteDecline(deps, fetchImpl, input, declineForLaneFailure("no_key_in_lane"), startedAt);
     return { kind: "not_applicable" };
   }
   // The judgement is a background lane and must never run on the model that talks to him: measured on
@@ -1456,7 +1492,7 @@ async function askMinimalChatTurn(
   };
   const resolved = await resolveKey(deps, fetchImpl, first.providerId, first.model);
   if (!resolved) {
-    await noteDecline(deps, fetchImpl, input, "key_missing", startedAt, first.model);
+    await noteDecline(deps, fetchImpl, input, declineForLaneFailure("key_missing", first.model), startedAt);
     return { kind: "not_applicable" };
   }
   // The model decides whether this turn needs a tool. No word list, no length rule.
@@ -1582,7 +1618,7 @@ async function askMinimalChatTurn(
       fetchImpl,
     });
   if (needsTools && !useLoop) {
-    await noteDecline(deps, fetchImpl, input, "classifier_tool", startedAt);
+    await noteDecline(deps, fetchImpl, input, declineForLaneFailure("classifier_tool"), startedAt);
     return { kind: "not_applicable" };
   }
   if (options.beforeAnswer) {
@@ -1932,7 +1968,7 @@ async function askMinimalChatTurn(
         { model: first.model, modelId: first.id },
         { providerId: first.providerId, promptTokens: loop.promptTokens, completionTokens: loop.completionTokens },
       ).catch((error) => logAttemptFailure(loop.reason ?? "loop_failed", error));
-      await noteDecline(deps, fetchImpl, input, "loop_failed", startedAt);
+      await noteDecline(deps, fetchImpl, input, declineForLaneFailure("loop_failed"), startedAt);
       // The sentence he reads is the turn's answer, so it belongs in the transcript with the other
       // answers. A turn that spoke and left no row is the same defect as a promise with no row.
       await persistTurn(rest, input, MINIMAL_CHAT_FAILURE_SENTENCE, loop.turnMs, null, {
@@ -2125,6 +2161,6 @@ async function askMinimalChatTurn(
     // model, so only a provider fault is worth the next step in the chain.
     if (!result.retry) break;
   }
-  await noteDecline(deps, fetchImpl, input, "provider_failed", startedAt);
+  await noteDecline(deps, fetchImpl, input, declineForLaneFailure("provider_failed"), startedAt);
   return { kind: "failed", reason: last && !last.ok ? last.code : "unknown", status: "error" };
 }
