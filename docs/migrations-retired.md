@@ -17,8 +17,17 @@ stopped a client from editing privilege, balance and subscription fields.
 - `public.profiles` does not exist in the live database: `relation "profiles" does not exist`.
   The table it guarded was replaced by `suly_profiles` (679 rows).
 - The trigger function and the trigger are both absent.
+- The trigger block is guarded by `if to_regclass('public.profiles') is not null`. The one
+  statement the file does not guard is
+  `revoke execute on function public.claim_rewarded_ad(uuid) from authenticated;`, and that
+  function is created in `015_rewarded_ads.sql:30`.
+- Built from the tree, the trigger block is skipped and the revoke finds its function, so the
+  file is a successful no-op. Applied to the live database it is not: measured 22 Dec,
+  `public.profiles` is absent and `claim_rewarded_ad` is absent too, so that unguarded revoke
+  would raise rather than pass quietly.
 
-The protection moved with the table. The file guards a table that is gone.
+The protection moved with the table. The file guards a table that is gone, and the one
+statement it does not guard has nothing to act on in the live database either.
 
 ### `026_conversation_share_status` (version `026`) - NOT retired
 
