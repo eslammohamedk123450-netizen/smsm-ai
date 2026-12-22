@@ -112,3 +112,18 @@ Deno.test("an owner row that could not be read is a 503 that says so, not a clos
     console.error = original;
   }
 });
+
+Deno.test("a failed owner read travels from the query to the refusal", async () => {
+  // The refusal above is only as good as what readIdentity hands it. A version of readIdentity that
+  // dropped ownerError kept every other test green, because they build IdentityReads by hand - so this
+  // one starts at the client and ends at the status, and the wire in between is what it holds.
+  const reads = await readIdentity(client({
+    system_settings: { data: { value: "true" } },
+    suly_profiles: { data: { is_banned: false, admitted_at: "2026-01-01" } },
+    suly_admins: { data: null, error: { message: "connection reset" } },
+  }), "user-1");
+  assertEquals(reads.ownerError?.message, "connection reset", "the read dropped the error on the way out");
+  const refusal = identityRefusal(reads);
+  assertEquals(refusal?.status, 503);
+  assertEquals(refusal?.error, "Could not validate service availability.");
+});
