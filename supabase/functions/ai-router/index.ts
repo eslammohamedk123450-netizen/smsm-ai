@@ -8,7 +8,7 @@ import { persistAssistantText } from "./agent/assistant_message_store.ts";
 import { settleCreditHold } from "./agent/credit_settlement.ts";
 import { surfaceFromRequest } from "../_shared/account_memory.ts";
 import { rememberWhatMatters } from "../_shared/memory_judgement.ts";
-import { buildMemoryBlock, EMPTY_MEMORY_CONTEXT, readMemoryContext } from "../_shared/memory_scopes.ts";
+import { buildMemoryBlock, EMPTY_MEMORY_CONTEXT, memoryNoteLines, readMemoryContext } from "../_shared/memory_scopes.ts";
 import { stampTurnMemory } from "../_shared/memory_stamp.ts";
 import { readCornerContext } from "../_shared/quiet_corner/context.ts";
 import { activationOutcomeMessage, parseActivationCommand, shouldReportActivationFailure } from "../_shared/activation_command.ts";
@@ -4936,13 +4936,11 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
         // message, so the memory block appended for the answer model never reached the decision
         // that asks the person to repeat themselves. Carried here instead, at step 0, in the same
         // words the answer model gets.
-        ...(step === 0 && accountMemories.person.length > 0
-          ? [
-            [
-              "Things this person told you before, in their own words. When their request refers to something they told you earlier, the answer is here: use it, and do not ask them to repeat what they already said.",
-              ...accountMemories.person.map((memory, index) => `${index + 1}. ${memory.content}`),
-            ].join("\n"),
-          ]
+        // And a read that failed is carried too, in its own words. The condition used to be «the
+        // person has rows», so the one turn where the read broke was the one turn with nothing in
+        // the note: the planner then decided it had never been told, and the answer said so.
+        ...(step === 0 && memoryNoteLines(accountMemories).length > 0
+          ? [memoryNoteLines(accountMemories).join("\n")]
           : []),
         // The tool list lives in the system prompt now, so the step note carries only what
         // changes with the step. Sending the catalog twice is how the old prompt reached

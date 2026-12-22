@@ -94,6 +94,14 @@ export interface MemoryContext {
   work: { state: WorkStateRow[]; entries: WorkEntry[] };
   company: CompanyFact[];
   self: SelfFact[];
+  /**
+   * The read itself failed. This is not an account with nothing stored, and until 22 Dec the two
+   * were the same value: a read that threw returned the empty context, every caller took it for
+   * «he never told me that», and the reply said «معنديش أي معلومة عن أختك» on a turn whose rows were
+   * in the table. Measured: the read returned in 0 ms when replayed by hand, and nothing recorded
+   * which turn it failed on, because the only trace was a console line.
+   */
+  readFailed?: boolean;
 }
 
 export const EMPTY_MEMORY_CONTEXT: MemoryContext = {
@@ -106,6 +114,23 @@ export const EMPTY_MEMORY_CONTEXT: MemoryContext = {
 
 function text(value: unknown, max = 2000): string {
   return String(value ?? "").replace(/\s+/g, " ").trim().slice(0, max);
+}
+
+/**
+ * The words of a chat message, without the punctuation stuck to them.
+ *
+ * Arabic in a chat carries its question mark inside the word: «منة؟» is «منة». The matcher compared
+ * the raw word, so a question that named his sister by name matched nothing and the memory block came
+ * out empty - «مين منة؟» returned no rows for an account holding «عنده أخت اسمها منة» (measured 22
+ * Dec, running the real function on the real rows). Punctuation is a shape of the sentence, not part
+ * of the name.
+ */
+function normalizeForMatch(value: string, max = 4000): string {
+  return text(value, max)
+    .toLowerCase()
+    .replace(/[؟?!.,،؛;:«»"'()\[\]{}…\-–—_/\\|]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
 }
 
 function list<T>(value: unknown, map: (row: any) => T | null): T[] {
@@ -340,14 +365,17 @@ export async function readMemoryContext(
       "Memory context is unavailable for this request:",
       error instanceof Error ? error.message : String(error),
     );
-    return EMPTY_MEMORY_CONTEXT;
+    // The failure travels with the context instead of becoming an empty one. An empty context says
+    // «he never told me that», which is a claim about the person; this says the store could not be
+    // read, which is a claim about the turn. The block below writes the second one into the prompt.
+    return { ...EMPTY_MEMORY_CONTEXT, readFailed: true };
   }
 }
 
 /** Whole question, then any word of three letters or more. Same rule the store uses. */
 export function relevance(query: string, body: string): number {
-  const q = text(query, 500).toLowerCase();
-  const b = text(body, 4000).toLowerCase();
+  const q = normalizeForMatch(query, 500);
+  const b = normalizeForMatch(body, 4000);
   if (!q || !b) return 0;
   if (q.length >= 3 && b.includes(q)) return 2;
   const words = q.split(/\s+/).filter((word) => word.length >= 3);
@@ -592,11 +620,17 @@ function stemWords(value: string): string[] {
     .replace(/ى/g, "ي")
     .split(/[^\p{L}\p{N}]+/u)
     .map((word) => word.replace(/^(?:وال|بال|كال|فال|لل|ال|و|ب|ل|ف|ك)/u, ""))
-    .map((word) => word.replace(/(?:ها|هم|هما|كم|كن|نا|ين|ون|ات|ي|ه|ة|ك)$/u, ""))
+    // The ending comes off only when a word is still there afterwards. «منة» is a name and its last
+    // letter is its ending: stripped it is «من», two letters, so the name disappeared from every
+    // match - which is why a question that named her matched nobody.
+    .map((word) => {
+      const stripped = word.replace(/(?:ها|هم|هما|كم|كن|نا|ين|ون|ات|ي|ه|ة|ك)$/u, "");
+      return stripped.length >= 3 ? stripped : word;
+    })
     .filter((word) => word.length >= 3 && !STEM_STOP.has(word));
 }
 
-function namedHits(query: string, memory: { title?: string | null; content: string }): number {
+export function namedHits(query: string, memory: { title?: string | null; content: string }): number {
   const asked = new Set(stemWords(query));
   if (asked.size === 0) return 0;
   return stemWords(`${memory.title ?? ""} ${memory.content}`).filter((word) => asked.has(word)).length;
@@ -627,6 +661,30 @@ export function isPastQuestion(query: string): boolean {
 export const NOTHING_RECORDED_BLOCK =
   "دي ذاكرة الحساب. مفيش أي حاجة مسجلة عن صاحب الحساب لسه. " +
   "أي حاجة تقوليها عنه لازم تكون جاية من كلامه في المحادثة دي، ومتقوليش ولا تكتبي حاجة عنه مش مكتوبة هنا.";
+
+/**
+ * The read failed. It is not the same sentence as «nothing is stored», and it must not be.
+ *
+ * Measured 22 Dec: two rows about his sister were in the table, the read came back empty on the turn,
+ * and the reply was «معنديش أي معلومة عن أختك» - a true statement about the block and a false one
+ * about what he had told her. A turn that cannot read says so, and does not turn it into his silence.
+ */
+export const MEMORY_UNAVAILABLE_LINE =
+  "[قاعدة] ذاكرة الحساب مش متاحة في اللفة دي: قراءة الذاكرة نفسها وقعت، مش إنه مفيش حاجة متسجلة. متقوليش «معنديش أي معلومة» ولا «مفيش عندي حاجة عنك» في اللفة دي؛ قولي إنك مش قادرة توصل للي محفوظ دلوقتي، ولو السؤال محتاج حاجة هو قالها قبل كده قولي إنك محتاجة تسأليه تاني في اللفة دي.";
+
+/**
+ * What the planner is told about this person at the first step, in the same words the answer model
+ * gets. Empty when there is nothing to say - which is not the same as a failed read, and the two
+ * must not look alike in the prompt.
+ */
+export function memoryNoteLines(context: MemoryContext): string[] {
+  if (context.readFailed) return [MEMORY_UNAVAILABLE_LINE];
+  if (context.person.length === 0) return [];
+  return [
+    "Things this person told you before, in their own words. When their request refers to something they told them earlier, the answer is here: use it, and do not ask them to repeat what they already said.",
+    ...context.person.map((memory, index) => `${index + 1}. ${memory.content}`),
+  ];
+}
 
 export function buildMemoryBlock(
   context: MemoryContext,
@@ -682,6 +740,10 @@ export function buildMemoryBlock(
   // dropped every row that scored nothing - the city among them. A named person's set may carry five
   // lines: the identity limit of two is too small for a two-part question about one person. A question
   // that names nobody keeps today's limit and today's order exactly.
+  // A message that names someone carries that person's rows whatever their importance: a name is the
+  // strongest thing a question says about a person, and the rows about her are usually importance 1
+  // to 3, under the floor a task turn keeps. This is the only place the name matters - a `hits` test
+  // on the gate below could never change an outcome, because a row with hits makes this true.
   const namesAPerson = personScored.some((row) => row.hits > 0);
   const personTurn = isOpeningTurn(query) || asksWhoAmI || asksAboutMemory || namesAPerson;
   // Measured on 16 Dec: a plain «هلا» carried 841 characters and 281 estimated tokens, most of it rows
@@ -696,7 +758,7 @@ export function buildMemoryBlock(
   let preferenceLines = 0;
   let personChars = 0;
   let staleLines = 0;
-  for (const { memory, score } of personScored) {
+  for (const { memory, score, hits } of personScored) {
     if (personLines.length >= personLimit) break;
     const isPreference = memory.kind === "preference";
     if (isPreference && preferenceLines >= PREFERENCE_LINES) continue;
@@ -849,6 +911,26 @@ export function buildMemoryBlock(
   } else if (sections.length > 0) {
     sections.unshift(BOUNDARY_LINE);
   }
+  // A read that failed is its own block, and it is never the empty account's block.
+  //
+  // It sits above the empty-account branch on purpose: a failed read has no sections, so that branch
+  // would turn it into `null` - silence, which reads exactly like «he never told me that». And it
+  // rides even when the turn also failed to save: one sentence says the store could not be read, the
+  // other says what he just said was not written, and both are true at once.
+  if (context.readFailed) {
+    const failedHeader = options.surface
+      ? `دي ذاكرة الحساب (${options.surface}).`
+      : "دي ذاكرة الحساب.";
+    const failedLines = options.saveFailed
+      ? [SAVE_FAILED_LINE, MEMORY_UNAVAILABLE_LINE]
+      : [MEMORY_UNAVAILABLE_LINE];
+    return {
+      block: `${failedHeader}\n${failedLines.join("\n")}`,
+      included,
+      dropped,
+    };
+  }
+
   // An account with no rows at all is told so, in one line, instead of being left to guess.
   //
   // Measured on 16 Dec on a19ed83e-5655-4750-87a3-abae91e2fe56, a brand-new account with zero rows:

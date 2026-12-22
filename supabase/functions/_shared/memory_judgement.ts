@@ -569,6 +569,25 @@ export interface JudgedTurn {
 }
 
 /**
+ * A question is not a fact about him.
+ *
+ * The judgement is asked what in this turn is worth carrying forward, and a question can come back as
+ * one: «اسم أختي إيه وفين ساكنة؟» is a sentence about his sister, and the only thing that says it is a
+ * question is the shape of the sentence. Once stored, it is a row that loads into every later turn as
+ * something he told her.
+ *
+ * This is a net, not a repair, and it is the narrow half of one. Measured on 22 Dec over the whole
+ * table: no fact row was a question, so nothing here was broken and nothing here is being fixed. The
+ * wide rule - a sentence that opens with إيه, مين, فين, هو or هي - would have dropped three real facts
+ * that day («هو مؤسس Suly Technologies», «هو في شارع البحر جنب مسجد سيدي عبد الله في طنطا»), and a net
+ * that catches real memories is worse than no net. A sentence that ends with a question mark has no
+ * such second reading.
+ */
+function isQuestionNotFact(content: string): boolean {
+  return /[؟?]\s*$/.test(String(content ?? "").trim());
+}
+
+/**
  * Her judgement, written down. Nothing is written for a turn with nothing to carry, and every
  * failure is a turn without a memory rather than a turn that went wrong.
  */
@@ -585,13 +604,21 @@ export async function rememberWhatMatters(
     onFailure: turn.onJudgementFailed,
     knownText: turn.knownText ?? null,
   });
+  const kept = memories.filter((memory) => !isQuestionNotFact(memory.content));
+  if (kept.length !== memories.length) {
+    console.warn(JSON.stringify({
+      fn: "memory_judgement",
+      event: "question_not_stored",
+      dropped: memories.length - kept.length,
+    }));
+  }
   let written = 0;
   let stampSettled = false;
   // The stamp has to be consumed before anything is compared against the account. It holds the
   // turn's own words, so every fact whose words sit inside that sentence looks already stored and
   // gets dropped. Measured live on site-chat v37 at 23:17: «أختي اسمها منة، وهي ساكنة في إسكندرية»
   // stored the city and lost the name, because the name was already inside the stamp's row.
-  const first = memories[0];
+  const first = kept[0];
   if (first && typeof turn.stampId === "string" && turn.stampId.length > 0) {
     try {
       // Settling writes the fact into the stamp's row, so it must not run for a fact the account
@@ -625,7 +652,7 @@ export async function rememberWhatMatters(
       console.warn("memory_stamp_settle_failed", errorMessage(error));
     }
   }
-  for (const memory of memories) {
+  for (const memory of kept) {
     try {
       // The first fact already lives in the row the stamp wrote, so it is not written again.
       if (stampSettled && memory === first) continue;

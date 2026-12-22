@@ -2,7 +2,7 @@
 # A debt, not an allowance: the number below may only shrink. A migration added here has to
 # change that number in the same edit, which is a diff a reviewer sees. Anything not listed and
 # without a rollback is red at scripts/migration_rollbacks.sh.
-# baseline 243
+# baseline 242
 001 predates the rollback rule; the file it would undo is history, not a change in flight
 002 predates the rollback rule; the file it would undo is history, not a change in flight
 003 predates the rollback rule; the file it would undo is history, not a change in flight
@@ -43,7 +43,6 @@
 039 predates the rollback rule; the file it would undo is history, not a change in flight
 040 predates the rollback rule; the file it would undo is history, not a change in flight
 041 predates the rollback rule; the file it would undo is history, not a change in flight
-042 predates the rollback rule; the file it would undo is history, not a change in flight
 043 predates the rollback rule; the file it would undo is history, not a change in flight
 044 predates the rollback rule; the file it would undo is history, not a change in flight
 045 predates the rollback rule; the file it would undo is history, not a change in flight
