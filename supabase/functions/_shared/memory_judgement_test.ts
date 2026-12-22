@@ -1,5 +1,5 @@
 import { assertEquals, assert} from "https://deno.land/std@0.224.0/assert/mod.ts";
-import { extractTurnMemories, rememberWhatMatters } from "./memory_judgement.ts";
+import { extractTurnMemories, parseMemories, rememberWhatMatters } from "./memory_judgement.ts";
 import type { JudgementFetch } from "./memory_judgement.ts";
 
 // The two defects measured on a fresh account on 15 Dec: a question turn wrote «اسم أخته منة.» because
@@ -1139,4 +1139,29 @@ Deno.test("a question the judgement hands back is not written as a fact", async 
   const writes = second.filter((call) => call.startsWith("suly_memory_write:"));
   assertEquals(writes.length, 1, second.join(","));
   assert(writes[0].includes("منة"), second.join(","));
+});
+
+// The kind the judgement declares is kept, and one it did not mean to declare is decided by the row's
+// own identity instead of falling to `note` in silence. Measured 22 Dec: 34 rows in the table carry
+// kind `note` with a `fact:` key - the judgement said fact and the row landed as a note.
+Deno.test("a kind the judgement did not mean is decided by the row, not by a silent default", () => {
+  const withIdentity = (kind: unknown) =>
+    parseMemories(JSON.stringify({
+      memories: [{ content: "أخته اسمها منة", kind, importance: 3, subject: "هو", attribute: "الاسم", span: "منة" }],
+    }))[0]?.kind;
+  const withoutIdentity = (kind: unknown) =>
+    parseMemories(JSON.stringify({
+      memories: [{ content: "أخته اسمها منة", kind, importance: 3, span: "منة" }],
+    }))[0]?.kind;
+  // Declared values are kept, including one that arrives with a space around it.
+  assertEquals(withIdentity("fact"), "fact");
+  assertEquals(withIdentity(" fact "), "fact");
+  assertEquals(withIdentity("preference"), "preference");
+  // A declared value with a space around it is still declared: without the normalisation it fell to
+  // the identity rule and became a fact, which is a preference silently promoted.
+  assertEquals(withIdentity(" preference "), "preference");
+  // A value outside the four is not a note when the row names its subject and attribute.
+  assertEquals(withIdentity("حقيقة"), "fact");
+  // And it is a note when the row carries no identity, which is what a note is.
+  assertEquals(withoutIdentity("حقيقة"), "note");
 });

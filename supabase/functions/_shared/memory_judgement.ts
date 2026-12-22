@@ -134,7 +134,8 @@ function isTheReminderItself(content: string, message: string): boolean {
 }
 
 /** One row per fact, read out of the judgement's JSON. Never throws: an unreadable answer is no fact. */
-function parseMemories(raw: string): ExtractedMemory[] {
+/** Exported for the test that pins what a declared kind becomes; nothing else calls it. */
+export function parseMemories(raw: string): ExtractedMemory[] {
   const text = raw.trim();
   const start = text.indexOf("{");
   const end = text.lastIndexOf("}");
@@ -159,8 +160,26 @@ function parseMemories(raw: string): ExtractedMemory[] {
     if (about && about !== "him") continue;
     const content = transcriptOnly(String(row?.content ?? "").replace(/\s+/g, " ").trim()).slice(0, 200);
     if (content.length < 6) continue;
-    const kind: MemoryKindName = ["fact", "preference", "event", "note"].includes(String(row?.kind))
-      ? (String(row.kind) as MemoryKindName)
+    // The kind is the judgement's answer, and a value it did not mean to send used to become `note`
+    // in silence - including «fact » with a space, and «حقيقة». Measured 22 Dec: no row in the table
+    // carries an unrecognised kind, and that is not evidence the default never fired, because
+    // `suly_memory_write` coerces before the insert: the table can never show the value it received.
+    // What the default left behind is 34 rows with kind `note` and a `fact:` key - the judgement said
+    // fact and the row landed as a note. All 34 load, because loading does not read kind, so the harm
+    // is confined to what does read it: a count of facts, and the cap on preference lines.
+    //
+    // So the value is normalised before it is judged, and a value outside the four is decided by the
+    // row's own identity rather than by a default: a row that names its subject and its attribute is
+    // the shape a fact row has, and that is what the key it will be stored under says too.
+    const declaredKind = String(row?.kind ?? "").replace(/\s+/g, " ").trim().toLowerCase();
+    const knownKind = ["fact", "preference", "event", "note"].includes(declaredKind);
+    const hasIdentity = Boolean(
+      String(row?.subject ?? "").trim() && String(row?.attribute ?? "").trim(),
+    );
+    const kind: MemoryKindName = knownKind
+      ? (declaredKind as MemoryKindName)
+      : hasIdentity
+      ? "fact"
       : "note";
     const importance = Math.min(5, Math.max(1, Math.trunc(Number(row?.importance ?? 3)) || 3));
     const subject = String(row?.subject ?? "").replace(/\s+/g, " ").trim();
