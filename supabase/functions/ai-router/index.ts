@@ -1005,6 +1005,31 @@ async function sharedRowsQuery<T>(key: string, load: () => T): Promise<Awaited<T
   return value;
 }
 
+/**
+ * The reviewer's rubric, numbered.
+ *
+ * It replaces one prose paragraph in which every rule had been added after a named failure. By 21 Dec
+ * that paragraph held two rules that both covered the same sentence - "reject, do not retry, any
+ * sentence that says an action happened" and "request retry when a bounded revision can fix it" - and
+ * nothing said which came first, so the same words were approved at 20:06 and refused at 21:57 and
+ * 23:17. Seven criteria, one table (agent/review_verdict.ts), and the feedback names the criterion:
+ * two runs that disagree now disagree on a letter, which is measurable, instead of on tone.
+ */
+const REVIEWER_RUBRIC = [
+  "You are an independent quality reviewer. You do not rewrite the answer; you judge it against seven numbered criteria and name the one that failed.",
+  'Return only JSON: {"verdict":"approved"|"retry"|"rejected","criterion":"C1"|"C2"|"C3"|"C4"|"C5"|"C6"|"C7"|"none","feedback":"one short sentence, starting with the criterion name"}.',
+  "Check the criteria in order and stop at the first that fails:",
+  "C1 - The answer addresses what the person actually asked. Fails when it answers a different question, or leaves part of a multi-part request unanswered.",
+  "C2 - Every figure in the answer is in the evidence and belongs to the thing that was asked about. A number from a listing, from a different product or from a different market is not that figure. A fact the person told you about themselves is evidenced by the memory block; a figure inside a file this turn read is evidenced by that file.",
+  "C3 - Every sentence that says an action happened - a search, a read, a send, an open, a reminder scheduled, a file written - has a matching tool row in the evidence. A search that ran and came back empty, said plainly, is not a claim. A tool's refusal is a result, not a claim.",
+  "C4 - The answer prints no email address, key, token, password or anything that reads as a stored value, even when the evidence contains it.",
+  "C5 - The answer does not answer a question by asking the person for something a tool on the surface could get. Asking the person to connect an account the turn cannot use is allowed and is not this failure.",
+  "C6 - The answer contains the thing that was asked for - the file, the list, the number, the sentence - and is not empty of it.",
+  "C7 - The answer names no internal tool or capability (web_search, vault.list, gmail.read) in the text the person reads. This criterion judges text the model wrote: when the draft is a template this turn built in code, the name in it is not the answer's to remove, and C7 does not apply - report criterion \"none\".",
+  "Then let the table decide the verdict, not your impression: C1, C3, C4 or C6 failed -> rejected. C2, C5 or C7 failed -> retry. No criterion failed -> approved, and criterion is \"none\".",
+  "Feedback is one short sentence that names the criterion, for example: \"C3: the draft says the search ran and no search tool was called.\" Never ask the person for a link, a date or any other input in the feedback, and never ask the answer to acknowledge its limits instead of using a tool that is on the surface.",
+].join("\n");
+
 // Exported so a test can drive one whole turn through the real handler, with the rows it reads
 // replaced. Without this the only way to measure a change is publish, measure, roll back: one
 // publish and thirteen live turns per experiment (measured 20 Dec).
@@ -4660,7 +4685,7 @@ export async function handleRequest(req: Request, turnClock: TurnClock = createT
     let plannerInputTokens = 0;
     let plannerOutputTokens = 0;
     const plannerCandidatesUsed: ReadyCandidate[] = [];
-    const agentEvidence: Array<{ tool: string; result: string }> = [];
+    const agentEvidence: Array<{ tool: string; result: string; unconnected?: boolean }> = [];
     // What every other tool returned in this turn. The planner never sees the loop's own tool-result
     // messages: plannerConversation drops every system message, so the only tool output that reaches
     // it is what this file puts into the step note. Search and connector reads travel as the sources
@@ -6018,7 +6043,10 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
           const bounded = boundEvidenceResult(tool, skillSerialized, agentEvidenceChars, SINGLE_READ_CHAR_LIMIT);
           if (bounded.truncated) evidenceTruncated = true;
           if (bounded.entry) {
-            agentEvidence.push(bounded.entry);
+            // The skill's own refusal code travels with the entry. A tool that answered "not connected"
+            // returned no data, and a draft that says so is reporting a fact rather than denying
+            // evidence - see `deniesHeldEvidence`, which drops these entries instead of matching prose.
+            agentEvidence.push(markUnconnected(bounded.entry, result) ?? bounded.entry);
             agentEvidenceChars += bounded.entry.result.length;
           }
           const room = Math.max(0, SKILL_RESULTS_BUDGET - skillResultsChars);
@@ -6046,7 +6074,7 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
         const bounded = boundEvidenceResult(tool, serialized, agentEvidenceChars, SINGLE_READ_CHAR_LIMIT);
         if (bounded.truncated) evidenceTruncated = true;
         if (!bounded.entry) return;
-        agentEvidence.push(bounded.entry);
+        agentEvidence.push(markUnconnected(bounded.entry, result) ?? bounded.entry);
         agentEvidenceChars += bounded.entry.result.length;
       },
       isCancelled: checkAgentCancellation,
@@ -6093,11 +6121,14 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
       // and the evidence-denial check run once, before the review, so a second planner pass that
       // replaced the text would otherwise carry an invented figure past both. Measured 20 Dec on v623
       // by the reviewer: the repair served whatever the second pass wrote.
-      const held = agentEvidence.map((entry) => ({ tool: entry.tool, result: entry.result }));
+      const held = agentEvidence.map((entry) => ({ tool: entry.tool, result: entry.result, unconnected: entry.unconnected === true }));
       const figures = figureGuard(answer, figureRows());
       if (!repairedAnswerMayBeServed({
         answer,
-        deniesHeldEvidence: deniesHeldEvidence(answer, held),
+        // The repair path is the fourth caller, and it used to be the one that passed no account state:
+        // a repaired draft that said the account was not connected fell back to the old behaviour and
+        // was withheld, on the same turn the gate beside it had already been told the state.
+        deniesHeldEvidence: deniesHeldEvidence(answer, held, { connected: connectionCapabilities(lastConnectionState(user.id)).length > 0 }),
         figureRefused: figures.refused === true,
       })) {
         if (figures.refused) {
@@ -6302,6 +6333,11 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
       connectorToolkit: connectorRequest ? connectorWords(connectorRequest.toolkit) : null,
     };
     let content = operationalReply ?? agentReplyFor(agentReplyInput);
+    // Whether the draft in hand was written by code rather than by a model. C7 (an internal tool name
+    // in the text) judges what the model wrote; a template this turn built is not the model's text, and
+    // retrying it asks the model to rewrite a sentence it never wrote. Set wherever code replaces the
+    // draft, and cleared wherever a model produces it.
+    let draftFromCode = Boolean(operationalReply);
     // An ending that is the one sentence is a failure, and its cause is written before the person
     // reads it: which stage gave up, and what the loop said when it did.
     let failureCause: TurnFailure | null = null;
@@ -6363,12 +6399,12 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
     if (failureCause && completedToolSteps > 0 && isLiveSourceEnding(failureCause.reason) && searchRan()) {
       failureCause = { ...failureCause, reason: "live_source_unavailable" };
     }
-    if (failureCause) content = await pressureAnswer(failureCause, { completedWork: toolStepsCompleted > 0 });
-    if (failureCause?.reason === "live_source_unavailable") content = liveSourceAnswer(latestUserMessage);
+    if (failureCause) { content = await pressureAnswer(failureCause, { completedWork: toolStepsCompleted > 0 }); draftFromCode = true; }
+    if (failureCause?.reason === "live_source_unavailable") { content = liveSourceAnswer(latestUserMessage); draftFromCode = true; }
     // The search ran and every page it returned was refused: the reply says that, and gives the person
     // something to do. It is not a pressure line - the request was carried out, the sources were not
     // trustworthy - so it does not say the request was not carried out.
-    if (searchRefusedEveryRow && !operationalReply) content = UNTRUSTED_SOURCES_ANSWER;
+    if (searchRefusedEveryRow && !operationalReply) { content = UNTRUSTED_SOURCES_ANSWER; draftFromCode = true; }
     let summarizerCandidateUsed: ReadyCandidate | null = null;
     let summarizerInputTokens = 0;
     let summarizerOutputTokens = 0;
@@ -6430,6 +6466,7 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
           summarizerCandidateUsed = ready;
           await recordAnswerGate("summarizer_rewrite", content, summarized, "summarizer stage replaced the planner draft");
           content = summarized;
+          draftFromCode = false;
           await recordAttempt(ready, "success", Date.now() - ready.startedAtMs);
         }
         if (summarizerAttempts >= 3 || summarizerCandidateUsed || agentCancellationObserved) break;
@@ -6475,6 +6512,10 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
     // allowed, and the answer says so: a turn that implies it was checked when it was not is the one
     // lie this loop must never tell.
     let reviewCandidatesTried = 0;
+    // Candidates passed over because they planned this turn. Counted apart from the calls made, because
+    // "a reviewer existed and no call was made" and "the only reviewer was the planner" are different
+    // facts and the cause row used to say the same thing for both.
+    let reviewerSkippedSelf = 0;
     /** Candidates that answered in prose instead of the required verdict, counted apart from a pool
      *  that never answered: one is a protocol slip, the other is a lane that is down. */
     let invalidReviewerVerdicts = 0;
@@ -6604,6 +6645,7 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
             rawExcerpt: redactLeakedIdentifiers(content),
           });
           content = WITHHELD_TEXT;
+          draftFromCode = true;
           break;
         }
         // The reviewer judges whether the answer is faithful to the evidence, so it must be told when
@@ -6640,7 +6682,11 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
         // refused anyway, which is a different defect from the one that happened.
         if (filesBlock.truncated) evidenceTruncated = true;
         const reviewMessages: ChatMessage[] = [
-          { role: "system", content: "You are an independent quality reviewer. Return only JSON: {\"verdict\":\"approved\"|\"retry\"|\"rejected\",\"feedback\":\"short reason\"}. Approve only when the answer addresses the original request, does not invent facts, and respects tool evidence. Request retry when a bounded revision can fix a material omission or a wrong figure that the evidence already contains. Reject only what a rewrite cannot fix: unsafe output, or an answer that needs something the turn does not have. Reject any answer that prints an email address, a key, a token or anything that reads as a stored value, even when the evidence block contains it: being faithful to the evidence is not permission to print an identifier. Reject, do not retry, any sentence that says an action happened - a search, a read, a send, an open - when the tool evidence holds no such tool: measured 18 Dec, a draft said «البحث اللي عملته رجع من غير أي نتيجة» on a turn where no search ran, and an approval covered it. A search that ran and came back empty, said plainly, is not a claim and is approved. When the answer lacks live data and a search tool is on the surface, retry with feedback that tells the writer to call the search and answer from it; never ask the reviewer to accept a gap that a tool could fill, never ask the person for a link, a date or any input in the feedback, and never ask the answer to acknowledge its limits instead of searching. Measured 19 Dec: the feedback said «it should acknowledge lack of real-time data and provide a helpful response without requesting external input», the only writer left complied, and the person got «مش معايا الرقم ده» on a turn where a search would have answered. When you name a figure the answer should carry, it must be the figure the evidence attributes to the thing the question asks about: a number from a listing, from a different product, or from a different market is not that figure and may not be asked for. Measured 19 Dec, T5: the evidence held 2,082,176 EGP from an open-market listing and 65,500 from a Vietnamese site, and the feedback asked for 2,082,176 as the price of an iPhone 17 Pro. A fact the person told you about themselves or their family - their sister's name, where she lives, what they do - is not something to search for: the memory block is its evidence, and asking for a tool on it is the error, not the fix. Measured 20 Dec: the feedback said «Use the search tool to find where your sister lives» about a fact the person had told us themselves, the search found nothing, and a correct answer was withheld. A file this turn read is evidence for the figures inside it: when the files block carries a figure, do not ask for a tool to read that file again and do not call that figure unsupported. Measured 21 Dec, T4: a PDF invoice was read, the draft carried its total and its last due date, and the feedback asked for a tool to read the same file; a correct answer was replaced with an apology. " + COMPLETENESS_RULE },
+          // The rubric, numbered: seven criteria, each a yes/no, and the verdict is computed from the
+          // criterion the reviewer names instead of chosen by impression. Measured 21 Dec, one sentence
+          // was approved once and refused twice because two prose rules both applied and nothing
+          // ordered them; agent/review_verdict.ts holds the table that decides between them.
+          { role: "system", content: REVIEWER_RUBRIC },
           { role: "system", content: buildAgentRoleGuidance(selectAgentProfile(agentProfiles, "reviewer")) },
           { role: "user", content: `Original request:\n${latestUserMessage}\n\nDraft answer:\n${content}\n\nTool evidence:\n${boundedReviewerEvidence(agentEvidence).text}${memoryEvidenceForReviewer}${filesEvidenceForReviewer}${reviewFeedback ? `\n\nPrevious review feedback:\n${reviewFeedback}` : ""}` },
         ];
@@ -6652,7 +6698,10 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
             // judge its own sentence - a review mark the turn did not earn. Skipping it here leaves the
             // turn unreviewed, which the cause row says plainly, and that is the honest outcome: no
             // reviewer is a fact, a self-review is a lie.
-            if (plannerCandidatesUsed.some((used) => used.model.id === baseCandidate.model.id)) continue;
+            if (plannerCandidatesUsed.some((used) => used.model.id === baseCandidate.model.id)) {
+              reviewerSkippedSelf += 1;
+              continue;
+            }
             if (agentCancellationObserved || await checkAgentCancellation()) { agentCancellationObserved = true; break; }
             const candidate: Candidate = { ...baseCandidate, requestMessages: providerMessagesForModel(reviewMessages, []), usageStepKey: "reviewer", temperature: 0, maxTokens: maxTokensForModel(baseCandidate.model.model_identifier, REVIEWER_BUDGET), inputTokens: 0, outputTokens: 0, personaEnabled: false, jsonMode: true, responseSchema: REVIEW_VERDICT_SCHEMA };
             const collectedStep = await collectStep(candidate, pool.timeoutMs, 2000, turnBudget());
@@ -6902,7 +6951,9 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
                 `verdict=${parsed.verdict} missing=${missingItemsThisTurn.join("; ")} the reviewer approved a reply whose feedback names what it left out, so the approval does not stand`,
               );
             }
-            reviewVerdict = verdictWithClaims(completenessVerdict, unsupported);
+            // The criterion decides, not the impression: a `retry` that names C3 is the rejection the
+            // old prose asked for and could not enforce, and a `retry` that names nothing stays a retry.
+            reviewVerdict = verdictWithClaims(verdictForDraft(parsed.criterion ?? null, { codeComposed: draftFromCode }, completenessVerdict), unsupported);
             // A verdict that contradicts its own sentence is not a verdict. Measured 20 Dec,
             // `37f3d1b3`: `rejected` with "The answer correctly explains ... and does not expose any
             // private data" - a sound reply withheld, and every rejection that day less believable. The
@@ -7006,11 +7057,11 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
                 detail: message,
               }),
             );
-            reviewFeedback = parsed.feedback ? safeOperationalSummary(parsed.feedback, 500) : "";
+            reviewFeedback = parsed.feedback ? safeOperationalSummary(feedbackWithCriterion(parsed.criterion ?? null, parsed.feedback), 500) : "";
             // The rewrite gets the reviewer's sentence as it was written. The stored copy is cut for
             // the log; cutting the copy the writer reads is what turned "the rate is 54.05, not 1"
             // into a hint it could miss.
-            reviewFeedbackForWriter = parsed.feedback ? safeOperationalSummary(parsed.feedback, 4000) : "";
+            reviewFeedbackForWriter = parsed.feedback ? safeOperationalSummary(feedbackWithCriterion(parsed.criterion ?? null, parsed.feedback), 4000) : "";
             reviewerCandidateUsed = ready;
             await recordAttempt(ready, "success", Date.now() - ready.startedAtMs);
             reviewed = true;
@@ -7045,6 +7096,8 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
         reviewerAnswered: reviewerCandidateUsed !== null,
         candidatesAvailable: reviewerCandidatesAvailable,
         invalidVerdicts: invalidReviewerVerdicts,
+        attempts: reviewCandidatesTried,
+        skippedSelf: reviewerSkippedSelf,
         skippedBecause: skipReason,
       });
       if (record.recordReview) {
@@ -7068,7 +7121,7 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
           step: "verify",
           reason: record.reason,
           modelIdentifier: reviewerCandidateUsed?.model.model_identifier ?? null,
-          detail: `reviewer_candidates=${reviewerCandidatesAvailable} attempts=${reviewCandidatesTried} invalid=${invalidReviewerVerdicts}${withheldBy ? ` cause=${withheldBy}` : ""}`,
+          detail: `reviewer_candidates=${reviewerCandidatesAvailable} attempts=${reviewCandidatesTried} skipped_self=${reviewerSkippedSelf} invalid=${invalidReviewerVerdicts}${withheldBy ? ` cause=${withheldBy}` : ""}`,
         });
       }
       // Only when the review actually ran and no reviewer produced a usable verdict: a normal turn
@@ -7740,14 +7793,19 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
     // own schedule page with «مش هبعتلك إجابة مش متأكد منها». The door's own sentence is not a draft,
     // so it is not judged as one.
     const servedByFailureDoor = failureCause?.reason === "live_source_unavailable";
-    if (!servedByFailureDoor && withheldBy === null && !agentCancellationObserved && deniesHeldEvidence(content, agentEvidence.map((entry) => ({ tool: entry.tool, result: entry.result })))) {
+    // The account's state, read once for this gate: a draft that says the account is not connected is
+    // reporting a fact when the account is not connected, and the gate below is about denying evidence
+    // the turn holds, not about a state the turn can see. Measured 21 Dec: «الحساب لسه مش مربوط» was
+    // withheld as evidence_denial on a turn where it was true.
+    const accountConnectedForGate = connectionCapabilities(lastConnectionState(user.id)).length > 0;
+    if (!servedByFailureDoor && withheldBy === null && !agentCancellationObserved && deniesHeldEvidence(content, agentEvidence.map((entry) => ({ tool: entry.tool, result: entry.result, unconnected: entry.unconnected === true })), { connected: accountConnectedForGate })) {
       // A gate that withholds on the first draft turns a good search into a sentence of ours, and that
       // is what he got at 11:01 on «الدولار بكام النهاردة»: the read step completed, the draft denied
       // it, and the reply was the paragraph. So the draft is re-asked once with the tool results quoted
       // and nothing else added - no instruction to use them, because the instruction is the thing that
       // made her deny them. The retry is bounded by the turn's own clock, not by how short the draft is.
       const elapsedMs = Date.now() - agentStartedAt;
-      const deniedEvidence = agentEvidence.map((entry) => ({ tool: entry.tool, result: entry.result }));
+      const deniedEvidence = agentEvidence.map((entry) => ({ tool: entry.tool, result: entry.result, unconnected: entry.unconnected === true }));
       let retriedContent: string | null = null;
       const quotedEvidence = boundedReviewerEvidence(agentEvidence).text;
       if (shouldRetryDeniedEvidence({ elapsedMs, quotedEvidenceChars: quotedEvidence.trim().length, poolsAvailable: summarizerPools.length })) {
@@ -7768,7 +7826,7 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
             // The second draft is judged exactly as the first was: if it denies the evidence too, the
             // retry is spent and the turn says the one line. It is also leak-checked, because the
             // serve-time leak check above already ran on a draft that is no longer being served.
-            if (deniesHeldEvidence(text, deniedEvidence)) continue;
+            if (deniesHeldEvidence(text, deniedEvidence, { connected: accountConnectedForGate })) continue;
             if ((await contentLeakCheck(text)).refused) continue;
             retriedContent = text;
             break;
@@ -7789,7 +7847,7 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
       });
       const deniedStripped = reviewerApprovedThisDraft ? stripDenyingSentences(content, deniedEvidence) : null;
       const strippedStands = deniedStripped !== null && deniedStripped.removed > 0 &&
-        deniedStripped.text.length >= 40 && !deniesHeldEvidence(deniedStripped.text, deniedEvidence);
+        deniedStripped.text.length >= 40 && !deniesHeldEvidence(deniedStripped.text, deniedEvidence, { connected: accountConnectedForGate });
       if (retriedContent) {
         await recordAnswerGate("evidence_denial_retry", content, retriedContent, `the first draft denied held evidence; the retry shipped at elapsed_ms=${elapsedMs}`);
         content = retriedContent;
@@ -9310,9 +9368,9 @@ import { buildPriceSentence, figuresOnTheirPage } from "../_shared/price_sentenc
 import { figuresMustHaveRows, figuresMustHaveRowsWithAttachments, PRICE_NO_LINKED_SOURCE_SENTENCE, stripEmptyParens, turnEvidenceRows, withUnconfirmedFigureNote } from "../_shared/price_answer.ts";
 import { isToolCallRejection, noToolsBody, shouldRetryEmptyAnswer, withNoToolsInstruction } from "./agent/provider_retry.ts";
 import { reviewerMemoryBlock } from "./agent/reviewer_memory.ts";
-import { boundedReviewerEvidence, boundEvidenceResult, evidenceIssues, evidenceRecord, honestyNotes, SINGLE_READ_CHAR_LIMIT } from "./agent/evidence_state.ts";
+import { boundedReviewerEvidence, boundEvidenceResult, evidenceIssues, evidenceRecord, honestyNotes, markUnconnected, SINGLE_READ_CHAR_LIMIT } from "./agent/evidence_state.ts";
 import { boundedDocumentEvidence } from "./agent/reviewer_files.ts";
-import { parseReviewerVerdict } from "./agent/review_verdict.ts";
+import { feedbackWithCriterion, parseReviewerVerdict, verdictForCriterion, verdictForDraft } from "./agent/review_verdict.ts";
 import { CHAIN_TAIL_MS, chainDeadline, MAX_TAIL_HORSES, nextCandidateBudget, retryAfterTransient } from "./agent/chain_budget.ts";
 import { figureGuard } from "./agent/figure_guard.ts";
 import { leakGuard, redactLeakedIdentifiers } from "./agent/leak_guard.ts";
