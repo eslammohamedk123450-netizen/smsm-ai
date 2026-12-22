@@ -129,7 +129,7 @@ Deno.test("the honest connect reply files its own row before it returns", async 
 // exception now needs the row it names, and the honest connect reply is accepted because of its row.
 Deno.test("C3's empty-search exception needs a row, and the honest reply is accepted by its row", async () => {
   const router = await Deno.readTextFile(ROUTER);
-  assertStringIncludes(router, "but only when the evidence holds the row for that search: with no row, the sentence is a claim about the system and nothing supports it");
+  assertStringIncludes(router, "but only when the evidence holds the row for that search and the evidence was not cut");
   assertStringIncludes(router, "accepted because its row says the account is not connected, not because of how it is worded");
 
   // The four states, through the gate that decides whether the reply may be served.
@@ -145,7 +145,32 @@ Deno.test("C3's empty-search exception needs a row, and the honest reply is acce
   assertEquals(deniesHeldEvidence(CONNECT_DRAFT, [NOT_CONNECTED_ROW], { connected: false }), false);
   // "I searched and nothing came back" with no row -> the sentence is a claim about the system
   const EMPTY_SEARCH = "دورت على إيميلات الشركة ومفيش حاجة وصلت.";
-  assertStringIncludes(router, "A search that ran and came back empty, said plainly, is not a claim, but only when the evidence holds the row");
+  assertStringIncludes(router, "A search that ran and came back empty, said plainly, is not a claim, but only when the evidence holds the row for that search and the evidence was not cut");
   // the same sentence with a real, empty search row -> served, and the row is what carries it
   assertEquals(deniesHeldEvidence(EMPTY_SEARCH, [{ tool: "web.search", result: JSON.stringify({ ok: true, text: "0 results" }) }], { connected: true }), false);
+});
+
+// 22 Dec, the last row of the night: the new C3 and the reviewer's cut note covered the same input with
+// no order between them. When the reviewer's evidence is cut at 16 000 characters, an honest «دورت
+// ومفيش حاجة» can lose its own row outside the cut - and C3 then reads it as a claim about the system
+// with nothing behind it, while the cut note tells the reviewer to say the evidence was cut. Two rules,
+// one sentence, no order: the defect the rubric was written to end. The cut now takes C3 out of it.
+Deno.test("cut evidence: C3 does not judge, the cut note speaks, and the uncut case still rejects", async () => {
+  const router = await Deno.readTextFile(ROUTER);
+  assertStringIncludes(router, "and the evidence was not cut");
+  assertStringIncludes(router, "when the evidence was cut, C3 does not judge this sentence at all");
+  assertStringIncludes(router, "the note that says the evidence was cut is what your feedback repeats");
+  // The fix does not widen the door it closed: no row and no cut is still a claim about the system.
+  assertStringIncludes(router, "with no row and no cut, the sentence is a claim about the system and nothing supports it");
+
+  // The cut itself, and the note that speaks for it.
+  const { boundedReviewerEvidence, REVIEWER_EVIDENCE_CUT_NOTE } = await import("../ai-router/agent/evidence_state.ts");
+  const rows = [{ tool: "web.search", result: JSON.stringify({ ok: true, text: "x".repeat(20000) }) }];
+  const cut = boundedReviewerEvidence(rows as never);
+  assertEquals(cut.truncated, true, "a 20 000 character record is not reported as cut");
+  assertStringIncludes(cut.text, "was cut to fit the reviewer budget");
+  assertStringIncludes(REVIEWER_EVIDENCE_CUT_NOTE, "judge only what is here");
+  // A record under the budget is not cut, so C3 still judges it.
+  const whole = boundedReviewerEvidence([{ tool: "web.search", result: JSON.stringify({ ok: true, text: "0 results" }) }] as never);
+  assertEquals(whole.truncated, false, "a small record was reported as cut");
 });
