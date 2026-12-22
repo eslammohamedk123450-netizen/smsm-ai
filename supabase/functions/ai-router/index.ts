@@ -49,7 +49,7 @@ import { buildMindPolicy, classifyIntent } from "../_shared/intent_classifier.ts
 import { OutputGuard } from "../_shared/output_guard.ts";
 import { InternalMarkerSanitizer } from "../_shared/internal_marker_sanitizer.ts";
 import { fingerprintAiRequest, isCompletedAiRequestClaim, requestClaimHttpStatus } from "../_shared/ai_request_idempotency.ts";
-import { isAdmittedProfile } from "../_shared/admission.ts";
+import { identityRefusal, readIdentity } from "./agent/identity_gate.ts";
 import { consumeDailyQuota } from "../_shared/daily_quota.ts";
 import { isConnectorApprovalBoundToRequest } from "../_shared/connector_approval.ts";
 import { approvalContinuationId } from "../_shared/approval_continuation.ts";
@@ -1084,39 +1084,19 @@ export async function handleRequest(req: Request, turnClock: TurnClock = createT
     const metadataName = authData.user.user_metadata?.full_name;
     accountMetadataName = typeof metadataName === "string" ? metadataName : null;
   }
-  const { data: maintenanceSetting, error: maintenanceError } = await supabase
-    .from("system_settings").select("value").eq("key", "maintenance_mode").maybeSingle();
-  if (maintenanceError) {
-    console.error("Maintenance mode lookup failed:", maintenanceError.message);
-    return jsonResponse({ error: "Could not validate service availability." }, 503, req);
+  // Who is asking, and whether they may be served: three reads that need nothing from each other,
+  // issued together, with the owner row read once and reused below as `speakerIsOwner`.
+  const identity = await readIdentity(supabase, user.id);
+  const refusal = identityRefusal(identity);
+  if (refusal) {
+    return jsonResponse(
+      refusal.code ? { error: refusal.error, code: refusal.code } : { error: refusal.error },
+      refusal.status,
+      req,
+    );
   }
-  if (maintenanceSetting?.value === "true") {
-    const { data: admin, error: adminError } = await supabase
-      .from("suly_admins").select("user_id").eq("user_id", user.id).maybeSingle();
-    if (adminError) {
-      console.error("Maintenance admin check failed:", adminError.message);
-      return jsonResponse({ error: "Could not validate service availability." }, 503, req);
-    }
-    if (!admin) return jsonResponse({ error: "الخدمة تحت الصيانة حاليًا. حاول مرة أخرى لاحقًا." }, 503, req);
-  }
-  const { data: profile, error: profileError } = await supabase
-    .from("suly_profiles")
-    .select("is_banned, full_name, admitted_at, gender")
-    .eq("id", user.id)
-    .maybeSingle();
-  if (profileError) {
-    console.error("suly_profiles lookup failed:", profileError.message);
-    return jsonResponse({ error: "Could not validate the application account." }, 500);
-  }
-  if (!profile) return jsonResponse({ error: "Application profile is missing. Sign out and sign in again." }, 403);
-  if (profile.is_banned) return jsonResponse({ error: "This account is suspended." }, 403);
-  // Invite-only, enforced where the keys are spent rather than only in the app shell. An account that
-  // signed in with Google and was never invited exists; without this line it could ask the agent
-  // anything on his provider keys, and the app's own check would never see it. The bot asks the same
-  // question before it writes a link, so a stranger cannot tie a chat to an account either.
-  if (!isAdmittedProfile(profile)) {
-    return jsonResponse({ error: sentenceForCode("admission_required"), code: "admission_required" }, 403, req);
-  }
+  const profile = identity.profile as { is_banned?: boolean; full_name?: string | null; admitted_at?: string | null; gender?: string | null };
+  const ownerRow = identity.ownerRow;
   // A build probe, behind the same authentication and admission as every other call and before any
   // model work: it reads nothing, writes nothing and spends nothing, and answers with the id of the
   // source that is running. A turn cannot ask for it and be charged for it.
@@ -1124,8 +1104,8 @@ export async function handleRequest(req: Request, turnClock: TurnClock = createT
   if (body.probe === "build") {
     return jsonResponse({ build_id: ROUTER_BUILD_ID, answered_at: new Date().toISOString() }, 200, req);
   }
-  // The owner of the account is the founder, and the agent knows who it is talking to.
-  const { data: ownerRow } = await supabase.from("suly_admins").select("user_id").eq("user_id", user.id).maybeSingle();
+  // The owner of the account is the founder, and the agent knows who it is talking to. The row came
+  // back with the identity reads above; it is not asked for a second time.
   const speakerIsOwner = Boolean(ownerRow);
   // The plain-chat fast path: answer first, and only do work when there is work. Platform level, on
   // by default, one env var to turn it off everywhere - see _shared/plain_chat.ts for why there is no

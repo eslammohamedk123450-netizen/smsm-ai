@@ -21,21 +21,30 @@ async function source(): Promise<string> {
 }
 
 Deno.test("wiring: admission is read from the profile row and refused before any work", async () => {
+  // The three identity reads moved into agent/identity_gate.ts on 22 Dec so they could be issued
+  // together. What this test holds is unchanged: the profile row is read for admitted_at, the
+  // predicate is applied to it, the refusal travels as admission_required, and the whole thing runs
+  // before the request is claimed. It reads both files now, because the guard and its call site no
+  // longer live in one.
   const text = await source();
+  const gate = await Deno.readTextFile(new URL("./agent/identity_gate.ts", import.meta.url));
   // The column has to be read at all, or the predicate has nothing to look at.
   // The lookup may grow columns; what it may never do is stop reading admitted_at.
-  const profileSelect = text.match(/\.select\("is_banned, full_name[^"]*"\)/)?.[0] ?? "";
+  const profileSelect = gate.match(/\.select\("is_banned, full_name[^"]*"\)/)?.[0] ?? "";
   check(
     profileSelect.includes("admitted_at"),
     "the profile lookup does not read admitted_at, so the admission guard can only ever pass",
   );
-  const guard = text.indexOf("if (!isAdmittedProfile(profile))");
-  check(guard > 0, "an account that was never invited is not refused");
+  check(gate.includes("if (!isAdmittedProfile("), "an account that was never invited is not refused");
   check(
-    text.includes('code: "admission_required"'),
+    gate.includes('code: "admission_required"'),
     "the refusal does not travel as admission_required, so the app and the bot cannot say it in words",
   );
-  check(text.includes("}, 403, req);"), "the admission refusal is not a 403");
+  check(gate.includes("status: 403"), "the admission refusal is not a 403");
+  // The refusal has to be acted on, not merely computed: the router returns it and stops.
+  const guard = text.indexOf("const refusal = identityRefusal(identity);");
+  check(guard > 0, "the router never asks whether the caller may be served");
+  check(text.includes("if (refusal)"), "the refusal is computed and then ignored");
   // Order matters: the wall has to come before the claim, before any model is picked, and before a
   // single token is spent on the owner's keys.
   const claim = text.indexOf('supabase.rpc("suly_claim_ai_request"');
