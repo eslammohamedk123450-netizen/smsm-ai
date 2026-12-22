@@ -992,14 +992,49 @@ const UUID_SHAPE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12
  *
  * The note is a convenience, never a condition: a turn must not fail because the note did.
  */
+export type DeclineBranch =
+  | "not_eligible"
+  | "no_key"
+  | "no_key_in_lane"
+  | "lane_unavailable"
+  | "key_missing"
+  | "lane_empty"
+  | "classifier_tool"
+  | "provider_failed"
+  | "loop_failed";
+
+/**
+ * The fields a decline row carries: the branch that closed the door, and the model that was actually
+ * considered - null when no model was reached.
+ *
+ * Measured 22 Dec: every one of the 85 `direct_path` rows in the table said `gpt-6-luna`, because
+ * `MINIMAL_CHAT_MODEL` was written here as a constant. So the rows could not say which model was
+ * tried, and the two different causes - the lane read threw, or the chosen model's key did not
+ * resolve - both wrote `no_key`. A row that names a model it did not ask is worse than a blank: it
+ * is a fact that is not true.
+ */
+export function declineRowFields(branch: DeclineBranch, model: string | null, durationMs: number) {
+  return {
+    model_identifier: model,
+    route: "direct_path",
+    attempt_no: 1,
+    duration_ms: Math.max(0, Math.round(durationMs)),
+    attempt_status: "declined",
+    error_code: branch,
+  };
+}
+
 async function noteDecline(
   deps: AgentDeps,
   fetchImpl: FetchLike,
   input: AgentInput,
   // `no_key_in_lane` is not `no_key`: the first says every model in the order has no key, the second
   // said the first model in the order had none and closed the path there. Measured 21 Dec.
-  branch: "not_eligible" | "no_key" | "no_key_in_lane" | "lane_empty" | "classifier_tool" | "provider_failed" | "loop_failed",
+  // `lane_unavailable` is neither: the lane could not be read at all. `key_missing` is the chosen
+  // model's own key failing to resolve. Measured 22 Dec, when both still said `no_key`.
+  branch: DeclineBranch,
   startedAt: number,
+  model: string | null = null,
 ): Promise<void> {
   const asUuid = (value: unknown): string | null =>
     typeof value === "string" && UUID_SHAPE.test(value) ? value : null;
@@ -1008,11 +1043,7 @@ async function noteDecline(
       message_id: asUuid((input as { userMessageId?: string | null }).userMessageId),
       conversation_id: asUuid((input as { conversationId?: string | null }).conversationId),
       user_id: asUuid((input as { userId?: string | null }).userId),
-      model_identifier: MINIMAL_CHAT_MODEL,
-      route: "direct_path",
-      attempt_no: 1,
-      duration_ms: Math.max(0, Math.round(performance.now() - startedAt)),
-      attempt_status: "declined",
+      ...declineRowFields(branch, model, performance.now() - startedAt),
       // The branch that closed the door, and only that: error_code already carries it
       // (not_eligible / no_key / classifier_tool / provider_failed / loop_failed). The message used
       // to ride along in `error_reason`, a column this table does not have - so PostgREST rejected
@@ -1338,7 +1369,7 @@ async function askMinimalChatTurn(
     });
   } catch (error) {
     console.warn(JSON.stringify({ fn: "minimal_chat", event: "chat_lane_unavailable", reason: error instanceof Error ? error.message : String(error) }));
-    await noteDecline(deps, fetchImpl, input, "no_key", startedAt);
+    await noteDecline(deps, fetchImpl, input, "lane_unavailable", startedAt);
     return { kind: "failed", reason: "chat_lane_unavailable", status: "error" };
   }
   // An empty list is not a lane whose key is gone, and it is not something to read `.apiKey` off:
@@ -1423,7 +1454,7 @@ async function askMinimalChatTurn(
   };
   const resolved = await resolveKey(deps, fetchImpl, first.providerId, first.model);
   if (!resolved) {
-    await noteDecline(deps, fetchImpl, input, "no_key", startedAt);
+    await noteDecline(deps, fetchImpl, input, "key_missing", startedAt, first.model);
     return { kind: "not_applicable" };
   }
   // The model decides whether this turn needs a tool. No word list, no length rule.
