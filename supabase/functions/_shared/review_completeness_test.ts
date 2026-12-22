@@ -66,6 +66,13 @@ Deno.test("only a line that starts with missing: is a finding", () => {
   // The rule the reviewer is given says what to write, in the shape this parser reads.
   assertStringIncludes(COMPLETENESS_RULE, "missing:");
   assertStringIncludes(COMPLETENESS_RULE, "everything the original request asked for");
+  // A draft that says a tool or an account was not available is complete about what it could
+  // reach; a draft that asks the person for something without saying the tool refused is not.
+  // Measured 22 Dec on v687, requests 435de7c7 and 9bbb1b16: the calendar and gmail reads came
+  // back not-connected, the draft said so and asked the person to link, and the reviewer filed
+  // both as `missing:` - so the same draft that was approved on v686 was withheld on v687.
+  assertStringIncludes(COMPLETENESS_RULE, "not a dropped item");
+  assertStringIncludes(COMPLETENESS_RULE, "the account is not connected");
 });
 
 Deno.test("the router asks the question, and files the answer under its own code", async () => {
