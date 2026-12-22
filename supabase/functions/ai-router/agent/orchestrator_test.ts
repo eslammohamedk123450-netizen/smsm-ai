@@ -68,15 +68,28 @@ Deno.test("a tool that refuses without throwing is a failed step, not a complete
   if (plans !== 2) throw new Error("the refusal still has to reach the planner as a result, so the turn can answer");
 
   // The other direction: a payload without an ok field is still a completion, or every ordinary read
-  // would be filed as a failure.
-  const okSteps: { status?: string }[] = [];
+  // would be filed as a failure. The call has to actually run for that to be measured - a plan that
+  // answers straight away produces no step, and the assertion below would pass on nothing.
+  const okSteps: { status?: string; error?: string }[] = [];
+  let okPlans = 0;
   await runAgentLoop({
     messages: [{ role: "user", content: "شوف مواعيدي" }],
     tools: [{ name: "calendar.list_events", description: "List events", effect: "read" }],
-    async plan(): Promise<AgentDecision> { return { action: "respond", answer: "تمام." }; },
+    async plan(): Promise<AgentDecision> {
+      okPlans += 1;
+      if (okPlans === 1) return { action: "tool", tool: "calendar.list_events", input: {} };
+      return { action: "respond", answer: "تمام." };
+    },
+    // No ok field: the shape every ordinary read returns.
     async execute() { return { events: [] }; },
-    onStep(step) { okSteps.push({ status: step.status }); },
+    onStep(step) { okSteps.push({ status: step.status, error: (step as { error?: string }).error }); },
   });
+  const readStep = okSteps.find((step) => step.status === "completed" || step.status === "failed");
+  if (!readStep) throw new Error(`the read produced no step, so nothing was measured: ${JSON.stringify(okSteps)}`);
+  if (readStep.status !== "completed") {
+    throw new Error(`a read with no ok field was filed as ${String(readStep.status)} (${String(readStep.error)})`);
+  }
+  if (readStep.error) throw new Error(`a completion carried an error: ${readStep.error}`);
 });
 
 Deno.test("loops from a tool result back to the planner before responding", async () => {
