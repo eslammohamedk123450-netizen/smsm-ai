@@ -42,16 +42,10 @@ Deno.test("a draft that claims nothing is never touched", () => {
 
 Deno.test("the rule is in the reviewer's prompt and the check is applied where the verdict lands", async () => {
   const source = await Deno.readTextFile(new URL("../index.ts", import.meta.url));
-  // 22 Dec: the prompt is seven numbered criteria, and this rule is C3. Pinned to the criterion
-  // rather than to the sentence that used to carry it, so a rewording keeps the guard and a removal
-  // of the rule still fails. If the rubric is reworded, change this assertion in the same commit and
-  // say why: a test that goes red on a deliberate change teaches people to ignore red.
-  assert(source.includes("C3 - Every sentence that says an action happened"), "the reviewer prompt does not carry the rule (C3)");
+  assert(source.includes("when the tool evidence holds no such tool"), "the reviewer prompt does not carry the rule");
   // 21 Dec: the verdict the turn acts on is the completeness verdict, so the claim check reads that
   // one. The reviewer's own verdict is still what it wrote; the finding is applied before the claims.
-  // 22 Dec: the completeness verdict now comes from `verdictForDraft`, which is what the criterion
-  // table decides. The claim check still wraps that verdict, which is the wiring this asserts.
-  assert(source.includes("verdictWithClaims(verdictForDraft("), "the verdict is not checked against the evidence");
+  assert(source.includes("verdictWithClaims(completenessVerdict, unsupported)"), "the verdict is not checked against the evidence");
   assert(source.includes('"reviewer_claim_stripped"'), "a claim that cost its sentence leaves no row");
 });
 
@@ -131,10 +125,8 @@ Deno.test("the split Egyptian negative is the same claim: «البحث ما رج
 
 Deno.test("the reviewer is told to search, never to accept the gap", async () => {
   const ROUTER = await Deno.readTextFile(new URL("../index.ts", import.meta.url));
-  // 22 Dec: the rule is C5, and the closing line of the rubric keeps the explicit prohibition. Reword
-  // the rubric and this assertion moves with it in the same commit.
-  assert(ROUTER.includes("C5 - The answer does not answer a question by asking the person for something a tool on the surface could get"),
-    "the reviewer prompt no longer sends a gap a tool could fill back to the search (C5)");
-  assert(ROUTER.includes("never ask the answer to acknowledge its limits instead of using a tool that is on the surface"),
+  assert(ROUTER.includes("retry with feedback that tells the writer to call the search and answer from it"),
+    "the reviewer prompt no longer sends a gap a tool could fill back to the search");
+  assert(ROUTER.includes("never ask the answer to acknowledge its limits instead of searching"),
     "the prompt that produced «acknowledge lack of real-time data» is back");
 });
