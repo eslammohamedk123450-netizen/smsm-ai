@@ -1007,7 +1007,9 @@ export type DeclineBranch =
  * The fields a decline row carries: the branch that closed the door, and the model that was actually
  * considered - null when no model was reached.
  *
- * Measured 22 Dec: every one of the 85 `direct_path` rows in the table said `gpt-6-luna`, because
+ * Measured 22 Dec 07:05Z, `select model_identifier, count(*) from suly_message_model_log where
+ * route='direct_path' group by 1` - 91 rows, every one of them `gpt-6-luna` (85 when the branch first
+ * measured it at 05:31 EET) - because
  * `MINIMAL_CHAT_MODEL` was written here as a constant. So the rows could not say which model was
  * tried, and the two different causes - the lane read threw, or the chosen model's key did not
  * resolve - both wrote `no_key`. A row that names a model it did not ask is worse than a blank: it

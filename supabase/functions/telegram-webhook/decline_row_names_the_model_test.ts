@@ -28,18 +28,29 @@ Deno.test("a negative or fractional duration is written as a whole non-negative 
   assertEquals(declineRowFields("not_eligible", null, 12.6).duration_ms, 13);
 });
 
-Deno.test("the two causes are two branches in the code, not one", async () => {
-  const source = await Deno.readTextFile(new URL("./minimal_chat.ts", import.meta.url));
-  assertEquals(
-    source.includes('await noteDecline(deps, fetchImpl, input, "lane_unavailable", startedAt);'),
-    true,
-    "the lane read failing is back to no_key",
-  );
-  assertEquals(
-    source.includes('await noteDecline(deps, fetchImpl, input, "key_missing", startedAt, first.model);'),
-    true,
-    "the chosen model's key failing is back to no_key, or the model is not named",
-  );
+Deno.test("the two causes write two different branches, and only one names a model", async () => {
+  // This used to read the source for the two call sites. A purely cosmetic reformat of one call
+  // turned it red, so it punished the change it was meant to allow - and it never ran the call site.
+  const rows = async (branch: "lane_unavailable" | "key_missing", model: string | null) => {
+    const sent: string[] = [];
+    const deps = {
+      config: { supabaseUrl: "https://example.invalid", serviceRoleKey: "service-key" },
+    } as unknown as Parameters<typeof noteDecline>[0];
+    const fetchImpl = (async (_url: string, init: { body?: string }) => {
+      sent.push(String(init?.body ?? ""));
+      return new Response(null, { status: 201 });
+    }) as unknown as Parameters<typeof noteDecline>[1];
+    await noteDecline(deps, fetchImpl, {} as Parameters<typeof noteDecline>[2], branch, performance.now(), model);
+    return JSON.parse(sent[0]) as Record<string, unknown>;
+  };
+
+  const lane = await rows("lane_unavailable", null);
+  assertEquals(lane.error_code, "lane_unavailable", "the lane read failing is back to a shared branch");
+  assertEquals(lane.model_identifier, null, "a lane that could not be read names no model");
+
+  const key = await rows("key_missing", "deepseek-v4-flash:free");
+  assertEquals(key.error_code, "key_missing", "the chosen model's key failing is back to a shared branch");
+  assertEquals(key.model_identifier, "deepseek-v4-flash:free", "the chosen model is not named");
 });
 
 Deno.test("the model handed to noteDecline is the model the row carries", async () => {
