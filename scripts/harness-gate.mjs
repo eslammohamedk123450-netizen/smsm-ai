@@ -23,6 +23,10 @@ import { randomUUID } from "node:crypto";
 // out of step: the gate's own copy matched a figure against any number anywhere on the page, and the year
 // inside «٢١ ديسمبر ٢٠٢٦» passed the reply the gate was written for.
 import { appearsAsNumber, normalizeNumber, PAGE_USER_AGENT, priceFiguresIn } from "../supabase/functions/_shared/price_numbers.mjs";
+// The same rule for the build, from one place: a row that claims a build has to say the bundle carried
+// it, or the run is counted as not measured. Reviewer's finding, 22 Dec - the field was written and
+// nothing outside its own module read it.
+import { buildStampVerdict, verdictBeforeCriterion } from "../supabase/functions/_shared/build_stamp_gate.mjs";
 
 const URL_BASE = (process.env.SUPABASE_URL ?? "").replace(/\/+$/, "");
 const ANON = process.env.SUPABASE_ANON_KEY ?? "";
@@ -32,6 +36,9 @@ const PROJECT = process.env.SUPABASE_PROJECT_REF ?? "razvryvazmqvvqkzetuo";
 const USER_ID = process.env.HARNESS_USER_ID ?? "";
 const BASELINE_PATH = process.env.HARNESS_BASELINE ?? "scripts/harness-baseline.json";
 const OUT = process.env.HARNESS_OUT ?? "harness-gate-out";
+// The build this run means to judge. Empty means "whatever served", and then the row's own sha is the
+// only build named - still required to come from the bundle.
+const EXPECT_SHA = process.env.HARNESS_EXPECT_SHA ?? "";
 
 const args = process.argv.slice(2);
 const updateBaseline = args.includes("--update-baseline");
@@ -62,6 +69,16 @@ async function effects(requestId) {
   const response = await admin(sql);
   const rows = response.ok ? await response.json() : [];
   return Array.isArray(rows) ? rows : [];
+}
+
+// The turn's own row, for the build stamp it carries: what served this turn, and how sure that is.
+async function turnRow(requestId) {
+  const sql = `select response_metadata from suly_ai_requests
+               where request_id = '${requestId}' and user_id = '${USER_ID}' limit 1`;
+  const response = await admin(sql);
+  if (!response.ok) return null;
+  const rows = await response.json().catch(() => []);
+  return Array.isArray(rows) && rows.length > 0 ? rows[0].response_metadata ?? null : null;
 }
 
 // The page a reply points at, fetched: a link is not evidence until it opens and says the number.
@@ -249,17 +266,18 @@ async function main() {
       : null;
     const failed = FAILED_ANSWER.test(run.reply);
     const effectRows = await effects(run.request_id);
+    // A green on a build the row does not name is the claim this file exists to refuse. Not measured is
+    // not a failure and it is not a pass: the run is reported, and it blocks nothing except a publish
+    // that would have called it green.
+    const buildStamp = buildStampVerdict(await turnRow(run.request_id), EXPECT_SHA);
     // A criterion with `verdict` answers in three ways instead of two: pass, fail, or a state that is not a
     // judgement at all (`no_readable_source`, `not measured`). A state that is not a judgement is not a pass
     // and not a failure, and it may not hide a regression either.
     const quotaShut = Boolean(criterion.quota) && criterion.quota.test(run.reply);
-    const verdict = transport
-      ? transport
-      : quotaShut
-      ? "not_measured"
-      : criterion.verdict
+    const judgedEarly = verdictBeforeCriterion({ transport, quotaShut, stamp: buildStamp });
+    const verdict = judgedEarly ?? (criterion.verdict
       ? await criterion.verdict(run.reply, effectRows)
-      : (!failed && Boolean(await criterion.pass(run.reply, effectRows)) ? "pass" : "fail");
+      : (!failed && Boolean(await criterion.pass(run.reply, effectRows)) ? "pass" : "fail"));
     const passed = verdict === "pass";
     const before = baseline.criteria?.[criterion.key] ?? null;
     const regression = Boolean(before?.passed) && verdict === "fail";
@@ -274,6 +292,7 @@ async function main() {
       blockingFail,
       blocking: Boolean(criterion.blocking),
       http_status: run.status,
+      build_stamp: buildStamp,
       todo: criterion.todo ?? null,
       before,
       run: { ...run, effects: effectRows.map((row) => ({ tool_name: row.tool_name })) },
@@ -281,7 +300,9 @@ async function main() {
     const label = verdict === "pass"
       ? "pass"
       : verdict === "not_measured"
-      ? (quotaShut ? "not measured (quota)" : "not measured")
+      ? quotaShut
+        ? "not measured (quota)"
+        : `not measured (build stamp: ${buildStamp.source ?? "none"} - ${buildStamp.why})`
       : verdict === "no_readable_source"
       ? "no number (no readable source)"
       : verdict === "no_figure_found"
@@ -326,6 +347,8 @@ async function main() {
   }
   const known = results.filter((result) => result.verdict === "fail" && !result.regression && !result.blockingFail).map((result) => `${result.key}${result.todo ? ` (${result.todo})` : " (NO TODO NUMBER)"}`);
   const unmeasured = results.filter((result) => ["not_measured", "no_readable_source", "no_figure_found"].includes(result.verdict)).map((result) => `${result.key}=${result.verdict}`);
+  const builds = [...new Set(results.map((result) => result.build_stamp?.sha).filter(Boolean))];
+  console.log(`build: ${builds.length === 0 ? "not named by any row" : builds.join(", ")}`);
   console.log(`criteria: ${results.filter((result) => result.passed).length}/${results.length} pass${known.length > 0 ? `, known failures: ${known.join(", ")}` : ""}${unmeasured.length > 0 ? `, not judged: ${unmeasured.join(", ")}` : ""}`);
   const blocking = results.filter((result) => result.blockingFail);
   // The third outcome, and the one this file was missing: a run where nothing was judged. Without it the

@@ -300,7 +300,10 @@ if $cli functions deploy "$fn" --project-ref "$project" --yes --use-api; then
   if [ "$fn" = "ai-router" ] && [ "$no_harness" = "0" ]; then
     echo "running the harness gate on the version that is serving (four replies through the door, about two minutes)" >&2
     harness_rc=0
-    node "$(pwd)/scripts/harness-gate.mjs" || harness_rc=$?
+    # The build this run means to judge. The row has to name it, and name it from the bundle, or that
+    # turn is not a measurement of this build - a warm instance still serving the previous bytes would
+    # otherwise be called green on the new version. Reviewer's finding, 22 Dec.
+    HARNESS_EXPECT_SHA="$sha" node "$(pwd)/scripts/harness-gate.mjs" || harness_rc=$?
     case "$harness_rc" in
       0)
         printf '%s %s v%s green\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$short" "$live_version" >> "$(pwd)/docs/harness-verdicts.md"
