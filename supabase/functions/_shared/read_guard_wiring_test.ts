@@ -12,7 +12,10 @@ Deno.test("a mailbox is read once per turn, and the surface shrinks after it lan
   assert(SOURCE.includes("if (!mailboxReadLanded && connectorReadLanded(tool, result))"), "the flag is set from a landed read");
   assert(SOURCE.includes("sameServiceReadTool(candidate.name, connectorRequest?.toolkit ?? null)"), "the read tools are the ones removed");
   const landedAt = SOURCE.indexOf("if (!mailboxReadLanded && connectorReadLanded(tool, result))");
-  const recordedAt = SOURCE.indexOf('await recordToolExecution(tool, input, result, "completed");');
+  // 22 Dec: the execution record takes the tool's own verdict now, so the call carries the refusal
+  // instead of assuming success. The ordering this test guards - the guard runs on the result, after
+  // the call is recorded - is unchanged.
+  const recordedAt = SOURCE.indexOf('await recordToolExecution(tool, input, result, resultRefusal ? "failed" : "completed", resultRefusal);');
   assert(recordedAt > 0 && landedAt > recordedAt, "the guard runs on the tool result, not before it");
 });
 

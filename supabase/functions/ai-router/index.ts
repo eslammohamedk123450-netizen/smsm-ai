@@ -85,7 +85,7 @@ import { buildIndependentTaskPlan, buildTaskPlan, executeTaskPlan, hasExplicitDe
 import { attemptCostColumns, countsTowardModelHealth, isProtocolSlip, loggableModelInput, MODEL_INPUT_LOG_LIMIT } from "./attempt_health.ts";
 import { advanceProviderKey, keyFailureFromError, resolveProviderKeyForModel } from "./provider_keys.ts";
 import { MAX_KEY_HOPS_PER_ATTEMPT } from "../_shared/provider_key_rotation.ts";
-import { parseAgentDecision, parseAgentProseAnswer, runAgentLoop, type AgentLoopResumeStep, type AgentLoopStep, type AgentTool, type AgentDecision } from "./agent/orchestrator.ts";
+import { parseAgentDecision, parseAgentProseAnswer, refusalFromResult, runAgentLoop, type AgentLoopResumeStep, type AgentLoopStep, type AgentTool, type AgentDecision } from "./agent/orchestrator.ts";
 import { guardSearchClaims, replaceDeniedSearchAnswer } from "./agent/search_answer.ts";
 import { agentStepRow } from "./agent/step_row.ts";
 import { answerDeniesSearchRan, asksForASearch, composeSearchAnswer } from "./agent/search_answer.ts";
@@ -6003,7 +6003,13 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
             tool_result: sanitizeToolCheckpointResult(result),
           },
         });
-        await recordToolExecution(tool, input, result, "completed");
+        // The two records take the same verdict. Measured 22 Dec on v689: `document.word` answered
+        // {"ok":false,"refused":"skill_failed"}, `agent_workspace_steps` filed the call as failed and
+        // `tool_execution_logs` filed it as completed - two records of one call disagreeing, and the
+        // one the reviewer reads was the wrong one. The step's verdict is `refusalFromResult`; this
+        // line now reads the same function instead of assuming the call succeeded.
+        const resultRefusal = refusalFromResult(result);
+        await recordToolExecution(tool, input, result, resultRefusal ? "failed" : "completed", resultRefusal);
         // Another tool finished: whatever reason the search gave for its sentence has passed, so the
         // sentence goes with it. A failure line belongs to the cause that is still standing.
         if (tool !== "web.search") {
