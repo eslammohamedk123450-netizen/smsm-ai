@@ -26,7 +26,7 @@ import { appearsAsNumber, normalizeNumber, PAGE_USER_AGENT, priceFiguresIn } fro
 // The same rule for the build, from one place: a row that claims a build has to say the bundle carried
 // it, or the run is counted as not measured. Reviewer's finding, 22 Dec - the field was written and
 // nothing outside its own module read it.
-import { buildStampVerdict, verdictBeforeCriterion } from "../supabase/functions/_shared/build_stamp_gate.mjs";
+import { buildStampVerdict, gateDecision, verdictBeforeCriterion } from "../supabase/functions/_shared/build_stamp_gate.mjs";
 
 const URL_BASE = (process.env.SUPABASE_URL ?? "").replace(/\/+$/, "");
 const ANON = process.env.SUPABASE_ANON_KEY ?? "";
@@ -354,25 +354,22 @@ async function main() {
   // The third outcome, and the one this file was missing: a run where nothing was judged. Without it the
   // token fix turns a false RED into a false GREEN - the caller writes "green" on exit 0, and a green row
   // for a build nobody measured is worse than a red one, because a red at least gets looked at.
-  const unjudgedVerdicts = ["not_measured", "no_readable_source", "no_figure_found"];
-  const blockingUnjudged = results.filter((result) => result.blocking && unjudgedVerdicts.includes(result.verdict));
-  const allUnjudged = results.length > 0 && results.every((result) => unjudgedVerdicts.includes(result.verdict));
-  if (allUnjudged || blockingUnjudged.length > 0) {
-    const why = allUnjudged
-      ? "every criterion was not measured"
-      : `a blocking criterion was not measured: ${blockingUnjudged.map((result) => `${result.key}=${result.verdict} (http ${result.http_status})`).join(", ")}`;
-    console.error(`gate NOT JUDGED: ${why}`);
+  // The exit code is decided in _shared/build_stamp_gate.mjs so it can be planted: one criterion that
+  // names a different build than the rest makes the whole run "not judged", not a green with a footnote.
+  const decision = gateDecision(results);
+  if (decision.code === 3) {
+    console.error(decision.reason);
     console.error("  the build was not measured, and this is not a pass and not a failure");
     process.exit(3);
   }
-  if (regressions.length > 0 || blocking.length > 0) {
+  if (decision.code === 2) {
     if (regressions.length > 0) console.error(`gate RED on: ${regressions.map((result) => `${result.key} (${result.describe})`).join(", ")}`);
     if (blocking.length > 0) console.error(`gate RED on blocking: ${blocking.map((result) => `${result.key} (todo ${result.todo ?? "MISSING"}) - ${result.describe}`).join(", ")}`);
     // 2 is a judgement: this build is bad. 3 is "I could not judge". They may never share a code, because
     // the caller acts on the difference.
     process.exit(2);
   }
-  console.log("gate GREEN: no criterion that passed now fails");
+  console.log(decision.reason);
 }
 
 try {

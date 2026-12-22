@@ -5,7 +5,7 @@
 // "deploy_log", "unknown" or nothing, where the same sentence would be an assumption wearing the
 // harness's authority.
 import { assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
-import { BUILD_STAMP_SOURCES, buildStampVerdict, verdictBeforeCriterion } from "./build_stamp_gate.mjs";
+import { BUILD_STAMP_SOURCES, buildStampVerdict, gateDecision, verdictBeforeCriterion } from "./build_stamp_gate.mjs";
 
 const SHA = "039014cafb34b317156078640d699102d8aeef84";
 
@@ -72,4 +72,72 @@ Deno.test("a turn that never arrived stays not measured, and a shut counter keep
   assertEquals(verdictBeforeCriterion({ transport: "not_measured", stamp: measured }), "not_measured");
   assertEquals(verdictBeforeCriterion({ transport: "fail", stamp: measured }), "fail");
   assertEquals(verdictBeforeCriterion({ quotaShut: true, stamp: measured }), "not_measured");
+});
+
+// The exit code, tested where it is decided. The reviewer's finding on the first version of this gate:
+// one criterion answered by a warm instance on the previous bytes made that criterion "not measured",
+// the other three measured, and the run exited 0 - and deploy-functions.sh wrote "green". The dollar
+// criterion is the only blocking one, so the blocking guard could not see it either.
+const bundle = (sha: string) => ({ measured: true, source: "bundle", sha, why: "ok" });
+const pass = (key: string, sha: string, extra: Record<string, unknown> = {}) => ({
+  key,
+  verdict: "pass",
+  passed: true,
+  build_stamp: bundle(sha),
+  ...extra,
+});
+const passOnOldBytes = (key: string, sha: string, extra: Record<string, unknown> = {}) => ({
+  key,
+  verdict: "not_measured",
+  passed: false,
+  build_stamp: buildStampVerdict({ build_stamp_source: "env", build_sha: sha }),
+  ...extra,
+});
+
+Deno.test("one criterion on other bytes makes the run not judged, even when the other three passed", () => {
+  const decision = gateDecision([
+    pass("dollar", SHA),
+    passOnOldBytes("image", "8ed3e7684bc5ed12222dad0d843c761d2acffe5b"),
+    pass("summary2027", SHA),
+    pass("greeting", SHA),
+  ]);
+  assertEquals(decision.code, 3, "a run with one criterion on other bytes was called green");
+  assertEquals(decision.reason.includes("image"), true, "the reason does not name the criterion that carried another build");
+  assertEquals(decision.reason.includes("8ed3e768"), true, "the reason does not name the build that criterion carried");
+});
+
+Deno.test("every row on the same bundle build and nothing regressed is green", () => {
+  const decision = gateDecision([pass("dollar", SHA), pass("image", SHA), pass("summary2027", SHA), pass("greeting", SHA)]);
+  assertEquals(decision.code, 0);
+});
+
+Deno.test("a criterion whose row carried no stamp at all is not judged either", () => {
+  const decision = gateDecision([
+    pass("dollar", SHA),
+    { key: "image", verdict: "pass", passed: true, build_stamp: null },
+    pass("summary2027", SHA),
+    pass("greeting", SHA),
+  ]);
+  assertEquals(decision.code, 3);
+});
+
+Deno.test("a real regression is still red, not not-judged", () => {
+  const decision = gateDecision([
+    pass("dollar", SHA),
+    { key: "image", verdict: "fail", passed: false, regression: true, build_stamp: bundle(SHA) },
+    pass("summary2027", SHA),
+    pass("greeting", SHA),
+  ]);
+  assertEquals(decision.code, 2);
+});
+
+Deno.test("a blocking failure is red, and a known failure on the same build is green", () => {
+  assertEquals(
+    gateDecision([pass("dollar", SHA), { key: "image", verdict: "fail", passed: false, blockingFail: true, blocking: true, build_stamp: bundle(SHA) }]).code,
+    2,
+  );
+  assertEquals(
+    gateDecision([pass("dollar", SHA), { key: "image", verdict: "fail", passed: false, build_stamp: bundle(SHA) }]).code,
+    0,
+  );
 });

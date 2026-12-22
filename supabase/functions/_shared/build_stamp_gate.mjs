@@ -71,3 +71,54 @@ export function verdictBeforeCriterion({ transport = null, quotaShut = false, st
   if (!stamp || stamp.measured !== true) return "not_measured";
   return null;
 }
+
+/**
+ * The harness's exit code, decided in one tested place.
+ *
+ * The reviewer's finding, 22 Dec, on the first version of this gate: `unmeasuredBuild` was only checked
+ * when *every* criterion was unmeasured or when a *blocking* one was, and `dollar` is the only blocking
+ * criterion of the four. So one turn answered by a warm instance serving the previous bytes made that
+ * criterion "not measured", the other three measured, and the run exited 0 - and deploy-functions.sh
+ * wrote "green" in docs/harness-verdicts.md. A green that names four criteria while one of them ran on
+ * other bytes is wider than the rows behind it.
+ *
+ * "Green" does not mean "all four passed". It means "everything that passed passed on the same build".
+ * One criterion on old bytes breaks that sentence, it does not merely shorten it.
+ *
+ * 0 = green, 2 = this build is bad, 3 = could not judge. The caller acts on the difference.
+ *
+ * @param {Array<{key?: string, verdict?: string, passed?: boolean, todo?: string|null, blocking?: boolean, blockingFail?: boolean, regression?: boolean, http_status?: number, build_stamp?: {measured?: boolean, source?: string|null, sha?: string|null}|null}>} results
+ * @param {string[]} [unjudgedVerdicts]
+ * @returns {{code: number, reason: string}}
+ */
+export function gateDecision(results, unjudgedVerdicts = ["not_measured", "no_readable_source", "no_figure_found"]) {
+  const rows = Array.isArray(results) ? results : [];
+  const where = (row) => {
+    const stamp = row.build_stamp ?? null;
+    const sha = stamp?.sha ? ` ${String(stamp.sha).slice(0, 8)}` : " no build";
+    return `${row.key} carried${sha} from ${stamp?.source ?? "none"}`;
+  };
+  const unmeasuredBuild = rows.filter((row) => !row.build_stamp || row.build_stamp.measured !== true);
+  const blockingUnjudged = rows.filter((row) => row.blocking && unjudgedVerdicts.includes(row.verdict));
+  const allUnjudged = rows.length > 0 && rows.every((row) => unjudgedVerdicts.includes(row.verdict));
+  if (allUnjudged || blockingUnjudged.length > 0 || unmeasuredBuild.length > 0) {
+    const why = [];
+    if (allUnjudged) why.push("every criterion was not measured");
+    if (blockingUnjudged.length > 0) {
+      why.push(`a blocking criterion was not measured: ${blockingUnjudged.map((row) => `${row.key}=${row.verdict} (http ${row.http_status})`).join(", ")}`);
+    }
+    if (unmeasuredBuild.length > 0) {
+      why.push(`the build was not named by every row: ${unmeasuredBuild.map(where).join(", ")}`);
+    }
+    return { code: 3, reason: `gate NOT JUDGED: ${why.join("; ")}` };
+  }
+  const regressions = rows.filter((row) => row.regression);
+  const blocking = rows.filter((row) => row.blockingFail);
+  if (regressions.length > 0 || blocking.length > 0) {
+    const why = [];
+    if (regressions.length > 0) why.push(`regressions: ${regressions.map((row) => row.key).join(", ")}`);
+    if (blocking.length > 0) why.push(`blocking: ${blocking.map((row) => `${row.key} (todo ${row.todo ?? "MISSING"})`).join(", ")}`);
+    return { code: 2, reason: `gate RED: ${why.join("; ")}` };
+  }
+  return { code: 0, reason: "gate GREEN: no criterion that passed now fails, and every row named the same build" };
+}
