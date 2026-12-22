@@ -38,6 +38,7 @@ import { answerVaultChatQuestion, vaultChatInstruction } from "../_shared/vault_
 import { buildEgyptGrounding, detectEgyptIntent, figuresFromSearchResults, publishedDate, readPricePage, type EgyptGrounding } from "../_shared/egypt_grounding.ts";
 import { buildLearnedSkillsContext, searchLearnedSkills } from "../_shared/learned_skills.ts";
 import { saveExplicitTeaching, serveTeachingAck } from "./agent/learned_skill_write.ts";
+import { buildStampMetadata, readBuildStamp } from "./agent/build_stamp.ts";
 import { normalizeFeatureKey } from "../_shared/prompt_keys.ts";
 import { capabilityDeclaredByAnyModel, capabilityForMime, modelCapabilitiesForAttachments, supportsModelCapabilities, type ModelCapability } from "../_shared/model_capabilities.ts";
 import { ATTACHMENT_SENTENCES, attachmentSentenceForMissingCapabilities } from "../_shared/attachment_sentences.ts";
@@ -1605,7 +1606,14 @@ export async function handleRequest(req: Request, turnClock: TurnClock = createT
       p_status: status,
       p_response_message_id: responseMessageId,
       p_response_text: servedText,
-      p_response_metadata: { ...responseMetadata, prompt_mode: prunedPrompt ? "pruned" : null, turn_timings: turnClock.summary() },
+      // The build that answered, read from the ledger at the turn. Null when it cannot be read, so a
+      // number in this record is always a reading rather than an inference made afterwards.
+      p_response_metadata: {
+        ...responseMetadata,
+        ...buildStampMetadata(await readBuildStamp(supabase)),
+        prompt_mode: prunedPrompt ? "pruned" : null,
+        turn_timings: turnClock.summary(),
+      },
       p_error_code: errorCode,
     });
     if (error) {
