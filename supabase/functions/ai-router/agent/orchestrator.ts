@@ -235,6 +235,194 @@ export const unknownToolNote = (attempted: string, offered: readonly AgentTool[]
 };
 
 /**
+ * The answer a turn still has when no step is left to write one.
+ *
+ * The correction step is a step, and the loop only has so many: a refused call at the last step used
+ * to spend the correction and then end as `max_steps` with `answer: null`, and the results it had
+ * already earned went with it - the same defect one window narrower. Measured by the reviewer, 22 Dec,
+ * `maxSteps: 2`: vault.list completed, gmail.read refused, and the vault's own row was dropped.
+ *
+ * So this is not prose and does not pretend to be: it is the results the tools returned, in the order
+ * they returned them, plus one sentence for the part that could not be done. A person can read their
+ * own vault from it; a failure sentence reads as nothing at all.
+ *
+ * It speaks in the person's words and never in the machine's. `gmail.read` is a name a planner uses,
+ * and a reply that says «gmail.read مش متاحة» tells the person about our plumbing instead of their
+ * mail. Every tool a person can meet here has a name in their own dialect, and a tool with no name is
+ * "something I needed" - a vague sentence is better than a technical one.
+ */
+export const TOOL_LABELS: Readonly<Record<string, string>> = {
+  "mail.rules": "قواعد الإيميل",
+  "mail.watch": "متابعة الإيميل",
+  "vault.list": "الخزنة",
+  "task.create": "التذكير",
+  "task.list": "مهامك",
+  "calendar.list_events": "مواعيدك",
+  "calendar.create_event": "المواعيد",
+  "drive.search": "ملفاتك",
+  "document.word": "الملف",
+  "reading.pdf_text": "قراية الملف",
+  "web.search": "البحث",
+  "research.deep_search": "البحث",
+  "work.plan": "خطة الشغل",
+  "media.image_generate": "الصور",
+  "media.text_to_speech": "الصوت",
+  "connected_app.status": "التطبيقات المتوصلة",
+};
+
+/**
+ * The same name for a whole family, so a tool added tomorrow is not nameless: every family the surface
+ * carries has one. Written from the families the registry and the skill index actually use - a family
+ * key that names no tool is a dead entry, and the guard in the test fails on it.
+ */
+export const TOOL_FAMILY_LABELS: Readonly<Record<string, string>> = {
+  calendar: "مواعيدك",
+  cloudflare: "الموقع",
+  code: "الكود",
+  company: "الشركة",
+  connected_app: "التطبيقات المتوصلة",
+  content: "المحتوى",
+  contributions: "المساهمات",
+  course: "الكورس",
+  cv: "السيرة",
+  deck: "العرض",
+  design: "التصميم",
+  device: "الجهاز",
+  docs: "المستندات",
+  document: "الملف",
+  drive: "ملفاتك",
+  github: "الكود",
+  goals: "أهدافك",
+  invites: "الدعوات",
+  learning: "التعلّم",
+  mail: "إيميلك",
+  media: "الصور والصوت",
+  meet: "الاجتماع",
+  mobile: "التطبيق",
+  montage: "المونتاج",
+  ops: "التشغيل",
+  persona: "الشخصية",
+  product: "الشغل",
+  reading: "قراية الملف",
+  reference: "المراجع",
+  research: "البحث",
+  site: "الموقع",
+  study: "المذاكرة",
+  supabase: "قاعدة البيانات",
+  task: "التذكير",
+  teach: "الشرح",
+  vault: "الخزنة",
+  voice: "الصوت",
+  web: "البحث",
+  work: "خطة الشغل",
+  writing: "الكتابة",
+};
+
+/**
+ * What a tool is called when a person reads about it.
+ *
+ * Never the tool's own name. A name with no label is "something I needed", because a person reading
+ * «حاجة كنت محتاجها» learns what happened to their request, and a person reading `gmail.read` learns
+ * the name of a function they will never call.
+ */
+export function humanToolLabel(name: string): string {
+  const exact = TOOL_LABELS[name];
+  if (exact) return exact;
+  const family = String(name ?? "").split(".")[0];
+  return TOOL_FAMILY_LABELS[family] ?? "حاجة كنت محتاجها";
+}
+
+/**
+ * A result a person can read, and whether anything was left out of it.
+ *
+ * Cutting at a character count erased what sat at the end - a total, a name, a date - which is the
+ * part the person asked for. So a structured result gives its first field with its value intact.
+ *
+ * The "there is more" clause is a claim about the turn, so it is returned as its own fact rather than
+ * inferred from a length: a string that ends exactly at a sentence boundary has nothing left out, and
+ * a sentence that promises details nobody holds is the same defect as a row that says work was done
+ * when it was not. `truncated` is true only when text was actually dropped, and the clause says where
+ * the rest is instead of promising it in general.
+ */
+export type ReadableResult = { text: string; truncated: boolean; dropped: number };
+
+export function readableResult(text: string): ReadableResult {
+  const raw = String(text ?? "").trim();
+  if (!raw) return { text: "", truncated: false, dropped: 0 };
+  let parsed: unknown = null;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    parsed = null;
+  }
+  const firstValue = (value: unknown): string => {
+    if (value === null || value === undefined) return "";
+    if (typeof value === "string") return value.trim();
+    if (typeof value === "number" || typeof value === "boolean") return String(value);
+    if (Array.isArray(value)) return value.length > 0 ? firstValue(value[0]) : "";
+    if (typeof value === "object") {
+      const entries = Object.entries(value as Record<string, unknown>);
+      return entries.length > 0 ? firstValue(entries[0][1]) : "";
+    }
+    return String(value);
+  };
+  if (parsed !== null && typeof parsed === "object") {
+    const record = parsed as Record<string, unknown>;
+    const head = firstValue(parsed);
+    // One field shown, the rest left in the result the turn already has.
+    const rest = Array.isArray(parsed) ? (parsed as unknown[]).length > 1 : Object.entries(record).length > 1;
+    if (head) return { text: head, truncated: rest, dropped: rest ? 1 : 0 };
+    return rest ? { text: "فيها أكتر من حاجة", truncated: true, dropped: 1 } : { text: "", truncated: false, dropped: 0 };
+  }
+  // A plain string: its first sentence, and only when a real sentence follows is anything dropped.
+  const match = raw.match(/^[\s\S]*?[.!؟\n]/u);
+  const firstSentence = (match ? match[0] : raw).trim();
+  const rest = raw.slice(firstSentence.length).trim();
+  return { text: firstSentence, truncated: rest.length > 0, dropped: rest.length };
+}
+
+/** The one clause a truncated result adds, naming where the rest is rather than promising it. */
+export const RESULT_HAS_MORE = "وفي تفاصيل تانية في اللي وصلني.";
+
+/**
+ * The tool results this turn already received, read back out of the messages the loop wrote.
+ *
+ * Read from the messages rather than kept in a second list: the loop writes each result into the
+ * conversation with its own prefix, and a parallel array would be a second copy of the same facts -
+ * one that misses a path the moment a result is produced somewhere else.
+ */
+export function resultsFromMessages(messages: ReadonlyArray<{ role: string; content: string }>): Array<{ tool: string; text: string }> {
+  const results: Array<{ tool: string; text: string }> = [];
+  for (const message of messages) {
+    if (message.role !== "system") continue;
+    const match = message.content.match(/^Agent tool result for ([^\s]+)[^\n]*\n([\s\S]*)$/);
+    if (!match) continue;
+    results.push({ tool: match[1], text: match[2].trim() });
+  }
+  return results;
+}
+
+export function answerFromResultsInHand(
+  results: ReadonlyArray<{ tool: string; text: string }>,
+  request: string,
+  refused: string,
+): string {
+  const arabic = /[\u0600-\u06FF]/.test(request);
+  const lines = results.map((entry, position) => {
+    const readable = readableResult(entry.text);
+    const body = readable.truncated ? `${readable.text} ${RESULT_HAS_MORE}` : readable.text;
+    return arabic
+      ? `${position + 1}. ${humanToolLabel(entry.tool)}: ${body}`
+      : `${position + 1}. ${humanToolLabel(entry.tool)}: ${body}`;
+  });
+  const head = arabic ? "اللي خلص في الطلب ده قبل ما أقف:" : "What this turn finished before it stopped:";
+  const tail = arabic
+    ? `الجزء اللي مش قادر أعمله دلوقتي: ${humanToolLabel(refused)}.`
+    : `The part I could not do: ${humanToolLabel(refused)}.`;
+  return [head, ...lines, "", tail].join("\n");
+}
+
+/**
  * The required fields a tool's own schema declares and this call left empty.
  *
  * A card is a promise about one specific action. A card built from an empty payload promises nothing:
@@ -581,7 +769,11 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
       // work; the refused call is one part of the request that cannot be done here, and the answer
       // says both. A turn with nothing in hand has nothing to say, and still fails here.
       const resultsInHand = steps.filter((item) => item.kind === "tool" && item.status === "completed");
-      if (resultsInHand.length > 0 && !unknownToolCorrectionUsed) {
+      // A correction is a step, and it is only worth spending when a step follows it: on the last
+      // step it was spent and the loop then ended as `max_steps` with nothing to serve. The work is
+      // answered from here instead, because a refused call may not cost the turn its results.
+      const stepsLeft = maxSteps - (index + 1);
+      if (resultsInHand.length > 0 && !unknownToolCorrectionUsed && stepsLeft > 0) {
         unknownToolCorrectionUsed = true;
         // The refused call is a step of its own, closed with the reason it closed on: a row that
         // vanished would leave the answer looking like it was built from a surface that had the tool.
@@ -597,6 +789,19 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
         }));
         if (await options.isCancelled?.()) return { status: "cancelled", steps };
         continue;
+      }
+      // No step left for a correction, or the one correction is already spent: the turn answers with
+      // what it has. A turn with nothing in hand still fails here, because there is nothing to say.
+      if (resultsInHand.length > 0) {
+        const request = [...messages].reverse().find((message) => message.role === "user")?.content ?? "";
+        const step: AgentLoopStep = { index, kind: "error", tool: decision.tool, status: "failed", error: "rejected_unknown_tool" };
+        steps.push(step);
+        await options.onStep?.(step);
+        return {
+          status: "completed",
+          answer: answerFromResultsInHand(resultsFromMessages(messages), request, decision.tool),
+          steps,
+        };
       }
       const step: AgentLoopStep = { index, kind: "error", tool: decision.tool, status: "failed" };
       steps.push(step);
