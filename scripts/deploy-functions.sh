@@ -239,6 +239,17 @@ echo "deploying $fn from $short to $project with: $cli"
 # The deployed rev, written down at the moment the deploy succeeds. Without it nothing can answer the
 # question that actually cost us tonight: not "is the function I am deploying stale" but "is a function
 # nobody is deploying stale", because shared code moved and nobody rebuilt the importers.
+# The bundle carries the commit it was built from. `_shared/build_id.ts` is tracked with the value
+# "unknown"; this writes the real one before the bundle is made and restores it on the way out, so the
+# served bytes name their own commit. Without it every figure of the night was tied to a build by
+# inference - the turn metadata carried thirty-one keys and none named a version - and an assumption
+# about a table is not a reading of the code that answered. The dirty-tree check above has already run,
+# so at this point the tree is the commit; the restore keeps it that way afterwards.
+build_id_file="supabase/functions/_shared/build_id.ts"
+restore_build_id() { git checkout -- "$build_id_file" 2>/dev/null || true; }
+trap restore_build_id EXIT
+bundle_sha="$(git rev-parse "$sha")"
+printf '// written at publish time by scripts/deploy-functions.sh\nexport const BUILD_SHA = "%s";\n' "$bundle_sha" > "$build_id_file"
 if $cli functions deploy "$fn" --project-ref "$project" --yes --use-api; then
   mkdir -p "$(git rev-parse --absolute-git-dir)/deploy"
   printf '%s %s\n' "$sha" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$(git rev-parse --absolute-git-dir)/deploy/$fn.txt"

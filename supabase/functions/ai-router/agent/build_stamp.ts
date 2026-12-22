@@ -11,18 +11,22 @@
 // number is believed.
 //
 // So the two are kept apart and the field says which one it is:
-//   - `build_sha`/`build_version` are this process's own build. They can only come from an environment
-//     the deploy sets before the bundle boots. Nothing else is knowledge of self.
+//   - `build_sha` is this process's own build. It comes from `_shared/build_id.ts`, a constant the
+//     deploy writes into the bundle before it is made: the value is inside the bytes that shipped, so
+//     reporting it is reporting the code that is running. An environment the deploy set is the second
+//     source of the same knowledge; the ledger is not a source of it at all.
 //   - `deploy_sha`/`deploy_version` are the newest ledger row, and they say so. They answer "what does
 //     the ledger say is serving", not "what is running here".
-//   - `build_stamp_source` is "env", "deploy_log" or "unknown", and `build_sha` is null unless it is
-//     "env". A claim may not be wider than the row behind it.
+//   - `build_stamp_source` is "bundle", "env", "deploy_log" or "unknown", and `build_sha` is null
+//     unless it is "bundle" or "env". A claim may not be wider than the row behind it.
 //
 // Measured 22 Dec: neither credential in the vault can read or set project secrets (HTTP 403,
-// edge_functions_secrets_read), so the environment path is present but not yet fed, and today the
-// answer is the ledger with its name on it.
+// edge_functions_secrets_read), so the environment path cannot be fed from this pipeline. The bundle
+// path needs no permission at all, and it is the one that answers today.
 
-export type BuildStampSource = "env" | "deploy_log" | "unknown";
+import { BUILD_SHA } from "../../_shared/build_id.ts";
+
+export type BuildStampSource = "bundle" | "env" | "deploy_log" | "unknown";
 
 export interface BuildStamp {
   build_version: number | null;
@@ -71,9 +75,22 @@ export async function readBuildStamp(
   slug = "ai-router",
   now: number = Date.now(),
   env: { get(key: string): string | undefined } = Deno.env,
+  bundleSha: string = BUILD_SHA,
 ): Promise<BuildStamp> {
-  // Self-knowledge first. If the deploy put the sha in the environment this process booted with, it
-  // is this process's build and nothing else has to be asked.
+  // Self-knowledge first, and the bundle is the strongest form of it: the sha is a constant inside the
+  // bytes this process is running, so nothing outside has to be asked or believed.
+  const inBundle = (bundleSha ?? "").trim();
+  if (inBundle !== "" && inBundle !== "unknown") {
+    return {
+      build_version: null,
+      build_sha: inBundle,
+      deploy_version: null,
+      deploy_sha: null,
+      build_stamp_source: "bundle",
+    };
+  }
+
+  // Then an environment the deploy set before this process booted. Same knowledge, weaker carrier.
   const ownSha = (env.get(envKey(slug, "BUILD_SHA")) ?? "").trim();
   if (ownSha !== "") {
     return {

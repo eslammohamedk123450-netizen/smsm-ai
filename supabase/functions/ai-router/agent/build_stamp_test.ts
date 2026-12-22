@@ -137,6 +137,42 @@ Deno.test("a good ledger read is cached for a minute, and a failure is not", asy
   assertEquals(retried.deploy_version, 695, "a failure is retried, not remembered");
 });
 
+Deno.test("the bundle's own constant is the build, and nothing is asked or read", async () => {
+  forgetBuildStamp();
+  const asked: string[] = [];
+  const stamp = await readBuildStamp(
+    ledgerClient([{ version: 1, sha: "ledger" }], asked),
+    "ai-router",
+    1_000,
+    envWith({ AI_ROUTER_BUILD_SHA: "envsha" }),
+    "aa58e3c4",
+  );
+  assertEquals(stamp, {
+    build_version: null,
+    build_sha: "aa58e3c4",
+    deploy_version: null,
+    deploy_sha: null,
+    build_stamp_source: "bundle",
+  });
+  assertEquals(asked, [], "the ledger is not asked when the bundle says who it is");
+});
+
+Deno.test("an unbuilt bundle falls through to the environment, then to the ledger", async () => {
+  forgetBuildStamp();
+  const viaEnv = await readBuildStamp(ledgerClient([]), "ai-router", 1_000, envWith({ AI_ROUTER_BUILD_SHA: "envsha" }), "unknown");
+  assertEquals([viaEnv.build_stamp_source, viaEnv.build_sha], ["env", "envsha"]);
+
+  forgetBuildStamp();
+  const viaLedger = await readBuildStamp(ledgerClient([{ version: 693, sha: "41291e55" }]), "ai-router", 1_000, NO_ENV, "unknown");
+  assertEquals([viaLedger.build_stamp_source, viaLedger.build_sha], ["deploy_log", null]);
+});
+
+Deno.test("a build sha is never claimed from the ledger", async () => {
+  forgetBuildStamp();
+  const fromLedger = await readBuildStamp(ledgerClient([{ version: 693, sha: "41291e55" }]), "ai-router", 1_000, NO_ENV, "unknown");
+  assertEquals(fromLedger.build_stamp_source === "deploy_log" && fromLedger.build_sha === null, true);
+});
+
 Deno.test("the metadata names every field, and null stays null", () => {
   assertEquals(buildStampMetadata({
     build_version: null,
