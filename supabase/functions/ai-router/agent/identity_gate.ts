@@ -19,6 +19,7 @@ export interface IdentityReads {
   profile: Record<string, unknown> | null;
   profileError: { message?: string | null } | null;
   ownerRow: { user_id?: string | null } | null;
+  ownerError: { message?: string | null } | null;
 }
 
 export interface IdentityRefusal {
@@ -40,13 +41,19 @@ export async function readIdentity(supabase: any, userId: string): Promise<Ident
     profile: profile?.data ?? null,
     profileError: profile?.error ?? null,
     ownerRow: owner?.data ?? null,
+    ownerError: owner?.error ?? null,
   };
 }
 
 /** Null when the caller may be served; the refusal otherwise, in the order the router always used. */
 export function identityRefusal(reads: IdentityReads): IdentityRefusal | null {
-  if (reads.maintenanceError) {
-    console.error("Maintenance mode lookup failed:", reads.maintenanceError.message);
+  // A read that failed is not a read that said no. The owner row is read with the other two now, so
+  // its failure has to be caught here as well: without this, an owner whose row could not be read
+  // during maintenance was told the service was closed instead of that it could not be checked, and
+  // nothing was logged. Same status, same sentence, and each failure keeps its own line.
+  if (reads.maintenanceError || reads.ownerError) {
+    if (reads.maintenanceError) console.error("Maintenance mode lookup failed:", reads.maintenanceError.message);
+    if (reads.ownerError) console.error("Maintenance admin check failed:", reads.ownerError.message);
     return { status: 503, error: "Could not validate service availability." };
   }
   if (reads.maintenanceSetting?.value === "true" && !reads.ownerRow) {

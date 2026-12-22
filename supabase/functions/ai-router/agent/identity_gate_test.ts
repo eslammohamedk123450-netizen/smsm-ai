@@ -52,7 +52,7 @@ Deno.test("maintenance keeps a non-admin out and lets the owner through", () => 
     ...base,
     profile: { is_banned: false, admitted_at: "2026-01-01" },
     profileError: null,
-    ownerRow: null,
+    ownerRow: null, ownerError: null,
   });
   assertEquals(nonAdmin?.status, 503);
   assertEquals(nonAdmin?.error.includes("الصيانة"), true);
@@ -61,7 +61,7 @@ Deno.test("maintenance keeps a non-admin out and lets the owner through", () => 
     ...base,
     profile: { is_banned: false, admitted_at: "2026-01-01" },
     profileError: null,
-    ownerRow: { user_id: "user-1" },
+    ownerRow: { user_id: "user-1" }, ownerError: null,
   });
   assertEquals(owner, null);
 });
@@ -72,7 +72,7 @@ Deno.test("a failed maintenance read is a 503 before anything else is judged", (
     maintenanceError: { message: "down" },
     profile: { is_banned: false, admitted_at: "2026-01-01" },
     profileError: null,
-    ownerRow: { user_id: "user-1" },
+    ownerRow: { user_id: "user-1" }, ownerError: null,
   });
   assertEquals(refusal?.status, 503);
   assertEquals(refusal?.error, "Could not validate service availability.");
@@ -80,10 +80,35 @@ Deno.test("a failed maintenance read is a 503 before anything else is judged", (
 
 Deno.test("the profile refusals keep their order and their codes", () => {
   const maintenanceOff = { maintenanceSetting: { value: "false" }, maintenanceError: null };
-  assertEquals(identityRefusal({ ...maintenanceOff, profile: null, profileError: { message: "x" }, ownerRow: null })?.status, 500);
-  assertEquals(identityRefusal({ ...maintenanceOff, profile: null, profileError: null, ownerRow: null })?.status, 403);
-  assertEquals(identityRefusal({ ...maintenanceOff, profile: { is_banned: true, admitted_at: "2026-01-01" }, profileError: null, ownerRow: null })?.status, 403);
-  const notAdmitted = identityRefusal({ ...maintenanceOff, profile: { is_banned: false, admitted_at: null }, profileError: null, ownerRow: null });
+  assertEquals(identityRefusal({ ...maintenanceOff, profile: null, profileError: { message: "x" }, ownerRow: null, ownerError: null })?.status, 500);
+  assertEquals(identityRefusal({ ...maintenanceOff, profile: null, profileError: null, ownerRow: null, ownerError: null })?.status, 403);
+  assertEquals(identityRefusal({ ...maintenanceOff, profile: { is_banned: true, admitted_at: "2026-01-01" }, profileError: null, ownerRow: null, ownerError: null })?.status, 403);
+  const notAdmitted = identityRefusal({ ...maintenanceOff, profile: { is_banned: false, admitted_at: null }, profileError: null, ownerRow: null, ownerError: null });
   assertEquals(notAdmitted?.code, "admission_required");
-  assertEquals(identityRefusal({ ...maintenanceOff, profile: { is_banned: false, admitted_at: "2026-01-01" }, profileError: null, ownerRow: null }), null);
+  assertEquals(identityRefusal({ ...maintenanceOff, profile: { is_banned: false, admitted_at: "2026-01-01" }, profileError: null, ownerRow: null, ownerError: null }), null);
+});
+
+Deno.test("an owner row that could not be read is a 503 that says so, not a closed service", () => {
+  const logged: string[] = [];
+  const original = console.error;
+  console.error = (...args: unknown[]) => { logged.push(args.map(String).join(" ")); };
+  try {
+    const refusal = identityRefusal({
+      maintenanceSetting: { value: "true" },
+      maintenanceError: null,
+      profile: { is_banned: false, admitted_at: "2026-01-01" },
+      profileError: null,
+      ownerRow: null,
+      ownerError: { message: "connection reset" },
+    });
+    assertEquals(refusal?.status, 503);
+    assertEquals(refusal?.error, "Could not validate service availability.");
+    assertEquals(
+      logged.some((line) => line.includes("Maintenance admin check failed") && line.includes("connection reset")),
+      true,
+      "the failure was not logged, so it reads like a closed service",
+    );
+  } finally {
+    console.error = original;
+  }
 });
