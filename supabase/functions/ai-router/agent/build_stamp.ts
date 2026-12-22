@@ -1,24 +1,48 @@
-// Which build answered this turn, read from the ledger at the turn.
+// What answered this turn, and how sure that answer is.
 //
-// On 22 Dec every figure of the night was tied to a build by inference: the turn's metadata carried
-// thirty-one keys and none of them named a version, the response headers carried none either, and the
-// only way to say "this ran on v691" was to assume the ledger had not changed during the turn. An
-// assumption is not a reading, so the reply now carries the reading.
+// On 22 Dec every figure of the night was tied to a build by inference: the turn metadata carried
+// thirty-one keys and none named a version, and the headers carry no build fingerprint either, so
+// "this ran on v691" rested on assuming the ledger had not moved during the turn.
 //
-// The source is public.deploy_log - the same rows the publish writes - because the bundle carries no
-// stamp of its own and the deploy sets no environment for the function. The newest row for this slug
-// is what the publisher recorded as serving.
+// The first attempt at a fix read the newest deploy_log row and called it `build_version`. The
+// reviewer refused it, correctly: the row names the newest publish, not the build in this process. A
+// turn served by a warm instance one minute after a publish would have claimed the new version while
+// running the old code - a wrong number is worse than none, because null says "not known" and a wrong
+// number is believed.
 //
-// It answers null when there is no row and null when the read fails. A made-up version is worse than
-// none: null says "not known", a wrong number says "this is the build" and is believed.
+// So the two are kept apart and the field says which one it is:
+//   - `build_sha`/`build_version` are this process's own build. They can only come from an environment
+//     the deploy sets before the bundle boots. Nothing else is knowledge of self.
+//   - `deploy_sha`/`deploy_version` are the newest ledger row, and they say so. They answer "what does
+//     the ledger say is serving", not "what is running here".
+//   - `build_stamp_source` is "env", "deploy_log" or "unknown", and `build_sha` is null unless it is
+//     "env". A claim may not be wider than the row behind it.
+//
+// Measured 22 Dec: neither credential in the vault can read or set project secrets (HTTP 403,
+// edge_functions_secrets_read), so the environment path is present but not yet fed, and today the
+// answer is the ledger with its name on it.
+
+export type BuildStampSource = "env" | "deploy_log" | "unknown";
 
 export interface BuildStamp {
-  version: number | null;
-  sha: string | null;
+  build_version: number | null;
+  build_sha: string | null;
+  deploy_version: number | null;
+  deploy_sha: string | null;
+  build_stamp_source: BuildStampSource;
 }
 
-// One read a minute per instance. The ledger changes when a publish lands, and a publish that landed
-// mid-turn should not make every turn of that minute pay for a query.
+const UNKNOWN: BuildStamp = {
+  build_version: null,
+  build_sha: null,
+  deploy_version: null,
+  deploy_sha: null,
+  build_stamp_source: "unknown",
+};
+
+// One ledger read a minute per instance. A publish that lands mid-minute should not make every turn
+// of that minute pay for a query. The environment is never cached: it is read every turn, because it
+// is the one thing that would have to change under a running process for the stamp to be wrong.
 const CACHE_MS = 60_000;
 
 const cache = new Map<string, { at: number; stamp: BuildStamp }>();
@@ -27,20 +51,43 @@ export function forgetBuildStamp(): void {
   cache.clear();
 }
 
+function envKey(slug: string, suffix: string): string {
+  return `${slug.toUpperCase().replace(/[^A-Z0-9]+/g, "_")}_${suffix}`;
+}
+
+function parseVersion(raw: string | undefined): number | null {
+  if (typeof raw !== "string" || raw.trim() === "") return null;
+  const n = Number(raw.trim());
+  return Number.isFinite(n) ? n : null;
+}
+
 /**
- * The newest deploy_log row for `slug`, as this instance last read it.
+ * The build stamp for a turn on `slug`.
  *
- * `now` is a parameter so a test can move the clock instead of sleeping.
+ * `env` and `now` are parameters so a test can plant both without touching the process.
  */
 export async function readBuildStamp(
   supabase: any,
   slug = "ai-router",
   now: number = Date.now(),
+  env: { get(key: string): string | undefined } = Deno.env,
 ): Promise<BuildStamp> {
+  // Self-knowledge first. If the deploy put the sha in the environment this process booted with, it
+  // is this process's build and nothing else has to be asked.
+  const ownSha = (env.get(envKey(slug, "BUILD_SHA")) ?? "").trim();
+  if (ownSha !== "") {
+    return {
+      build_version: parseVersion(env.get(envKey(slug, "BUILD_VERSION"))),
+      build_sha: ownSha,
+      deploy_version: null,
+      deploy_sha: null,
+      build_stamp_source: "env",
+    };
+  }
+
   const hit = cache.get(slug);
   if (hit && now - hit.at < CACHE_MS) return hit.stamp;
 
-  const unknown: BuildStamp = { version: null, sha: null };
   try {
     const { data, error } = await supabase
       .from("deploy_log")
@@ -51,23 +98,34 @@ export async function readBuildStamp(
       .maybeSingle();
     // A failure is not cached: the next turn asks again rather than repeating a silence for a minute.
     if (error) {
-      console.error("Could not read the build stamp from deploy_log:", error.message ?? error);
-      return unknown;
+      console.error("Could not read the deployed stamp from deploy_log:", error.message ?? error);
+      return UNKNOWN;
     }
-    const row = (data ?? {}) as Record<string, unknown>;
+    if (!data) return UNKNOWN;
+    const row = data as Record<string, unknown>;
     const stamp: BuildStamp = {
-      version: typeof row.version === "number" ? row.version : null,
-      sha: typeof row.sha === "string" && row.sha.length > 0 ? row.sha : null,
+      // The ledger cannot speak for this process, so it does not fill the build fields.
+      build_version: null,
+      build_sha: null,
+      deploy_version: typeof row.version === "number" ? row.version : null,
+      deploy_sha: typeof row.sha === "string" && row.sha.length > 0 ? row.sha : null,
+      build_stamp_source: "deploy_log",
     };
     cache.set(slug, { at: now, stamp });
     return stamp;
   } catch (caught) {
-    console.error("Could not read the build stamp from deploy_log:", caught);
-    return unknown;
+    console.error("Could not read the deployed stamp from deploy_log:", caught);
+    return UNKNOWN;
   }
 }
 
 /** The stamp as metadata keys, so a turn's record names the build without changing anything else. */
 export function buildStampMetadata(stamp: BuildStamp): Record<string, number | string | null> {
-  return { build_version: stamp.version, build_sha: stamp.sha };
+  return {
+    build_version: stamp.build_version,
+    build_sha: stamp.build_sha,
+    deploy_version: stamp.deploy_version,
+    deploy_sha: stamp.deploy_sha,
+    build_stamp_source: stamp.build_stamp_source,
+  };
 }
