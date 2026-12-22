@@ -1024,7 +1024,7 @@ export function declineRowFields(branch: DeclineBranch, model: string | null, du
   };
 }
 
-async function noteDecline(
+export async function noteDecline(
   deps: AgentDeps,
   fetchImpl: FetchLike,
   input: AgentInput,

@@ -7,7 +7,7 @@
 //
 // A row that names a model it never asked is worse than a blank: it is a fact that is not true.
 import { assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
-import { declineRowFields, MINIMAL_CHAT_MODEL } from "./minimal_chat.ts";
+import { declineRowFields, MINIMAL_CHAT_MODEL, noteDecline } from "./minimal_chat.ts";
 
 Deno.test("the row carries the model that was actually considered", () => {
   const row = declineRowFields("key_missing", "deepseek-v4-flash:free", 12);
@@ -40,4 +40,24 @@ Deno.test("the two causes are two branches in the code, not one", async () => {
     true,
     "the chosen model's key failing is back to no_key, or the model is not named",
   );
+});
+
+Deno.test("the model handed to noteDecline is the model the row carries", async () => {
+  // The assertions above check the fields and the call sites; neither holds the wire between them,
+  // and a noteDecline that passed null into declineRowFields stayed green. This one starts at the
+  // row that actually goes to the table.
+  const sent: string[] = [];
+  const deps = {
+    config: { supabaseUrl: "https://example.invalid", serviceRoleKey: "service-key" },
+  } as unknown as Parameters<typeof noteDecline>[0];
+  const fetchImpl = (async (_url: string, init: { body?: string }) => {
+    sent.push(String(init?.body ?? ""));
+    return new Response(null, { status: 201 });
+  }) as unknown as Parameters<typeof noteDecline>[1];
+  const input = {} as Parameters<typeof noteDecline>[2];
+  await noteDecline(deps, fetchImpl, input, "key_missing", performance.now(), "deepseek-v4-flash:free");
+  assertEquals(sent.length, 1);
+  const row = JSON.parse(sent[0]) as Record<string, unknown>;
+  assertEquals(row.model_identifier, "deepseek-v4-flash:free", "the row named a model the turn never asked");
+  assertEquals(row.error_code, "key_missing");
 });
