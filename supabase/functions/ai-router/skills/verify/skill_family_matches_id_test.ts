@@ -1,41 +1,29 @@
 // A skill answers to one family, and its id says which.
 //
-// Measured 22 Dec: `product.feature_requests` carried `family: "ops"` while its id named the product
-// namespace, and product is itself a family. So a count by id found 16 product skills and a count by
-// family found 15, and each was reproducible, defensible and different. That is the class this file
-// catches: not every id namespace is a family name (document.* belongs to documents, task.* to tasks,
-// course.* to courses), so the rule is narrower than "family equals the id" and wider than nothing -
-// when the id's namespace is a family some skill declares, the skill must belong to that family.
-//
-// It reads ALL_SKILLS, not SKILLS. SKILLS is what passed the gate today (195 of 195 on 22 Dec), and a
-// guard that only looks at the registered set goes blind exactly when it matters: the first skill the
-// gate refuses would be the one nobody checked. The two counts are asserted so this cannot pass by
-// accident on a tree where the two lists happen to be equal.
+// The rule and the scan live in ../family_conflicts.ts; this file holds them to the tree. It reads the
+// scan's source by identity, not by size: `ALL_SKILLS` and `SKILLS` are the same length today (195 /
+// 195, 0 blocked), so a length check would pass whether the scan read the whole tree or only the
+// registered part - which is how the first version of this guard stayed green when the source was
+// swapped back to `SKILLS`.
 import { assert, assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
 import { ALL_SKILLS } from "../all.ts";
 import { SKILLS } from "../registry.ts";
+import { familyConflicts, familyConflictsIn, scannedSkills } from "../family_conflicts.ts";
 
-Deno.test("a skill whose id names a family belongs to that family", () => {
-  const skills = ALL_SKILLS as Array<{ id?: unknown; family?: unknown }>;
-  assert(skills.length >= 100, `only ${skills.length} skills found; the scan is wrong, not the tree`);
-  // The guard has to see everything the tree defines, and everything the tree defines has to include
-  // everything the gate let through. If these two ever invert, the scan is reading the wrong list.
+Deno.test("the scan reads every spec the tree defines, not the registry's filtered copy", () => {
+  // Identity, not length: swapping `ALL_SKILLS` for `SKILLS` in the scan keeps every count the same and
+  // makes the guard blind to the first refused skill. This assertion is what makes that swap fail.
+  assert(scannedSkills() === ALL_SKILLS, "the scan reads something other than the tree's full list");
   assert(
-    skills.length >= (SKILLS as unknown[]).length,
-    `${skills.length} skills in ALL_SKILLS but ${(SKILLS as unknown[]).length} registered; the scan is reading a subset`,
+    (SKILLS as unknown[]) !== (ALL_SKILLS as unknown[]),
+    "the registry's list is the tree's list, so this check cannot tell them apart",
   );
-  const families = new Set(skills.map((skill) => String(skill?.family ?? "")).filter(Boolean));
-  assert(families.size >= 5, `only ${families.size} families found; the scan is wrong`);
-  const conflicts: string[] = [];
-  for (const skill of skills) {
-    const id = String(skill?.id ?? "");
-    const family = String(skill?.family ?? "");
-    const namespace = id.split(".")[0] ?? "";
-    if (!namespace || !family) continue;
-    if (!families.has(namespace)) continue;
-    if (family === namespace) continue;
-    conflicts.push(`${id} says family "${family}", its id says "${namespace}"`);
-  }
+  assert((ALL_SKILLS as unknown[]).length >= (SKILLS as unknown[]).length, "the registry is larger than the tree");
+  assert((ALL_SKILLS as unknown[]).length >= 100, `only ${(ALL_SKILLS as unknown[]).length} skills; the scan is wrong`);
+});
+
+Deno.test("no skill on this tree answers to two families", () => {
+  const conflicts = familyConflicts();
   assertEquals(conflicts, [], `one skill answering to two families: ${conflicts.join("; ")}`);
 });
 
@@ -48,20 +36,11 @@ Deno.test("the product family and the product namespace are the same set", () =>
   assertEquals(byId, byFamily, `product is ${byId} skills by id and ${byFamily} by family`);
 });
 
-Deno.test("the scan covers a refused skill too", () => {
-  // The reason this file reads ALL_SKILLS: a skill the gate refused is not in SKILLS, and it is the one
-  // most in need of a check. Proven by construction rather than by a plant - the scan is run over a
-  // list with one extra, deliberately conflicting entry, and the conflict is found.
-  const withAConflict = [
-    ...(ALL_SKILLS as Array<{ id?: unknown; family?: unknown }>),
-    { id: "product.planted_conflict", family: "ops" },
-  ];
-  const families = new Set(withAConflict.map((skill) => String(skill?.family ?? "")).filter(Boolean));
-  const found = withAConflict.filter((skill) => {
-    const id = String(skill?.id ?? "");
-    const family = String(skill?.family ?? "");
-    const namespace = id.split(".")[0] ?? "";
-    return namespace && family && families.has(namespace) && family !== namespace;
-  });
-  assertEquals(found.map((skill) => String(skill.id)), ["product.planted_conflict"]);
+Deno.test("the scan finds a planted conflict, by name", () => {
+  // The same function the tree runs, over the tree's own list plus one entry: not a rule written a
+  // second time in a test, which is what the first version did and why it could not fail.
+  const planted = { id: "product.planted_conflict", family: "ops" } as unknown as (typeof ALL_SKILLS)[number];
+  const found = familyConflictsIn([...(ALL_SKILLS as readonly (typeof ALL_SKILLS)[number][]), planted]);
+  assertEquals(found.length, 1, `expected one conflict, got ${found.length}: ${found.join("; ")}`);
+  assert(found[0].startsWith("product.planted_conflict"), found[0]);
 });
