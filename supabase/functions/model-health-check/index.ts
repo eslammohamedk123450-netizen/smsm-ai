@@ -469,15 +469,28 @@ async function mapLimit<T, R>(items: T[], limit: number, worker: (item: T) => Pr
   return results;
 }
 
+/**
+ * The models a scheduled probe may spend a key on: enabled ones, and chat-capable ones.
+ *
+ * `enabled` is the owner's switch. Measured 22 Dec: this read took every model in the table and
+ * filtered only on chat-capability, so a model he had switched off was probed on every round, its
+ * failures were written into key health, and the counts reported work nobody asked for. A model he
+ * turned off is not a candidate for a probe either - switching it back on is what starts the probing.
+ */
+export function probeableModels(rows: readonly ModelRow[]): ModelRow[] {
+  return rows.filter((model) => model.enabled !== false && isChatCapable(model.capabilities_json));
+}
+
 async function runScheduledChecks(serviceClient: SupabaseClient): Promise<Response> {
   const { data: modelData, error: modelError } = await serviceClient
     .from("ai_models")
     .select("id,name,provider_id,model_identifier,enabled,routing_group,response_timeout_ms,capabilities_json")
+    .eq("enabled", true)
     .order("id", { ascending: true })
     .limit(500);
   if (modelError) return jsonResponse({ error: "Could not load models." }, 500);
 
-  const models = ((modelData ?? []) as ModelRow[]).filter((model) => isChatCapable(model.capabilities_json));
+  const models = probeableModels((modelData ?? []) as ModelRow[]);
   if (models.length === 0) return jsonResponse({ checked: 0, succeeded: 0, failed: 0, skipped: 0 });
   const providerIds = [...new Set(models.map((model) => model.provider_id))];
   const { data: providerData, error: providerError } = await serviceClient

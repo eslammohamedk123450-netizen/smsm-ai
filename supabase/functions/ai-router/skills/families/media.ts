@@ -132,6 +132,35 @@ function refuse(skill: string, ctx: SkillContext, error: unknown): SkillResult {
   return fail(mediaFailureText(error), code);
 }
 
+/**
+ * The image model this platform's own table points at: one active row, the default one first.
+ *
+ * This is the Studio's source of truth (`image-generator` reads the same row the same way), and the
+ * chat now reads it too. Measured 22 Dec: the chat passed no model at all, so the shared file's
+ * hardcoded name was used - agnes-image-2.5-flash - while the row said agnes-image-2.0-flash. Two
+ * model names on one endpoint, and the row could not switch the chat path off.
+ *
+ * No name lives in code as a fallback: a build with no active row returns null and the caller says so
+ * in one sentence, which is a fact the person can act on and a hardcoded name is not.
+ */
+export async function imageModelIdentifier(ctx: SkillContext): Promise<string | null> {
+  try {
+    const answer = await ctx.supabase
+      .from("suly_media_generation_models")
+      .select("model_identifier")
+      .eq("service_type", "image")
+      .eq("is_active", true)
+      .order("is_default", { ascending: false })
+      .limit(1)
+      .maybeSingle();
+    const row = (answer as { data?: { model_identifier?: unknown } } | null)?.data;
+    const model = typeof row?.model_identifier === "string" ? row.model_identifier.trim() : "";
+    return model || null;
+  } catch {
+    return null;
+  }
+}
+
 async function requireKey(ctx: SkillContext, slot: MediaSlot): Promise<string | null> {
   const resolved = await resolveMediaKey(ctx.supabase, ctx.userId, slot);
   if (resolved?.key) return resolved.key;
@@ -215,9 +244,11 @@ export const MEDIA_SKILLS: SkillSpec[] = [
       }
       const key = (await requireKey(ctx, "image")) ?? (await platformImageKey(ctx));
       if (!key) return fail(NO_KEY, "no_key");
+      const model = await imageModelIdentifier(ctx);
+      if (!model) return refuse("media.image_generate", ctx, new MediaError("no_model", "media_no_image_model"));
       let image: ImageResult;
       try {
-        image = await generateImage({ prompt, key, fetchImpl: ctx.httpFetch });
+        image = await generateImage({ prompt, key, model, fetchImpl: ctx.httpFetch });
       } catch (error) {
         return refuse("media.image_generate", ctx, error);
       }
@@ -282,6 +313,8 @@ export const MEDIA_SKILLS: SkillSpec[] = [
       if (!imageUrl) return fail("محتاج رابط الصورة اللي هعدّلها، أو يبعتها مع رسالته.", "no_image");
       const key = (await requireKey(ctx, "image")) ?? (await platformImageKey(ctx));
       if (!key) return fail(NO_KEY, "no_key");
+      const model = await imageModelIdentifier(ctx);
+      if (!model) return refuse("media.image_edit", ctx, new MediaError("no_model", "media_no_image_model"));
       let source: { bytes: Uint8Array; mime: string };
       let image: ImageResult;
       try {
@@ -291,6 +324,7 @@ export const MEDIA_SKILLS: SkillSpec[] = [
           sourceBytes: source.bytes,
           sourceMime: source.mime,
           key,
+          model,
           fetchImpl: ctx.httpFetch,
         });
       } catch (error) {

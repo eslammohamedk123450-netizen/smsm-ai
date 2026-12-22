@@ -21,9 +21,16 @@ import {
   type ServiceSlot,
 } from "./service_keys.ts";
 
-/** The image endpoint and model the platform's own image row points at (suly_media_generation_models). */
+/**
+ * The image endpoint. The model is NOT named here: it is the row the platform's own table points at
+ * (`suly_media_generation_models`, is_active + is_default), read by the caller and passed in.
+ *
+ * Measured 22 Dec: this file named agnes-image-2.5-flash while that row said agnes-image-2.0-flash,
+ * and the chat skill passed no model at all - so a picture asked for in a chat went to a model name
+ * the owner never set, on the same endpoint the Studio uses with the row's own name. A name in code
+ * is a second source of truth, and the row cannot switch it off.
+ */
 export const IMAGE_ENDPOINT = "https://apihub.agnes-ai.com/v1/images/generations";
-export const IMAGE_MODEL = "agnes-image-2.5-flash";
 
 /** Speech out: the Arabic voice this account actually holds. */
 export const SPEECH_OUT_ENDPOINT = "https://api.sws.speechify.com/v1/audio/speech";
@@ -74,7 +81,8 @@ export type MediaErrorCode =
   | "bad_response"
   | "too_large"
   | "too_long"
-  | "no_source";
+  | "no_source"
+  | "no_model";
 
 export class MediaError extends Error {
   code: MediaErrorCode;
@@ -262,7 +270,8 @@ async function callImage(input: ImageCallInput): Promise<ImageResult> {
   if (!prompt) throw new MediaError("no_source", "media_no_prompt");
   if (prompt.length > 2048) throw new MediaError("too_long", "media_prompt_too_long");
   const fetchImpl = doFetch(input.fetchImpl);
-  const model = input.model ?? IMAGE_MODEL;
+  const model = String(input.model ?? "").trim();
+  if (!model) throw new MediaError("no_model", "media_no_image_model");
 
   const body: Record<string, unknown> = { model, prompt, n: 1 };
   if (input.source) {
@@ -322,7 +331,7 @@ async function callImage(input: ImageCallInput): Promise<ImageResult> {
 }
 
 /** A new picture from words. */
-export function generateImage(input: { prompt: string; key: string; model?: string; fetchImpl?: FetchLike }): Promise<ImageResult> {
+export function generateImage(input: { prompt: string; key: string; model: string; fetchImpl?: FetchLike }): Promise<ImageResult> {
   return callImage(input);
 }
 
@@ -335,7 +344,7 @@ export function editImage(input: {
   sourceBytes: Uint8Array;
   sourceMime: string;
   key: string;
-  model?: string;
+  model: string;
   fetchImpl?: FetchLike;
 }): Promise<ImageResult> {
   if (!input.sourceBytes?.length) throw new MediaError("no_source", "media_no_source_image");
@@ -788,6 +797,7 @@ export const MEDIA_FAILURE_TEXT: Record<MediaErrorCode, string> = {
   too_large: "الملف أكبر من الحد المسموح. صغّره وجرّب تاني.",
   too_long: "الطلب أطول من الحد المسموح في مرة واحدة. اختصره وجرّب تاني.",
   no_source: "محتاج الطلب يكون واضح: وصف للصورة، أو نص للصوت، أو تسجيل للتفريغ.",
+  no_model: "مفيش موديل صور مفعّل على الحساب ده دلوقتي، فمقدرتش أولّد الصورة. كلّم المسؤول عن الحساب يفعّله.",
 };
 
 /** The sentence for one failure, never a status code and never a provider name. */

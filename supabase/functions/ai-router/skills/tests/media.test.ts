@@ -10,6 +10,9 @@ import type { SkillContext, SkillResult } from "../types.ts";
 
 const USER = "00000000-0000-0000-0000-000000000001";
 
+/** The model the platform's own row points at: the skill reads it, so the stub serves it. */
+const MEDIA_MODEL = "agnes-image-2.0-flash";
+
 /** A real 1x1 PNG: the family decides the format from the bytes, so the fixture has to be one. */
 const PNG_B64 =
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFAAH/q842iQAAAABJRU5ErkJggg==";
@@ -40,16 +43,31 @@ function fakeSupabase(store: Capture) {
           Promise.resolve({ data: { signedUrl: `https://files.example.invalid/${path}?token=test` }, error: null }),
       }),
     },
-    from: (table: string) => ({
-      insert: (row: Record<string, unknown>) => ({
-        select: () => ({
-          single: () => {
-            store.rows.push({ table, row });
-            return Promise.resolve({ data: { id: "asset-1" }, error: null });
-          },
+    from: (table: string) => {
+      // The image model is not named in code: the skill reads the platform's own row, the same row
+      // the Studio reads. A stub that cannot answer that read is a stub of a build that no longer
+      // exists.
+      if (table === "suly_media_generation_models") {
+        const chain = {
+          select: () => chain,
+          eq: () => chain,
+          order: () => chain,
+          limit: () => chain,
+          maybeSingle: () => Promise.resolve({ data: { provider_id: 3, model_identifier: MEDIA_MODEL }, error: null }),
+        };
+        return chain;
+      }
+      return {
+        insert: (row: Record<string, unknown>) => ({
+          select: () => ({
+            single: () => {
+              store.rows.push({ table, row });
+              return Promise.resolve({ data: { id: "asset-1" }, error: null });
+            },
+          }),
         }),
-      }),
-    }),
+      };
+    },
   };
 }
 
@@ -130,6 +148,8 @@ test("media.image_generate: returns a real image file and records it in the libr
   // The provider was asked once, for one image, and the prompt reached it unchanged.
   assertEquals(store.sent.length, 1);
   assertEquals((store.sent[0].body as { prompt: string }).prompt, "قطة برتقالي على كرسي خشب");
+  // The model is the row's, not a name written in this repo.
+  assertEquals((store.sent[0].body as { model: string }).model, MEDIA_MODEL);
 
   // The file went into the person's own folder, and the library row says what it is.
   assertEquals(store.uploads.length, 1);
@@ -161,7 +181,7 @@ test("media.image_generate: an account with no key of its own spends the platfor
             eq: () => chain,
             order: () => chain,
             limit: () => chain,
-            maybeSingle: () => Promise.resolve({ data: { provider_id: 3 }, error: null }),
+            maybeSingle: () => Promise.resolve({ data: { provider_id: 3, model_identifier: MEDIA_MODEL }, error: null }),
             insert: () => chain,
           };
           return chain;
